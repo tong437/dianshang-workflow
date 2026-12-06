@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node server/start.js",
-    "check": "node --check dist/app.js && node --check dist/model.js && node --check server/index.js && node --check server/request-error.js && node --check server/start.js && node --check server/buyin.js && node --check server/buyin-page.js && node --check server/buyin-ranking.js && node --check server/buyin-strategy.js && node --check server/buyin-snapshot.js && node --check browser-extension/background.js && node --check browser-extension/bridge.js && node --check browser-extension/observe-images.js && node --check browser-extension/search-library.js",
+    "check": "node --check dist/app.js && node --check dist/model.js && node --check server/index.js && node --check server/request-error.js && node --check server/start.js && node --check server/buyin.js && node --check server/buyin-page.js && node --check server/buyin-ranking.js && node --check server/buyin-strategy.js && node --check server/buyin-snapshot.js && node --check browser-extension/background.js && node --check browser-extension/bridge.js && node --check browser-extension/observe-images.js && node --check browser-extension/observe-page.js && node --check browser-extension/search-library.js && node --check browser-extension/read-source.js && node --check browser-extension/source-options.js && node --check server/buyin-catalog.js && node --check server/buyin-sources.js",
     "test": "node --test"
   },
   "dependencies": {

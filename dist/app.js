@@ -1,4 +1,5 @@
 import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
+import { sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 
 const glyphs = {
   rocket: '<path d="M7 14c-2 0-4 2-4 5 3 0 5-2 5-4M8 13l3 3c5-1 9-5 10-12-7 1-11 5-13 9Z"/><path d="m10 8-4 1-3 3 5 1m8 1-1 4-3 3-1-5"/><circle cx="16" cy="9" r="1.5"/>',
@@ -28,6 +29,7 @@ const glyphs = {
 
 const pages = {
   products: { label: '选品池', icon: 'box' },
+  catalog: { label: '商品库', icon: 'inbox' },
   buyin: { label: '百应自动选品', icon: 'target' },
   tasks: { label: '商品任务', icon: 'grid' },
   references: { label: '对标素材', icon: 'film' },
@@ -60,6 +62,14 @@ let buyinRefreshing = false;
 let buyinRequestError = '';
 let buyinImageNote = '';
 let buyinResultVersion = 0;
+let workspaceRevision = null;
+let workspaceWrite = Promise.resolve();
+let catalogState = {};
+let catalogOffset = 0;
+let catalogView = '';
+let catalogError = '';
+let catalogHistory = null;
+let sourceForm = {};
 const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
 const discoveryByTask = new Map();
 const number = new Intl.NumberFormat('zh-CN');
@@ -134,8 +144,65 @@ function notify(message) {
 }
 
 function persist(message) {
-  const saved = saveState(state);
+  const saved = persistWorkspace();
   notify(saved ? message : `${message}。浏览器无法保存，刷新后本次会话数据会丢失。`);
+}
+
+function persistWorkspace() {
+  const saved = saveState(state);
+  const snapshot = structuredClone(state);
+  workspaceWrite = workspaceWrite.then(async () => {
+    if (workspaceRevision === null) {
+      try {
+        if (localStorage.getItem('affiliate-workbench/workspace-migrated')) {
+          localStorage.setItem('affiliate-workbench/workspace-pending', '1');
+        }
+      } catch {}
+      return;
+    }
+    try {
+      const response = await localPost('/api/workspace', { revision: workspaceRevision, state: snapshot });
+      workspaceRevision = response.revision;
+    } catch (error) {
+      workspaceRevision = null;
+      try { localStorage.setItem('affiliate-workbench/workspace-pending', '1'); } catch {}
+      notify(error.message + '。本次修改保存在当前浏览器。');
+    }
+  });
+  return saved;
+}
+
+async function loadWorkspace() {
+  try {
+    const response = await fetch('/api/workspace', { cache: 'no-store' });
+    if (!response.ok) return;
+    const workspace = await response.json();
+    workspaceRevision = workspace.revision;
+    if (localStorage.getItem('affiliate-workbench/workspace-pending')) {
+      workspaceRevision = null;
+      notify('当前浏览器保留了未同步的工作区修改。');
+      return;
+    }
+    const migrated = localStorage.getItem('affiliate-workbench/workspace-migrated');
+    if (workspace.state) {
+      if (!migrated) {
+        let changed = false;
+        for (const key of ['products', 'tasks', 'references']) {
+          const existing = new Set(workspace.state[key].map(item => item.id));
+          const additions = state[key].filter(item => !existing.has(item.id) && !item.id?.startsWith('demo-'));
+          workspace.state[key].push(...additions);
+          changed ||= Boolean(additions.length);
+        }
+        Object.assign(state, workspace.state);
+        if (changed) persistWorkspace();
+      } else Object.assign(state, workspace.state);
+    } else if (state.tasks.length || state.references.length || state.products.some(item => !item.id?.startsWith('demo-'))) {
+      persistWorkspace();
+    }
+    await workspaceWrite;
+    if (workspaceRevision !== null) localStorage.setItem('affiliate-workbench/workspace-migrated', '1');
+    saveState(state);
+  } catch { /* The existing browser copy is still available offline. */ }
 }
 
 function currentPage() {
@@ -278,6 +345,7 @@ function empty(title, description, action = '') {
 function renderPage(page) {
   if (page === 'sources') return renderSources();
   if (page === 'buyin') return renderBuyin();
+  if (page === 'catalog') return renderCatalog();
   if (page === 'tasks') return renderTasks();
   const captions = {
     references: '导入短视频和笔记，记录采用理由和能复用的内容结构。',
@@ -515,6 +583,15 @@ document.addEventListener('click', event => {
   const product = state.products.find(item => item.id === id);
   const task = state.tasks.find(item => item.id === id);
   switch (action) {
+    case 'catalog-next': catalogOffset += 60; void refreshCatalog(); break;
+    case 'catalog-prev': catalogOffset = Math.max(0, catalogOffset - 60); void refreshCatalog(); break;
+    case 'catalog-history': void showCatalogHistory(id); break;
+    case 'catalog-refresh': if (catalogView && !buyinActive()) void executeSource(JSON.parse(catalogView), {}, { force: true, preview: true }); break;
+    case 'catalog-saved': {
+      const saved = availableStrategies().find(item => item.name === id);
+      if (saved && !buyinActive()) void executeSource(saved.input.query, saved.input.conditions);
+      break;
+    }
     case 'buyin-images': {
       if (!buyinActive() && buyinState?.lastResult) void replenishBuyinImages(buyinState.lastResult);
       break;
@@ -667,6 +744,18 @@ document.addEventListener('submit', async event => {
     if (kind === 'product') submitProduct(data, id);
     if (kind === 'csv') await submitCsv(data);
     if (kind === 'buyin') await startBuyin(data, submit?.value === 'import');
+    if (kind === 'buyin-source') await submitSource(data, submit?.value);
+    if (kind === 'catalog-view') {
+      catalogView = data.get('query') || '';
+      catalogOffset = 0;
+      catalogHistory = null;
+      await refreshCatalog();
+      if (catalogView && !buyinActive()) {
+        const query = JSON.parse(catalogView);
+        const checked = await localPost('/api/catalog/plan', { query });
+        if (!checked.fresh) await executeSource(query, {}, { force: true, preview: true });
+      }
+    }
     if (kind === 'reference') submitReference(data, task, form);
     if (kind === 'discovery' && task) {
       const query = Object.fromEntries(data);
@@ -702,12 +791,10 @@ window.addEventListener('hashchange', () => {
   mobileNav = false;
   render();
   if (currentPage() === 'buyin') void refreshBuyin();
+  if (currentPage() === 'catalog') void refreshCatalog();
   document.querySelector('#main').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 });
-
-render();
-void refreshBuyin();
 
 function discoveryFor(task) {
   if (!discoveryByTask.has(task.id)) {
@@ -802,6 +889,7 @@ function shareUrl(text) {
 function renderBuyin() {
   const plan = buyinState?.job?.plan || {};
   return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，自动搜商品、筛选和入池。') + `
+    ${renderSourceForm()}
     <div class="editor-layout buyin-layout">
       <section class="panel">
         <div class="panel-head"><div><h2>选品策略</h2><p>后台搜索或导入后应用同一套筛选条件</p></div></div>
@@ -840,6 +928,171 @@ function renderBuyin() {
     <div id="buyin-recommendations">${renderBuyinResults()}</div>`;
 }
 
+const sourceLabels = [['rank', '联盟榜单'], ['category', '选品广场类目'], ['hot', '热点趋势'], ['peer', '同行跟选']];
+const sourcePresets = [
+  { name: '爆款跟进', input: { query: { kind: 'rank', board: '爆款榜', category: '全部', subcategory: '', period: '近7日', genre: '短视频' },
+    conditions: { productionFilter: 'ready_or_material', minCommission: 5 } } },
+  { name: '类目挖掘', input: { query: { kind: 'category', category: '个护家清', subcategory: '' },
+    conditions: { productionFilter: 'ready_or_material', minShopScore: 85, minMonthly: 100 } } }
+];
+
+function availableStrategies() {
+  return [...new Map([...sourcePresets, ...(catalogState.strategies || [])].map(item => [item.name, item])).values()];
+}
+
+function renderSourceForm() {
+  const field = (name, label, values, preset) =>
+    `<label class="field">${label}<select name="${name}">${options(values, sourceForm[name] || preset)}</select></label>`;
+  return `<section class="panel">
+    <div class="panel-head"><div><h2>百应发现入口</h2><p>沿用下方选品条件。运行策略前会刷新过期来源。</p></div>
+    <a class="button secondary small" href="#catalog">查看商品库</a></div>
+    <form data-form="buyin-source" class="buyin-form fields">
+      <div class="buyin-query-list">${availableStrategies().map(item =>
+        `<button type="button" class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}"
+        ${buyinActive() ? 'disabled' : ''}>${html(item.name)}</button>`).join('')}</div>
+      <div class="field-grid">
+        ${field('kind', '发现入口', sourceLabels, 'rank')}
+        ${field('category', '百应主类目', sourceCategories, '全部')}
+        ${field('board', '榜单（联盟榜单使用）', sourceBoards, '爆款榜')}
+        ${field('period', '榜单时间', sourcePeriods, '近7日')}
+        ${field('genre', '带货体裁', sourceGenres, '短视频')}
+        <label class="field">下级类目（选填）<input name="subcategory" maxlength="24" value="${html(sourceForm.subcategory)}"></label>
+      </div>
+      <label class="field">策略名称（保存时填写）<input name="name" maxlength="45" value="${html(sourceForm.name)}"></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary" value="run" ${buyinActive() ? 'disabled' : ''}>运行当前策略</button>
+        <button type="submit" class="button secondary" value="refresh" ${buyinActive() ? 'disabled' : ''}>仅刷新商品库</button>
+        <button type="submit" class="button secondary" value="save">保存策略</button>
+      </div>
+    </form>
+  </section>`;
+}
+
+function renderCatalog() {
+  const { items = [], sources = [], capture, hasMore } = catalogState;
+  const rows = items.map(({ product, card, captured_at, scope }) => `<tr>
+    <td><div class="table-product">${productPhoto({ buyinEvidence: card })}<div><button class="name-button"
+      data-action="catalog-history" data-id="${html(product)}">${html(card.title)}</button><small>${html(scope)}</small></div></div></td>
+    <td>${card.rank ?? '—'}${card.topic ? ` · ${html(card.topic)}${card.heat ? ' · 热度 ' + html(card.heat) : ''}` : ''}</td>
+    <td>${money(card.price)}</td><td>${Number.isFinite(card.pageCommission) ? card.pageCommission + '%' : '待补'}</td>
+    <td>${card.monthly ? '月销 ' + html(card.monthly) : card.recentSales ? '7 日销量 ' + html(card.recentSales) : '待补'}</td><td>${html(runDate.format(new Date(captured_at)))}</td>
+  </tr>`).join('');
+  return sectionTitle('商品库', '查看各来源最近一次成功采集，以及商品的价格、佣金和榜单记录。') + `
+    <section class="panel">
+      <form data-form="catalog-view" class="buyin-form fields"><div class="form-actions">
+        <label class="field">来源快照<select name="query">${options([['', '全部商品'], ...sources.map(item => [item.query, item.scope])], catalogView)}</select></label>
+        <button class="button secondary" type="submit">查看</button>
+        ${catalogView ? '<button class="button secondary" type="button" data-action="catalog-refresh">刷新来源</button>' : ''}
+      </div><p class="form-error" role="alert" hidden></p></form>
+      ${buyinBrowserProgress ? `<p class="panel-note" role="status">${html(buyinBrowserProgress)}</p>` : ''}
+      ${catalogError ? `<p class="panel-note" role="status">${html(catalogError)}</p>` : ''}
+      ${capture ? `<p class="panel-note">最近成功采集 · ${html(runDate.format(new Date(capture.captured_at)))} · ${html(capture.coverage)}${capture.stale ? ' · 已过期' : ''} · 已观察 ${capture.searches.reduce((sum, item) => sum + item.count, 0)} 件</p>` : ''}
+      ${catalogHistory ? `<details class="panel-note" open><summary>商品历史 · ${html(catalogHistory[0]?.card.title)}</summary>
+        <ul>${catalogHistory.map(item => `<li>${html(runDate.format(new Date(item.captured_at)))} · ${html(item.scope)} ·
+        ${money(item.card.price)} · ${Number.isFinite(item.card.pageCommission) ? item.card.pageCommission + '%' : '佣金待补'} ·
+        ${item.card.rank ? '第 ' + item.card.rank + ' 名' : '无榜单名次'}</li>`).join('')}</ul></details>` : ''}
+      ${rows ? `<div class="table-wrap"><table class="product-table"><thead><tr><th>商品</th><th>名次或话题</th><th>到手价</th><th>佣金</th><th>销量</th><th>采集时间</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+        '<p class="panel-note">当前来源没有可展示的商品。</p>'}
+      <div class="form-actions buyin-form">${catalogOffset ? '<button class="button secondary small" data-action="catalog-prev">上一页</button>' : ''}
+        ${hasMore ? '<button class="button secondary small" data-action="catalog-next">下一页</button>' : ''}</div>
+    </section>`;
+}
+
+async function refreshCatalog() {
+  try {
+    const response = await fetch('/api/catalog?' + new URLSearchParams({ query: catalogView, offset: catalogOffset }), { cache: 'no-store' });
+    if (!response.ok) throw new Error('商品库暂时无法读取。');
+    catalogState = await response.json();
+    if (currentPage() === 'catalog') render();
+    if (currentPage() === 'buyin') {
+      const form = document.querySelector('[data-form="buyin-source"]');
+      const list = form?.querySelector('.buyin-query-list');
+      if (list) {
+        const htmlForm = document.createElement('template');
+        htmlForm.innerHTML = renderSourceForm();
+        list.innerHTML = htmlForm.content.querySelector('.buyin-query-list').innerHTML;
+      }
+    }
+  } catch (error) {
+    catalogError = error.message;
+    if (currentPage() === 'catalog') render();
+  }
+}
+
+async function showCatalogHistory(product) {
+  try {
+    const response = await fetch('/api/catalog?' + new URLSearchParams({ product }));
+    if (!response.ok) throw new Error('暂时无法查看商品历史。');
+    catalogHistory = (await response.json()).history;
+    if (currentPage() === 'catalog') render();
+  } catch (error) { notify(error.message); }
+}
+
+async function submitSource(data, operation) {
+  sourceForm = Object.fromEntries(data);
+  const { kind, category, subcategory, board, period, genre, name } = sourceForm;
+  const query = { kind, category, subcategory, board, period, genre };
+  const conditions = Object.fromEntries(new FormData(document.querySelector('[data-form="buyin"]')));
+  delete conditions.snapshot;
+  if (operation === 'save') {
+    await localPost('/api/catalog/strategy', { name, query, conditions });
+    await refreshCatalog();
+    notify('策略已保存');
+    return;
+  }
+  await executeSource(query, conditions, { force: operation === 'refresh', preview: operation === 'refresh' });
+}
+
+async function executeSource(query, conditions, { force = false, preview = false } = {}) {
+  if (buyinActive()) return;
+  buyinBrowserProgress = '正在核对来源数据';
+  catalogError = '';
+  buyinImageNote = '';
+  updateBuyinPanels(false);
+  const id = crypto.randomUUID();
+  let label = '';
+  try {
+    const source = await localPost('/api/catalog/plan', { query });
+    label = source.label;
+    const direction = preview ? '刷新商品库 · ' + label : label;
+    buyinActiveRunId = id;
+    await recordBuyinAttempt({ id, direction, state: 'started', startedAt: new Date().toISOString() });
+    let batch;
+    if (force || !source.fresh) {
+      buyinBrowserProgress = `正在读取 ${source.label}`;
+      updateBuyinPanels(false);
+      const connection = await buyinBrowserRequest('ping', '', 2500);
+      if (!connection.ready) throw new Error(connection.error || '无法连接 Edge。');
+      batch = await buyinBrowserRequest('discover', '', 50000, source.query);
+      if (batch.error) throw new Error(batch.error);
+    }
+    const accepted = await localPost('/api/catalog/run', { query: source.query, preview, batch, reuse: !batch,
+      runId: id, conditions: { ...conditions, videoEvidence: buyinVideoEvidence() } });
+    if (!preview) {
+      buyinResultVersion++;
+      buyinState = accepted;
+      applyBuyinResult(accepted.lastResult);
+      notify(`筛选完成 · 推荐 ${accepted.lastResult.candidates.length} 件`);
+    } else {
+      buyinState = { ...buyinState, history: accepted.history };
+      notify(`商品库已刷新 · ${accepted.sourceResult.total} 件`);
+    }
+  } catch (error) {
+    if (label) await recordBuyinAttempt({
+      id, direction: preview ? '刷新商品库 · ' + label : label, state: 'failed', error: error.message
+    });
+    catalogError = error.message;
+    buyinImageNote = error.message;
+    notify(error.message);
+  } finally {
+    buyinBrowserProgress = '';
+    buyinActiveRunId = '';
+    updateBuyinPanels(true);
+    await refreshCatalog();
+  }
+}
+
 function buyinActive() {
   return Boolean(buyinBrowserProgress) || ['running', 'awaiting_login'].includes(buyinState?.job?.state);
 }
@@ -866,7 +1119,7 @@ function renderBuyinProgress() {
         return `<li><div class="buyin-log-head"><strong>${html(item.direction)}</strong>
           ${badge(status, item.state === 'done' ? 'green' : item.state === 'failed' ? 'amber' : 'muted')}</div>
           <time datetime="${html(timestamp(item))}">${html(dateLabel)}</time>
-          ${item.state === 'done' ? `<p>商品卡 ${item.total} 张 · 主图 ${item.images} 张 · 推荐 ${item.recommended} 件（${item.recommendedImages} 件有图）</p>` : ''}
+          ${item.state === 'done' ? `<p>商品卡 ${item.total} 张 · 主图 ${item.images} 张${item.catalogOnly ? '' : ` · 推荐 ${item.recommended} 件（${item.recommendedImages} 件有图）`}</p>` : ''}
           ${item.searches?.length ? `<ul class="buyin-log-queries">${item.searches.map(search => `<li>${html(search.keyword)} · ${search.state === 'failed' ? html(search.error || '读取未确认') : `${search.count} 张`}</li>`).join('')}</ul>` : ''}
           ${item.error ? `<p>${html(item.error)}</p>` : ''}
         </li>`;
@@ -925,7 +1178,7 @@ function renderBuyinResults() {
   const images = result.observations.filter(item => item.imageUrl).length;
   const canSupplement = result.observations.some(item => item.keyword && !item.imageUrl);
   return `<section class="panel buyin-results">
-    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 通过 ${summary.passed} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
+    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 基础通过 ${summary.passed} 件 · 推荐 ${result.candidates.length} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
       <div class="form-actions">${canSupplement ? `<button class="button secondary small" data-action="buyin-images" ${buyinActive() ? 'disabled' : ''}>补主图</button>` : ''}
       <a class="button secondary small" href="#products">查看选品池</a></div></div>
     <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
@@ -968,12 +1221,12 @@ function buyinVideoEvidence() {
   });
 }
 
-async function buyinPost(path, input) {
+async function localPost(path, input) {
   let response;
   try {
-    response = await fetch('/api/buyin/' + path, {
+    response = await fetch(path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-      signal: path === 'history' ? AbortSignal.timeout(3000) : undefined
+      signal: path === '/api/buyin/history' ? AbortSignal.timeout(3000) : undefined
     });
   } catch {
     throw new Error('无法连接本机工作台服务。');
@@ -981,6 +1234,10 @@ async function buyinPost(path, input) {
   const accepted = await response.json();
   if (!response.ok) throw new Error(accepted.error || '百应任务无法完成。');
   return accepted;
+}
+
+function buyinPost(path, input) {
+  return localPost('/api/buyin/' + path, input);
 }
 
 function readBuyinLocalLog() {
@@ -1006,7 +1263,7 @@ async function recordBuyinAttempt(entry) {
   }
 }
 
-function buyinBrowserRequest(action, keyword, timeout) {
+function buyinBrowserRequest(action, keyword, timeout, query) {
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
     function receive(event) {
@@ -1024,7 +1281,7 @@ function buyinBrowserRequest(action, keyword, timeout) {
         : '百应标签页读取超时，请检查选品广场是否仍然打开。'));
     }, timeout);
     window.addEventListener('message', receive);
-    window.postMessage({ type: 'affiliate-buyin-request', id, action, keyword }, location.origin);
+    window.postMessage({ type: 'affiliate-buyin-request', id, action, keyword, query }, location.origin);
   });
 }
 
@@ -1115,6 +1372,7 @@ async function replenishBuyinImages(result) {
     buyinImageNote = `已补回 ${added} 张主图。补图中断：${error.message}`;
   } finally {
     buyinBrowserProgress = '';
+    buyinActiveRunId = '';
     updateBuyinPanels(true);
   }
 }
@@ -1125,20 +1383,26 @@ function applyBuyinResult(result) {
   state.products = products;
   state.lastBuyinId = result.id;
   state.lastBuyinImageRevision = result.imageRevision || 0;
-  saveState(state);
+  persistWorkspace();
   return counts;
 }
 
 function updateBuyinPanels(resultsChanged) {
+  if (currentPage() === 'catalog') { render(); return; }
   if (currentPage() !== 'buyin') return;
   const progress = document.querySelector('#buyin-progress');
   if (progress) progress.innerHTML = renderBuyinProgress();
   const results = document.querySelector('#buyin-recommendations');
   if (resultsChanged && results) results.innerHTML = renderBuyinResults();
-  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"]')) {
+  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"], [data-form="buyin-source"] button:not([value="save"])')) {
     button.disabled = buyinActive();
   }
 }
+
+await loadWorkspace();
+render();
+void refreshBuyin();
+if (currentPage() === 'catalog' || currentPage() === 'buyin') void refreshCatalog();
 
 async function refreshBuyin() {
   if (buyinRefreshing) return;

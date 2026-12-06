@@ -59,7 +59,7 @@ export function readBuyinSnapshot(payload, source = '百应响应导入') {
   return cards;
 }
 
-export function readBuyinBrowserBatches(batches, queries, sourceUrl) {
+export function readBuyinBrowserBatches(batches, queries, sourceUrl, source = '百应选品广场', limit = 48) {
   if (!Array.isArray(batches) || batches.length !== queries.length) {
     throw new DiscoveryError(400, '百应网页返回的搜索批次与选品条件不匹配。');
   }
@@ -70,12 +70,12 @@ export function readBuyinBrowserBatches(batches, queries, sourceUrl) {
     if (typeof batch.error === 'string' && batch.error.trim()) {
       return { keyword, count: 0, state: 'failed', error: batch.error.trim().slice(0, 150) };
     }
-    if (!Array.isArray(batch.cards) || batch.cards.length > 48) {
+    if (!Array.isArray(batch.cards) || batch.cards.length > limit) {
       throw new DiscoveryError(400, '无法识别百应网页返回的商品卡。');
     }
     const retrievedAt = new Date().toISOString();
     const cards = batch.cards.map(row => ({
-      source: '百应选品广场', keyword, retrievedAt, sourceUrl,
+      source, keyword, retrievedAt, sourceUrl,
       productId: typeof row?.productId === 'string' && /^\d{1,30}$/.test(row.productId) ? row.productId : '',
       title: typeof row?.title === 'string' ? row.title.trim().slice(0, 300) : '',
       shop: typeof row?.shop === 'string' ? row.shop.trim().slice(0, 120) : '',
@@ -90,13 +90,20 @@ export function readBuyinBrowserBatches(batches, queries, sourceUrl) {
       canAdd: typeof row?.canAdd === 'boolean' ? row.canAdd : null,
       url: httpsUrl(row?.url, ['jinritemai.com', 'douyin.com']),
       imageUrl: httpsUrl(row?.imageUrl, ['ecombdimg.com', 'douyinpic.com']),
-      imageSource: row?.imageSource === 'response' ? 'response' : undefined
+      imageSource: row?.imageSource === 'response' ? 'response' : undefined,
+      rank: Number.isSafeInteger(row?.rank) && row.rank > 0 ? row.rank : undefined,
+      topic: typeof row?.topic === 'string' ? row.topic.slice(0, 120) : undefined,
+      heat: typeof row?.heat === 'string' ? row.heat.slice(0, 32) : undefined,
+      linkedProducts: typeof row?.linkedProducts === 'string' ? row.linkedProducts.slice(0, 32) : undefined,
+      linkedVideos: typeof row?.linkedVideos === 'string' ? row.linkedVideos.slice(0, 32) : undefined,
+      recentSales: typeof row?.recentSales === 'string' ? row.recentSales.slice(0, 32) : undefined
     })).filter(row => row.title);
     if (batch.cards.length && !cards.length) {
       return { keyword, count: 0, state: 'failed', error: '无法识别商品卡标题。' };
     }
     observations.push(...cards);
-    return { keyword, count: cards.length, state: 'done', scope: '当前列表' };
+    return { keyword, count: cards.length, state: 'done', scope: '当前列表',
+      hasMore: batch.hasMore === true, total: number(batch.total, 10000000) };
   });
   if (searches.every(item => item.state === 'failed')) {
     throw new DiscoveryError(502, searches[0].error);
