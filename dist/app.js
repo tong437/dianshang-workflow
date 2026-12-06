@@ -1,0 +1,1132 @@
+import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
+
+const glyphs = {
+  rocket: '<path d="M7 14c-2 0-4 2-4 5 3 0 5-2 5-4M8 13l3 3c5-1 9-5 10-12-7 1-11 5-13 9Z"/><path d="m10 8-4 1-3 3 5 1m8 1-1 4-3 3-1-5"/><circle cx="16" cy="9" r="1.5"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
+  box: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 15h6M6 7V4h12v3"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4z"/>',
+  file: '<path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h6"/>',
+  chart: '<path d="M4 4v16h17M8 16v-3m5 3V8m5 8V5"/>',
+  plug: '<path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
+  sparkle: '<path d="M12 2c0 7-3 10-10 10 7 0 10 3 10 10 0-7 3-10 10-10-7 0-10-3-10-10Z"/>',
+  trend: '<path d="m3 17 6-6 4 4 7-8m-6 0h6v6"/>',
+  check: '<path d="m5 12 5 5L20 7"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".7"/>',
+  link: '<path d="m9 15 6-6m-6 8-2 2a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m2 2a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-2 2"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 .9-1 2m0 3h.01"/>',
+  inbox: '<path d="M4 11l3-6h10l3 6v8H4zM4 12h5l1 3h4l1-3h5"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>'
+};
+
+const pages = {
+  products: { label: '选品池', icon: 'box' },
+  buyin: { label: '百应自动选品', icon: 'target' },
+  tasks: { label: '商品任务', icon: 'grid' },
+  references: { label: '对标素材', icon: 'film' },
+  briefs: { label: '内容简报', icon: 'file' },
+  budget: { label: '投流测算', icon: 'chart' },
+  sources: { label: '数据源', icon: 'plug' }
+};
+
+const sources = [
+  { name: '抖音精选联盟', platform: '抖音', purpose: '达人选品、推广资格与佣金', status: '待授权接入', url: 'https://op.jinritemai.com/docs/api-docs/61/1725' },
+  { name: '小红书选品中心', platform: '小红书', purpose: '买手选品和推广资格，支持手动核验后导入', status: '官方端核验', url: 'https://school.xiaohongshu.com/lesson/normal/b19973a777764a729a69008e2744f1eb' },
+  { name: '蝉妈妈', platform: '抖音', purpose: '找起量商品和同款带货内容，待验证商品与作品的查询覆盖', status: '待验证', url: 'https://www.chanmama.com/open-platform/' },
+  { name: '巨量千川', platform: '抖音', purpose: '读取素材报表和投放数据，首版使用本地预算草案', status: '待授权接入', url: 'https://open.oceanengine.com/mui/doc/v2/1776463843653639' }
+];
+
+const root = document.querySelector('#layout');
+const dialog = document.querySelector('#dialog');
+const notice = document.querySelector('#notice');
+const state = loadState();
+const filters = { platform: '全部平台', query: '', sort: 'default', view: 'all', category: '' };
+const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
+let selectedTaskId = '';
+let mobileNav = false;
+let noticeTimer;
+let buyinState = null;
+let buyinBrowserProgress = '';
+let buyinActiveRunId = '';
+let buyinTimer;
+let buyinRefreshing = false;
+let buyinRequestError = '';
+let buyinImageNote = '';
+let buyinResultVersion = 0;
+const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
+const discoveryByTask = new Map();
+const number = new Intl.NumberFormat('zh-CN');
+const shortDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
+const runDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' });
+
+function icon(name, size = 20) {
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${glyphs[name]}</svg>`;
+}
+
+function html(value = '') {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+function money(value) {
+  return Number.isFinite(value) ? currency.format(value) : '待补';
+}
+
+function href(url, label) {
+  const safe = safeUrl(url);
+  return safe ? `<a class="text-link" href="${html(url)}" target="_blank" rel="noopener noreferrer">${html(label)}</a>` : '';
+}
+
+function options(values, selected) {
+  return values.map(value => {
+    const [key, label] = Array.isArray(value) ? value : [value, value];
+    return `<option value="${html(key)}"${key === selected ? ' selected' : ''}>${html(label)}</option>`;
+  }).join('');
+}
+
+function badge(label, type = '') {
+  return `<span class="badge ${type}">${html(label)}</span>`;
+}
+
+function platformBadge(platform) {
+  return badge(platform, platform === '抖音' ? 'douyin' : platform === '小红书' ? 'redbook' : '');
+}
+
+function productPhoto(product, extra = '') {
+  const imageUrl = safeUrl(product.buyinEvidence?.imageUrl);
+  if (imageUrl) return `<img class="product-photo ${extra}" src="${html(imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
+  const photo = Number.isInteger(product.photo) ? ` photo-${product.photo}` : '';
+  return `<span class="product-photo${photo} ${extra}" aria-hidden="true">${photo ? '' : icon('box', 22)}</span>`;
+}
+
+function productOf(task) {
+  return state.products.find(product => product.id === task?.productId);
+}
+
+function taskFor(productId) {
+  return state.tasks.find(task => task.productId === productId);
+}
+
+function activeTask() {
+  return state.tasks.find(task => task.id === selectedTaskId) || state.tasks[0];
+}
+
+function taskStage(task) {
+  if (task.budget) return ['投流草案已保存', 'budget'];
+  if (task.brief) return ['内容简报已保存', 'briefs'];
+  if (state.references.some(reference => reference.taskId === task.id && reference.selected)) return ['已有采用对标', 'briefs'];
+  return ['待选对标', 'references'];
+}
+
+function notify(message) {
+  notice.textContent = message;
+  notice.classList.add('visible');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => notice.classList.remove('visible'), 3000);
+}
+
+function persist(message) {
+  const saved = saveState(state);
+  notify(saved ? message : `${message}。浏览器无法保存，刷新后本次会话数据会丢失。`);
+}
+
+function currentPage() {
+  const key = location.hash.slice(1);
+  return Object.hasOwn(pages, key) ? key : 'products';
+}
+
+function go(page, task) {
+  if (task) selectedTaskId = task.id;
+  if (currentPage() === page) {
+    render();
+    return;
+  }
+  location.hash = page;
+}
+
+function render() {
+  const page = currentPage();
+  const { label } = pages[page];
+  root.innerHTML = `
+    <aside class="sidebar ${mobileNav ? 'open' : ''}" aria-label="主导航">
+      <a class="brand" href="#products"><span class="brand-icon">${icon('rocket', 23)}</span><span>带货工作台</span></a>
+      <div class="nav-caption">工作区</div>
+      <nav>${Object.entries(pages).filter(([key]) => key !== 'sources').map(([key, item]) => navLink(key, item, page)).join('')}</nav>
+      <div class="nav-caption tools-caption">设置</div>
+      <nav>${navLink('sources', pages.sources, page)}</nav>
+      <div class="sidebar-bottom"><span class="workspace-mark">工</span><div><strong>本地工作区</strong><small>第一阶段</small></div></div>
+    </aside>
+    ${mobileNav ? '<button class="nav-backdrop" data-action="menu" aria-label="关闭菜单"></button>' : ''}
+    <div class="workspace">
+      <header class="topbar">
+        <div class="crumb"><button class="icon-button mobile-menu" data-action="menu" aria-label="切换导航">${icon('menu')}</button><span>工作区</span>${icon('chevron', 14)}<strong>${label}</strong></div>
+        <div class="top-actions"><span class="mode"><span></span>本地预览</span><button class="icon-button" data-action="help" aria-label="使用帮助">${icon('help', 20)}</button></div>
+      </header>
+      <main id="main" tabindex="-1" class="main-content">${page === 'products' ? renderProducts() : renderPage(page)}</main>
+    </div>`;
+  document.title = `${label} · 带货工作台`;
+}
+
+function navLink(key, item, current) {
+  return `<a href="#${key}" class="nav-link ${key === current ? 'active' : ''}"${key === current ? ' aria-current="page"' : ''}>${icon(item.icon, 19)}<span>${item.label}</span></a>`;
+}
+
+function renderProducts() {
+  const pending = state.products.filter(product => !taskFor(product.id)).length;
+  const rising = state.products.filter(product => product.signal === '近期起量').length;
+  return `
+    <section class="hero" aria-labelledby="page-title">
+      <div class="hero-content"><div class="hero-label">${icon('target', 15)}商品发现</div>
+        <h1 id="page-title">选品工作台</h1>
+        <p>筛选候选商品，核对推广条件，确认后开始找对标内容。</p>
+        <div class="hero-actions"><a class="button hero-button" href="#buyin">${icon('target', 18)}百应自动选品</a><button class="button hero-button" data-action="product">${icon('plus', 18)}导入商品</button></div>
+      </div>
+      <div class="hero-art" aria-hidden="true"><div class="orbit orbit-outer"></div><div class="orbit orbit-middle"></div><div class="orbit orbit-inner"></div><div class="art-center">${icon('box', 48)}</div><div class="art-satellite art-spark">${icon('sparkle', 22)}</div><div class="art-satellite art-trend">${icon('trend', 29)}</div><span class="art-dot"></span></div>
+    </section>
+    <section class="stats" aria-label="选品概况">
+      ${stat('box', 'blue', '候选商品', state.products.length, '查看全部', 'all')}
+      ${stat('trend', 'amber', '近期起量', rising, '筛选起量商品', 'rising')}
+      ${stat('check', 'mint', '已确认选品', state.tasks.length, pending ? `${pending} 件待选择` : '查看商品任务', 'tasks')}
+    </section>
+    <div class="products-layout">
+      <section class="panel product-panel" aria-labelledby="pool-title">
+        <div class="panel-head"><div><h2 id="pool-title">候选商品池</h2><p>按商品名、平台与类目定位候选</p></div><div class="panel-actions"><button class="button secondary small" data-action="csv">${icon('upload', 16)}导入 CSV</button></div></div>
+        <div class="toolbar">
+          <div class="tabs" aria-label="筛选平台">${['全部平台', ...platforms].map(platform => `<button class="tab ${filters.platform === platform ? 'active' : ''}" data-action="platform" data-value="${platform}" aria-pressed="${filters.platform === platform}">${platform}</button>`).join('')}</div>
+          <label class="search-field">${icon('search', 17)}<input name="search" placeholder="搜索商品" aria-label="搜索商品" value="${html(filters.query)}"></label>
+        </div>
+        <div class="table-tools">
+          <label class="select-wrap">${icon('filter', 17)}<select data-filter="category" aria-label="筛选类目">${options([['', '全部类目'], ...new Set([...categories, ...state.products.map(product => product.category)])], filters.category)}</select>${icon('down', 14)}</label>
+          <label class="select-wrap"><select data-filter="sort" aria-label="商品排序">${options([['default','默认排序'], ['price','价格从低到高'], ['commission','佣金率从高到低']], filters.sort)}</select>${icon('down', 14)}</label>
+          ${filters.view === 'rising' ? '<button class="button subtle small" data-action="filter" data-value="all">清除起量筛选</button>' : ''}
+        </div>
+        <div id="table-results">${productTable()}</div>
+      </section>
+      <div class="aside-panels">
+        ${renderCurrentTask()}
+        <section class="panel source-panel"><div class="panel-head"><div><h2>数据接入</h2><p>管理候选与对标的来源</p></div></div>
+          <div class="source-mini"><span class="source-icon dy">${icon('box', 17)}</span><div><strong>抖音精选联盟</strong><small>等待应用与账号授权</small></div>${badge('待接入', 'muted')}</div>
+          <div class="source-mini"><span class="source-icon xhs">${icon('target', 17)}</span><div><strong>小红书选品中心</strong><small>官方端核验后导入</small></div>${badge('手动', 'muted')}</div>
+          <a class="panel-link" href="#sources">查看数据源 ${icon('chevron', 15)}</a>
+        </section>
+      </div>
+    </div>`;
+}
+
+function stat(symbol, color, label, count, detail, action) {
+  return `<button class="stat panel" data-action="filter" data-value="${action}"><span class="stat-icon ${color}">${icon(symbol, 22)}</span><span class="stat-text"><span>${label}</span><strong>${count}</strong><small>${detail}</small></span>${icon('chevron', 15)}</button>`;
+}
+
+function productTable() {
+  const query = filters.query.trim().toLowerCase();
+  const rows = state.products.filter(product =>
+    (filters.platform === '全部平台' || product.platform === filters.platform) &&
+    (!filters.category || product.category === filters.category) &&
+    (filters.view === 'all' || product.signal === '近期起量') &&
+    (!query || `${product.name} ${product.category} ${product.reason}`.toLowerCase().includes(query))
+  );
+  if (filters.sort === 'price') rows.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+  if (filters.sort === 'commission') rows.sort((a, b) => (b.commission ?? -1) - (a.commission ?? -1));
+  if (!rows.length) return empty('没有符合条件的商品', '调整筛选条件，或导入新的商品。');
+  return `
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">商品</th><th scope="col">平台</th><th scope="col">价格</th><th scope="col">佣金率</th><th scope="col">选品信号</th><th scope="col">操作</th></tr></thead>
+      <tbody>${rows.map(product => {
+        const task = taskFor(product.id);
+        const signalClass = product.signal === '近期起量' ? 'amber' : product.signal === '持续热卖' ? 'green' : 'muted';
+        return `<tr>
+          <td><div class="table-product">${productPhoto(product)}<div><button class="name-button" data-action="detail" data-id="${html(product.id)}">${html(product.name)}</button><small>${html(product.category)} · ${html(product.source)}</small></div></div></td>
+          <td>${platformBadge(product.platform)}</td>
+          <td class="numeric">${money(product.price)}</td>
+          <td class="numeric">${product.commission != null ? `${product.commission}%` : product.buyinEvidence?.pageCommission != null ? `${product.buyinEvidence.pageCommission}% · 页面` : '待补'}</td>
+          <td>${badge(product.signal, signalClass)}</td>
+          <td><button class="button row-button" data-action="${task ? 'open-task' : 'detail'}" data-id="${html(task?.id || product.id)}">${task ? '查看任务' : '查看'}</button></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <div class="table-foot">显示 ${rows.length} 件商品 <span>共 ${state.products.length} 件</span></div>`;
+}
+
+function renderCurrentTask() {
+  const task = activeTask();
+  const product = productOf(task);
+  return `<section class="panel current-panel">
+      <div class="panel-head"><div><h2>当前商品任务</h2><p>从确认的商品继续工作</p></div><span class="heading-icon">${icon('grid', 18)}</span></div>
+      ${!task || !product ? `<div class="current-empty"><div class="empty-icon">${icon('inbox', 29)}</div><strong>还没有商品任务</strong><p>打开候选商品查看推荐理由，确认选品后即可创建任务。</p></div>` : `
+        <div class="current-product">${productPhoto(product)}<div><strong>${html(product.name)}</strong><small>${html(product.platform)} · ${taskStage(task)[0]}</small></div></div>
+        <div class="task-progress"><div class="done"></div><div class="${state.references.some(reference => reference.taskId === task.id && reference.selected) ? 'done' : ''}"></div><div class="${task.brief ? 'done' : ''}"></div><div class="${task.budget ? 'done' : ''}"></div></div>
+        <button class="button primary full" data-action="next-task" data-id="${html(task.id)}">继续任务</button>`}
+    </section>`;
+}
+
+function sectionTitle(title, description, action = '') {
+  return `<div class="section-title"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
+}
+
+function empty(title, description, action = '') {
+  return `<div class="empty"><div class="empty-icon">${icon('inbox', 28)}</div><h3>${title}</h3><p>${description}</p>${action}</div>`;
+}
+
+function renderPage(page) {
+  if (page === 'sources') return renderSources();
+  if (page === 'buyin') return renderBuyin();
+  if (page === 'tasks') return renderTasks();
+  const captions = {
+    references: '导入短视频和笔记，记录采用理由和能复用的内容结构。',
+    briefs: '把商品资料和已采用的对标整理成可编辑的创作简报。',
+    budget: '为抖音商品估算试投成本、预计结算佣金和保本获客成本。'
+  };
+  const eligible = state.tasks.filter(task => page !== 'budget' || productOf(task)?.platform === '抖音');
+  const task = eligible.find(item => item.id === selectedTaskId) || eligible[0];
+  const addReference = page === 'references' && task ? `<button class="button primary" data-action="reference" data-id="${html(task.id)}">${icon('plus', 17)}添加对标</button>` : '';
+  const title = sectionTitle(pages[page].label, captions[page], addReference);
+  if (!task) return title + `<section class="panel">${empty(page === 'budget' ? '还没有抖音商品任务' : '还没有商品任务', '先在选品池确认一件商品。', '<a class="button primary" href="#products">前往选品池</a>')}</section>`;
+  return title + taskPicker(eligible, task) + (
+    page === 'references' ? renderReferences(task) :
+      page === 'briefs' ? renderBrief(task) : renderBudget(task)
+  );
+}
+
+function renderTasks() {
+  const add = '<a class="button primary" href="#products">从选品池创建任务</a>';
+  const title = sectionTitle('商品任务', '查看已确认商品，以及每件商品的对标、简报和投流进度。', add);
+  if (!state.tasks.length) return title + `<section class="panel">${empty('还没有商品任务', '从选品池打开商品详情，通过「确认选品」创建第一张任务卡。')}</section>`;
+  return title + `<div class="task-grid">${state.tasks.map(task => {
+    const product = productOf(task);
+    if (!product) return '';
+    const [stage] = taskStage(task);
+    const references = state.references.filter(reference => reference.taskId === task.id);
+    return `<article class="panel task-card">
+      <div class="task-card-top">${productPhoto(product)}<div><h2>${html(product.name)}</h2>${platformBadge(product.platform)}</div></div>
+      <p>${html(product.reason || '暂无推荐理由')}</p>
+      <div class="task-meta">${badge(stage, 'blue')}<span>${references.filter(reference => reference.selected).length} 条已采用对标</span></div>
+      <div class="form-actions"><button class="button secondary" data-action="detail" data-id="${html(product.id)}">商品资料</button><button class="button primary" data-action="next-task" data-id="${html(task.id)}">继续任务</button></div>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+function taskPicker(tasks, task) {
+  const product = productOf(task);
+  return `<section class="panel task-picker">
+    ${productPhoto(product)}
+    <div><label for="task-select">当前商品任务</label><div class="select-wrap"><select id="task-select" data-task-picker>${options(tasks.map(item => [item.id, productOf(item)?.name]), task.id)}</select>${icon('down', 14)}</div></div>
+    ${platformBadge(product.platform)}
+    <button class="button secondary small task-detail" data-action="detail" data-id="${html(product.id)}">商品资料</button>
+  </section>`;
+}
+
+function renderReferences(task) {
+  const items = state.references.filter(reference => reference.taskId === task.id);
+  const content = items.length ? `<div class="references-grid">${items.map(reference => `<article class="panel reference-card">
+      <div class="reference-top"><span class="stat-icon blue">${icon('film', 20)}</span>${platformBadge(reference.platform)}${reference.selected ? badge('已采用', 'green') : ''}</div>
+      <h2>${html(reference.title)}</h2><div class="work-details">${workMetadata(reference)}</div>${reference.counts ? `<div class="result-metrics">${metrics(reference)}</div>` : ''}<p>${html(reference.notes || '暂无拆解说明')}</p>
+      <div class="reference-bottom">${href(reference.url, '打开原作品')}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button ${reference.selected ? 'secondary' : 'primary'} small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference.selected ? '取消采用' : '采用对标'}</button></div>
+    </article>`).join('')}</div>` : `<section class="panel">${empty('还没有对标素材', '粘贴一条作品链接，记录钩子、演示、节奏或购买理由。', `<button class="button primary" data-action="reference" data-id="${html(task.id)}">添加第一条对标</button>`)}</section>`;
+  return renderDiscovery(task) + `<div class="section-line"><span>${items.length} 条对标 · ${items.filter(item => item.selected).length} 条已采用</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容简报</button></div>${content}`;
+}
+
+function renderBrief(task) {
+  const product = productOf(task);
+  const selected = state.references.filter(reference => reference.taskId === task.id && reference.selected);
+  const brief = task.brief || {};
+  const isVideo = product.platform === '抖音';
+  return `<div class="editor-layout">
+    <form class="panel editor-panel" data-form="brief" data-id="${html(task.id)}">
+      <div class="panel-head"><div><h2>${isVideo ? '短视频简报' : '图文简报'}</h2><p>${isVideo ? '编辑标题、开头钩子和镜头计划' : '编辑笔记标题、封面与逐页计划'}</p></div>${task.brief ? badge('草稿已保存', 'green') : ''}</div>
+      <div class="fields">
+        <label class="field">标题<input name="title" required maxlength="120" placeholder="${isVideo ? '例如：如何整理窄柜空间' : '例如：小户型换季收纳步骤'}" value="${html(brief.title)}"></label>
+        <label class="field">目标人群与使用场景<input name="audience" maxlength="180" value="${html(brief.audience)}" placeholder="什么人，在哪个场景需要它"></label>
+        <label class="field">可核对的卖点<textarea name="facts" rows="3" placeholder="从详情页或实测记录规格、使用条件与卖点">${html(brief.facts)}</textarea></label>
+        <label class="field">${isVideo ? '前三秒钩子与分镜' : '封面文案与逐页安排'}<textarea name="outline" rows="5" placeholder="${isVideo ? '前 3 秒、产品演示、购买理由、结尾' : '封面、痛点、步骤、对比、购买前提醒'}">${html(brief.outline)}</textarea></label>
+      </div>
+      <div class="form-actions editor-actions"><button class="button primary" type="submit">保存简报</button></div>
+    </form>
+    <section class="panel brief-evidence"><div class="panel-head"><div><h2>已采用对标</h2><p>核对创作简报使用的参考依据</p></div></div>
+      ${selected.length ? `<ul class="evidence-list">${selected.map(reference => `<li>${href(reference.url, reference.title)}<p>${html(reference.notes || '暂无拆解说明')}</p></li>`).join('')}</ul>` : '<p class="panel-note">暂无已采用的对标素材。</p>'}
+      <button class="button subtle small" data-action="task-page" data-value="references" data-id="${html(task.id)}">管理对标</button>
+    </section>
+  </div>`;
+}
+
+function renderBudget(task) {
+  const product = productOf(task);
+  const draft = task.budget || {};
+  const commission = Number.isFinite(product.price) && Number.isFinite(product.commission)
+    ? (product.price * product.commission / 100).toFixed(2) : '';
+  return `<div class="editor-layout">
+    <form class="panel editor-panel" data-form="budget" data-id="${html(task.id)}">
+      <div class="panel-head"><div><h2>试投方案</h2><p>所有金额使用人民币，佣金按创作者结算口径估算</p></div>${task.budget ? badge('草案已保存', 'green') : ''}</div>
+      <div class="fields">
+        <label class="field">素材或投放目标<input name="goal" maxlength="180" value="${html(draft.goal)}" placeholder="记录素材版本和本轮试投目标"></label>
+        <label class="field">受众和测试变量<input name="audience" maxlength="180" value="${html(draft.audience)}" placeholder="记录人群、创意角度或出价假设"></label>
+        <div class="field-grid">
+          ${numberField('budget', '预算上限（元）', draft.budget, { min: 0, step: '0.01', required: true })}
+          ${numberField('orders', '预计归因订单数', draft.orders, { min: 0, step: '1', required: true })}
+          ${numberField('commission', '每笔结算前佣金（元）', draft.commission ?? commission, { min: 0, step: '0.01', required: true })}
+          ${numberField('refund', '预计退款率（%）', draft.refund, { min: 0, max: 100, step: '0.01', required: true })}
+          ${numberField('cost', '其他成本（元）', draft.cost ?? 0, { min: 0, step: '0.01', required: true })}
+        </div>
+      </div>
+      <div class="form-actions editor-actions"><button class="button primary" type="submit">测算并保存草案</button></div>
+    </form>
+    <section class="panel budget-result"><div class="panel-head"><div><h2>预算测算</h2><p>基于最后一次保存的输入</p></div></div>
+      ${task.budget ? budgetNumbers(task.budget) : '<p class="panel-note">输入预算、预计订单和退款率后查看结果。</p>'}
+      <p class="calculation-note">预计结算佣金 = 预计订单 ×（1 − 退款率）× 单笔佣金。净收益已扣除广告预算和其他成本。</p>
+    </section>
+  </div>`;
+}
+
+function budgetNumbers(draft) {
+  const estimate = estimateBudget(draft);
+  return `<dl class="results">
+    <div><dt>预计结算佣金</dt><dd>${money(estimate.settlement)}</dd></div>
+    <div><dt>预计净收益</dt><dd class="${estimate.net < 0 ? 'negative' : 'positive'}">${money(estimate.net)}</dd></div>
+    <div><dt>预计单笔获客费用</dt><dd>${estimate.acquisition === null ? '—' : money(estimate.acquisition)}</dd></div>
+    <div><dt>保本单笔获客费用</dt><dd>${estimate.breakEven === null ? '—' : estimate.breakEven < 0 ? '无法保本' : money(estimate.breakEven)}</dd></div>
+  </dl>`;
+}
+
+function renderSources() {
+  return sectionTitle('数据源', '查看选品、内容搜索与投流的数据来源和接入状态。') +
+    `<div class="task-grid">${sources.map(source => `<article class="panel task-card">
+      <div class="task-card-top"><span class="stat-icon blue">${icon('plug', 21)}</span><div><h2>${source.name}</h2><small>${source.platform}</small></div></div>
+      <p>${source.purpose}</p><div class="task-meta">${badge(source.status, 'muted')}${href(source.url, '查看来源文档')}</div>
+    </article>`).join('')}</div>`;
+}
+
+function numberField(name, label, value, { min, max, step, required } = {}) {
+  return `<label class="field">${label}<input type="number" name="${name}" value="${html(value)}" min="${min ?? 0}"${max !== undefined ? ` max="${max}"` : ''} step="${step || 'any'}"${required ? ' required' : ''}></label>`;
+}
+
+function showDialog(title, content) {
+  dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close" aria-label="关闭">${icon('close')}</button></div>${content}`;
+  if (!dialog.open) dialog.showModal();
+  else dialog.querySelector('input, textarea, select, button')?.focus();
+}
+
+function productForm(product = {}) {
+  const editing = Boolean(product.id);
+  const trackedCategories = [...new Set([...categories, ...state.products.map(item => item.category)])];
+  showDialog(editing ? '编辑商品资料' : '导入商品', `
+  <form data-form="product" data-id="${html(product.id)}">
+    <div class="dialog-body fields">
+      <label class="field">商品名称<input name="name" required maxlength="160" value="${html(product.name)}" placeholder="输入商品名" autofocus></label>
+      <div class="field-grid">
+        <label class="field">平台<span class="select-wrap"><select name="platform" aria-label="平台" ${editing ? 'disabled' : ''}>${options(platforms, product.platform || (platforms.includes(filters.platform) ? filters.platform : platforms[0]))}</select>${icon('down', 14)}</span></label>
+        <label class="field">类目<span class="select-wrap"><select name="category" aria-label="类目">${options(trackedCategories, product.category)}</select>${icon('down', 14)}</span></label>
+        ${numberField('price', '参考售价（元）', product.price, { min: 0.01, step: '0.01' })}
+        ${numberField('commission', '佣金率（%）', product.commission, { min: 0, max: 100, step: '0.01' })}
+        <label class="field">选品信号<span class="select-wrap"><select name="signal" aria-label="选品信号">${options(['待补数据','近期起量','持续热卖'], product.signal)}</select>${icon('down', 14)}</span></label>
+        <label class="field">推广资格<span class="select-wrap"><select name="verification" aria-label="推广资格">${options(['待核验', '可推广', '不可推广'], product.verification)}</select>${icon('down', 14)}</span></label>
+      </div>
+      <label class="field">商品链接<input type="url" name="url" value="${html(product.url)}" placeholder="https://…"></label>
+      <label class="field">推荐理由<textarea name="reason" rows="3" maxlength="600" placeholder="例如：可演示性、受众匹配、价格带">${html(product.reason)}</textarea></label>
+      <p class="form-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-actions"><button type="button" class="button secondary" data-action="close">取消</button><button class="button primary" type="submit">${editing ? '保存商品资料' : '保存到选品池'}</button></div>
+  </form>`);
+}
+
+function productDetail(product) {
+  const task = taskFor(product.id);
+  const disabled = product.verification === '不可推广' && !task;
+  showDialog('商品详情', `
+    <div class="dialog-body">
+      <div class="detail-header">${productPhoto(product)}<div><h3>${html(product.name)}</h3><div class="badges">${platformBadge(product.platform)}${badge(product.source, 'muted')}</div></div></div>
+      <dl class="details-grid">
+        <div><dt>类目</dt><dd>${html(product.category)}</dd></div><div><dt>价格</dt><dd>${money(product.price)}</dd></div>
+        <div><dt>佣金率</dt><dd>${product.commission == null ? '待补' : `${product.commission}%`}</dd></div>
+        <div><dt>推广资格</dt><dd>${html(product.verification)}</dd></div>
+      </dl>
+      <div class="detail-reason"><strong>推荐理由</strong><p>${html(product.reason || '暂无推荐理由')}</p></div>
+      ${product.buyinEvidence ? buyinCardEvidence(product.buyinEvidence) : ''}
+      ${href(product.url, '打开原商品页')}
+      ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '抖音' ? '商品 ID' : 'SKU ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
+      <p class="muted-text">${disabled ? '当前标记为不可推广。更正资格后可创建任务。' : product.verification === '待核验' ? '可先确认选品并做内容准备。推广资格请到官方端核对后回填。' : '推广资格为当前记录的人工核验结果。'}</p>
+    </div>
+    <div class="dialog-actions"><button class="button secondary" data-action="edit-product" data-id="${html(product.id)}">编辑资料</button>
+      <button class="button primary" data-action="${task ? 'open-task' : 'confirm'}" data-id="${html(task?.id || product.id)}" ${disabled ? 'disabled' : ''}>${task ? '打开商品任务' : '确认选品并创建任务'}</button></div>`);
+}
+
+function csvDialog() {
+  showDialog('导入商品清单', `
+    <form data-form="csv">
+      <div class="dialog-body fields">
+        <p>上传 UTF-8 CSV。商品名称、平台为必填，平台填写「抖音」或「小红书」。重复商品会自动跳过。</p>
+        <a class="text-link" href="./products-template.csv" download>下载 CSV 模板</a>
+        <label class="field">选择文件<input name="csv" type="file" accept=".csv,text/csv" required></label>
+        <p class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-action="close">取消</button><button class="button primary" type="submit">导入商品</button></div>
+    </form>`);
+}
+
+function referenceForm(task, reference) {
+  const editing = Boolean(reference);
+  showDialog(editing ? '编辑对标拆解' : '添加对标素材', `
+    <form data-form="reference" data-id="${html(task.id)}" data-reference-id="${html(reference?.id)}">
+      <div class="dialog-body fields">
+        <label class="field">作品标题<input name="title" required maxlength="160" value="${html(reference?.title)}" ${editing ? 'readonly' : 'autofocus'}></label>
+        <label class="field">来源平台<span class="select-wrap"><select name="platform" aria-label="来源平台" ${editing ? 'disabled' : ''}>${options(platforms, reference?.platform || productOf(task)?.platform)}</select>${icon('down', 14)}</span></label>
+        <label class="field">分享链接或分享文案<textarea name="url" rows="2" required ${editing ? 'readonly' : ''} placeholder="粘贴含 http 或 https 链接的分享内容">${html(reference?.url)}</textarea></label>
+        <label class="field">拆解说明<textarea name="notes" rows="4" maxlength="1200" placeholder="记录开头、演示、节奏、购买理由或指标来源" ${editing ? 'autofocus' : ''}>${html(reference?.notes)}</textarea></label>
+        <p class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-action="close">取消</button><button class="button primary" type="submit">保存对标</button></div>
+    </form>`);
+}
+
+function helpDialog() {
+  showDialog('使用帮助', `<div class="dialog-body">
+    <ol class="help-list">
+      <li>手动录入或导入商品。标注推荐理由，在官方端核验推广资格。</li>
+      <li>确认选品，把视频或笔记的分享链接关联到商品任务。</li>
+      <li>采用有用的对标，编辑并保存抖音短视频或小红书图文简报。</li>
+      <li>抖音任务可以测算预算并保存草案。数据保存在当前浏览器。</li>
+    </ol>
+  </div><div class="dialog-actions"><button class="button primary" data-action="close">完成</button></div>`);
+}
+
+function confirmProduct(product) {
+  if (product.verification === '不可推广') return;
+  let task = taskFor(product.id);
+  if (!task) {
+    task = { id: crypto.randomUUID(), productId: product.id, brief: null, budget: null };
+    state.tasks.unshift(task);
+    persist('已确认选品并创建任务');
+  }
+  dialog.close();
+  go('references', task);
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const { action, id, value } = button.dataset;
+  const product = state.products.find(item => item.id === id);
+  const task = state.tasks.find(item => item.id === id);
+  switch (action) {
+    case 'buyin-images': {
+      if (!buyinActive() && buyinState?.lastResult) void replenishBuyinImages(buyinState.lastResult);
+      break;
+    }
+    case 'close': dialog.close(); break;
+    case 'menu': mobileNav = !mobileNav; render(); break;
+    case 'help': helpDialog(); break;
+    case 'product': productForm(); break;
+    case 'csv': csvDialog(); break;
+    case 'detail': if (product) productDetail(product); break;
+    case 'edit-product': if (product) productForm(product); break;
+    case 'confirm': if (product) confirmProduct(product); break;
+    case 'platform': filters.platform = value; render(); break;
+    case 'filter':
+      if (value === 'tasks') go('tasks');
+      else {
+        Object.assign(filters, { platform: '全部平台', query: '', category: '', view: value });
+        render();
+      }
+      break;
+    case 'open-task':
+      if (dialog.open) dialog.close();
+      if (task) go('tasks', task);
+      break;
+    case 'next-task': if (task) go(taskStage(task)[1], task); break;
+    case 'task-page': if (task) go(value, task); break;
+    case 'reference': if (task) referenceForm(task); break;
+    case 'edit-reference': {
+      const reference = state.references.find(item => item.id === id);
+      const owner = state.tasks.find(item => item.id === reference?.taskId);
+      if (owner) referenceForm(owner, reference);
+      break;
+    }
+    case 'save-result': if (task) saveDiscoveryResult(task, Number(value)); break;
+    case 'toggle-reference': {
+      const reference = state.references.find(item => item.id === id);
+      if (!reference) break;
+      reference.selected = !reference.selected;
+      persist(reference.selected ? '已采用该对标' : '已取消采用');
+      render();
+      break;
+    }
+  }
+});
+
+document.addEventListener('change', event => {
+  const { filter, taskPicker } = event.target.dataset;
+  if (filter) {
+    filters[filter] = event.target.value;
+    document.querySelector('#table-results').innerHTML = productTable();
+  }
+  if (taskPicker !== undefined) {
+    selectedTaskId = event.target.value;
+    render();
+    document.querySelector('#task-select')?.focus();
+  }
+});
+
+document.addEventListener('input', event => {
+  if (event.target.name !== 'search') return;
+  filters.query = event.target.value;
+  document.querySelector('#table-results').innerHTML = productTable();
+});
+
+function formError(form, error) {
+  const node = form.querySelector('.form-error');
+  if (node) {
+    node.textContent = error;
+    node.hidden = false;
+  } else notify(error);
+}
+
+function readOptionalNumber(data, name) {
+  return data.get(name) === '' ? null : Number(data.get(name));
+}
+
+function submitProduct(data, id) {
+  const existing = state.products.find(product => product.id === id);
+  const name = data.get('name').trim();
+  const enteredUrl = data.get('url').trim();
+  const url = safeUrl(enteredUrl);
+  if (!name) throw new Error('请输入商品名称。');
+  if (enteredUrl && !url) throw new Error('请输入有效的 HTTP 或 HTTPS 链接。');
+  const fields = {
+    name, url, platform: existing?.platform || data.get('platform'), category: data.get('category'),
+    price: readOptionalNumber(data, 'price'), commission: readOptionalNumber(data, 'commission'),
+    signal: data.get('signal'), verification: data.get('verification'), reason: data.get('reason').trim()
+  };
+  const product = { id: crypto.randomUUID(), source: url ? '链接录入' : '手动录入', ...existing, ...fields };
+  const candidates = state.products.filter(item => item.id !== id);
+  const merged = mergeProducts(candidates, [product]);
+  if (merged.length === candidates.length) throw new Error('已有相同的商品链接。未填写链接时，同平台同名商品只保留一条。');
+  if (existing) Object.assign(existing, product);
+  else {
+    state.products = merged;
+    Object.assign(filters, { platform: '全部平台', query: '', category: '', view: 'all', sort: 'default' });
+  }
+  persist(existing ? '商品资料已保存' : '已加入选品池');
+  dialog.close();
+  render();
+}
+
+async function submitCsv(data) {
+  const file = data.get('csv');
+  if (!file?.size) throw new Error('请选择有内容的 CSV 文件。');
+  const incoming = parseCsv(await file.text());
+  const merged = mergeProducts(state.products, incoming);
+  const count = merged.length - state.products.length;
+  state.products = merged;
+  Object.assign(filters, { platform: '全部平台', query: '', category: '', view: 'all', sort: 'default' });
+  persist(`已导入 ${count} 件商品，跳过 ${incoming.length - count} 件重复商品`);
+  dialog.close();
+  render();
+}
+
+function submitReference(data, task, form) {
+  const referenceId = form.dataset.referenceId;
+  if (referenceId) {
+    const reference = state.references.find(item => item.id === referenceId && item.taskId === task.id);
+    if (!reference) throw new Error('这条对标素材已不存在。');
+    reference.notes = data.get('notes').trim();
+    persist('对标拆解已保存');
+    dialog.close();
+    render();
+    return;
+  }
+  const title = data.get('title').trim();
+  const url = shareUrl(data.get('url'));
+  if (!title || !url) throw new Error('请输入作品标题和有效的分享链接。');
+  const platform = data.get('platform');
+  const work = { title, url, platform, origin: '手动录入' };
+  const notes = data.get('notes').trim();
+  if (isSaved(task, work)) throw new Error('这条作品已在当前任务中。');
+  state.references.unshift({ ...work, id: crypto.randomUUID(), taskId: task.id, notes, selected: false });
+  persist('对标素材已添加');
+  dialog.close();
+  render();
+}
+
+document.addEventListener('submit', async event => {
+  const form = event.target;
+  const { form: kind, id } = form.dataset;
+  if (!kind) return;
+  event.preventDefault();
+  const data = new FormData(form);
+  const task = state.tasks.find(item => item.id === id);
+  const submit = event.submitter;
+  if (submit) submit.disabled = true;
+  try {
+    if (kind === 'product') submitProduct(data, id);
+    if (kind === 'csv') await submitCsv(data);
+    if (kind === 'buyin') await startBuyin(data, submit?.value === 'import');
+    if (kind === 'reference') submitReference(data, task, form);
+    if (kind === 'discovery' && task) {
+      const query = Object.fromEntries(data);
+      query.keyword = query.keyword.trim();
+      if (!query.keyword) throw new Error('请输入关键词。');
+      runDiscovery(task, query);
+    }
+    if (kind === 'brief' && task) {
+      const brief = Object.fromEntries([...data].map(([key, value]) => [key, value.trim()]));
+      if (!brief.title) throw new Error('请输入简报标题。');
+      task.brief = brief;
+      persist('内容简报已保存');
+      render();
+    }
+    if (kind === 'budget' && task) {
+      task.budget = Object.fromEntries([...data].map(([key, value]) => [key, ['goal', 'audience'].includes(key) ? value.trim() : Number(value)]));
+      persist('投流测算草案已保存');
+      render();
+    }
+  } catch (error) {
+    formError(form, error.message);
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+});
+
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  document.querySelector('#main').focus();
+});
+
+window.addEventListener('hashchange', () => {
+  mobileNav = false;
+  render();
+  if (currentPage() === 'buyin') void refreshBuyin();
+  document.querySelector('#main').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
+
+render();
+void refreshBuyin();
+
+function discoveryFor(task) {
+  if (!discoveryByTask.has(task.id)) {
+    const product = productOf(task);
+    discoveryByTask.set(task.id, {
+      form: { keyword: product.name, platform: product.platform, sort: 'general', period: 'all' },
+      query: null, items: [], summary: ''
+    });
+  }
+  return discoveryByTask.get(task.id);
+}
+
+function workMetadata(work) {
+  const source = badge(work.origin || '手动录入', 'muted');
+  const type = { video: '视频', image: '图文' }[work.contentType];
+  const publishedDate = work.publishedAt ? new Date(work.publishedAt * 1000) : null;
+  const retrievedDate = work.retrievedAt ? new Date(work.retrievedAt) : null;
+  const published = publishedDate && Number.isFinite(+publishedDate) ? `发布 ${shortDate.format(publishedDate)}` : '';
+  const retrieved = retrievedDate && Number.isFinite(+retrievedDate) ? `采集 ${shortDate.format(retrievedDate)}` : '';
+  return [source, type, work.author, published, retrieved].filter(Boolean)
+    .map((info, index) => index === 0 ? info : `<span>${html(info)}</span>`).join('');
+}
+
+function metrics(work) {
+  const labels = { views: '播放', likes: '赞', collects: '收藏', comments: '评论', shares: '分享' };
+  const known = Object.entries(labels).filter(([key]) => Number.isInteger(work.counts?.[key]));
+  if (!known.length) return '<span class="muted-text">暂无互动数据</span>';
+  return known.map(([key, label]) => `<span>${label} <strong>${number.format(work.counts[key])}</strong></span>`).join('');
+}
+
+function discoverySelect(name, label, values, selected) {
+  return `<label class="field">${label}<span class="select-wrap"><select name="${name}" aria-label="${label}">${options(values, selected)}</select>${icon('down', 14)}</span></label>`;
+}
+
+function renderDiscovery(task) {
+  const session = discoveryFor(task);
+  const { form, query, items, summary } = session;
+  return `<section class="panel discovery-panel" aria-labelledby="discovery-title">
+    <div class="panel-head"><div><h2 id="discovery-title">搜索对标</h2><p>用商品名、场景词或痛点找作品，选入任务后再拆解。</p></div></div>
+    <form class="discovery-form" data-form="discovery" data-id="${html(task.id)}">
+      <div class="discovery-fields">
+        <label class="field keyword-field">搜索关键词<input name="keyword" maxlength="100" required value="${html(form.keyword)}" placeholder="输入商品名、场景词或痛点"></label>
+        ${discoverySelect('platform', '搜索平台', platforms, form.platform)}
+        ${discoverySelect('sort', '排序方式', [['general', '综合'], ['time_descending', '最新发布'], ['like_count_descending', '点赞最多']], form.sort)}
+        ${discoverySelect('period', '发布时间', [['all', '不限时间'], ['day', '一天内'], ['week', '一周内'], ['half_year', '半年内']], form.period)}
+      </div>
+      <div class="discovery-action">
+        <p>搜索所有任务中已保存的作品。</p>
+        <button class="button primary" type="submit">${icon('search', 17)}搜索本地素材</button>
+      </div>
+    </form>
+    ${query ? `<div class="discovery-results" tabindex="-1">
+      <div class="discovery-results-heading"><strong>${html(query.platform)} · ${html(query.keyword)}</strong><span role="status">${html(summary)}</span></div>
+      ${items.map((work, index) => {
+        const saved = isSaved(task, work);
+        return `<article class="search-result">
+          <div class="result-work"><h3>${html(work.title)}</h3><div class="work-details">${workMetadata(work)}</div>
+          <div class="result-metrics">${metrics(work)}</div></div>
+          <div class="result-actions">${href(work.url, '打开原作品')}<button class="button ${saved ? 'secondary' : 'primary'} small" ${saved ? 'disabled' : ''} data-action="save-result" data-id="${html(task.id)}" data-value="${index}">${saved ? '已在当前任务' : '加入当前任务'}</button></div>
+        </article>`;
+      }).join('')}
+    </div>` : ''}
+  </section>`;
+}
+
+function isSaved(task, work) {
+  return state.references.some(reference => reference.taskId === task.id && sameWork(reference, work));
+}
+
+function saveDiscoveryResult(task, index) {
+  const result = discoveryFor(task).items[index];
+  if (!result || isSaved(task, result)) return;
+  state.references.unshift({ ...result, id: crypto.randomUUID(), taskId: task.id, notes: '', selected: false });
+  persist('已加入当前商品任务');
+  render();
+}
+
+function runDiscovery(task, query) {
+  const session = discoveryFor(task);
+  const items = findLocalReferences(state.references, query);
+  const summary = items.length ? `${items.length} 条本地作品` : '本地没有匹配的作品，可换词或手动添加。';
+  Object.assign(session, { form: query, query, items, summary });
+  render();
+  document.querySelector('.discovery-results')?.focus({ preventScroll: true });
+}
+
+function shareUrl(text) {
+  const match = text.replace(/(https?)\\:/gi, '$1:').match(/https?:\/\/[^\s<>"，。；、！？）】]+/i)?.[0];
+  return safeUrl(match);
+}
+
+function renderBuyin() {
+  const plan = buyinState?.job?.plan || {};
+  return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，自动搜商品、筛选和入池。') + `
+    <div class="editor-layout buyin-layout">
+      <section class="panel">
+        <div class="panel-head"><div><h2>选品策略</h2><p>后台搜索或导入后应用同一套筛选条件</p></div></div>
+        <form data-form="buyin" class="buyin-form fields">
+          <label class="field">选品方向<input name="direction" list="buyin-directions" required maxlength="120" value="${html(plan.direction || '家居日用')}" placeholder="类目，或以逗号分开的商品方向"></label>
+          <datalist id="buyin-directions">${options(['家居日用', '个护家清', '食品饮料', '宠物用品', '户外用品'])}</datalist>
+          <label class="field">目标受众或场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
+          <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
+            ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
+            ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
+            ${numberField('minMonthly', '最低月销', plan.minMonthly ?? 100, { min: 0, step: '1' })}
+            ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
+            ${numberField('minShopScore', '最低店铺分（0 为不限）', plan.minShopScore ?? 85, { min: 0, max: 100, step: '1' })}
+          </div></details>
+          <details class="buyin-thresholds"><summary>附加排序权重</summary><div class="field-grid">
+            ${numberField('demonstrationWeight', '演示性加分', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
+          </div><p class="muted-text">按商品标题识别，每项 0–20 分。设为 0 时关闭该项。</p></details>
+          <label class="field">百应商品响应 JSON（可选）<input type="file" name="snapshot" accept=".json,application/json"></label>
+          <p class="form-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button class="button primary" type="submit" value="start" ${buyinActive() ? 'disabled' : ''}>开始后台选品</button>
+            <button class="button secondary" type="submit" value="import" ${buyinActive() ? 'disabled' : ''}>导入并筛选</button>
+          </div>
+        </form>
+      </section>
+      <div id="buyin-progress">${renderBuyinProgress()}</div>
+    </div>
+    <div id="buyin-recommendations">${renderBuyinResults()}</div>`;
+}
+
+function buyinActive() {
+  return Boolean(buyinBrowserProgress) || ['running', 'awaiting_login'].includes(buyinState?.job?.state);
+}
+
+function renderBuyinProgress() {
+  const markup = renderBuyinCurrentRun();
+  const log = new Map(readBuyinLocalLog().map(item => [item.id, item]));
+  for (const item of buyinState?.history || []) {
+    if (item.state !== 'started' || !log.has(item.id)) log.set(item.id, item);
+  }
+  const timestamp = item => item.startedAt || item.finishedAt || '';
+  const items = [...log.values()].sort((a, b) => timestamp(b).localeCompare(timestamp(a)));
+  return `<div class="buyin-progress-stack">
+    ${buyinRequestError ? `<p class="panel-note" role="status">${html(buyinRequestError)}</p>` : ''}
+    ${buyinImageNote ? `<p class="panel-note" role="status">${html(buyinImageNote)}</p>` : ''}
+    ${markup}
+    <section class="panel">
+      <div class="panel-head"><div><h2>任务日志</h2><p>${items.length} 条记录</p></div></div>
+      ${items.length ? `<ol class="buyin-log">${items.map(item => {
+        const dateLabel = timestamp(item) ? runDate.format(new Date(timestamp(item))) : '';
+        const status = item.state === 'started'
+          ? (buyinActiveRunId === item.id || buyinState?.job?.id === item.id && buyinActive() ? '等待结果' : '未记录完成')
+          : item.state === 'done' ? '任务完成' : '任务失败';
+        return `<li><div class="buyin-log-head"><strong>${html(item.direction)}</strong>
+          ${badge(status, item.state === 'done' ? 'green' : item.state === 'failed' ? 'amber' : 'muted')}</div>
+          <time datetime="${html(timestamp(item))}">${html(dateLabel)}</time>
+          ${item.state === 'done' ? `<p>商品卡 ${item.total} 张 · 主图 ${item.images} 张 · 推荐 ${item.recommended} 件（${item.recommendedImages} 件有图）</p>` : ''}
+          ${item.searches?.length ? `<ul class="buyin-log-queries">${item.searches.map(search => `<li>${html(search.keyword)} · ${search.state === 'failed' ? html(search.error || '读取未确认') : `${search.count} 张`}</li>`).join('')}</ul>` : ''}
+          ${item.error ? `<p>${html(item.error)}</p>` : ''}
+        </li>`;
+      }).join('')}</ol>` : '<p class="panel-note">还没有任务记录。</p>'}
+    </section></div>`;
+}
+
+function renderBuyinCurrentRun() {
+  if (buyinBrowserProgress) {
+    return `<section class="panel buyin-status"><div class="panel-head"><h2>任务进度</h2></div>
+      <p class="buyin-progress-body" role="status">${html(buyinBrowserProgress)}</p></section>`;
+  }
+  const snapshot = buyinState;
+  const job = snapshot?.job;
+  const stateLabels = {
+    running: '后台运行中', awaiting_login: '等待扫码', done: '任务完成', failed: '任务暂停'
+  };
+  return `<section class="panel buyin-status">
+    <div class="panel-head"><div><h2>任务进度</h2><p>${job ? html(job.plan.direction) : '等待启动任务'}</p></div>
+      ${job ? badge(stateLabels[job.state], job.state === 'done' ? 'green' : 'blue') : ''}</div>
+    ${job?.state === 'awaiting_login' ? `<div class="buyin-auth">
+      <img src="/api/buyin/qr?v=${snapshot.qrGeneration}" width="200" height="200" alt="抖音电商百应扫码登录二维码">
+      <p>请用有选品广场权限的抖音账号扫码。登录成功后，任务自动继续。</p>
+    </div>` : ''}
+    ${job?.imported ? `<p class="buyin-progress-body" role="status">${job.viaBrowser ? '已读取百应商品卡并完成筛选。' : '商品响应已完成筛选。'}</p>` : job ? `<div class="buyin-progress-body" role="status">
+      <p>已检查 ${job.completed} / ${job.plan.queries.length} 个搜索词</p>
+      ${job.currentKeyword ? `<p>正在搜索 ${html(job.currentKeyword)}</p>` : ''}
+      <p class="muted-text">搜索词 · ${html(job.plan.queries.join('、'))}</p>
+      ${job.error ? `<p class="form-error" role="alert">${html(job.error)}</p>` : ''}
+    </div>` : ''}
+  </section>`;
+}
+
+function buyinCardEvidence(item) {
+  const fields = [
+    item.price != null ? ['到手价', money(item.price)] : null,
+    item.regularPrice != null ? ['常规价', money(item.regularPrice)] : null,
+    item.monthly ? ['月销', item.monthly] : null,
+    item.promotionId ? ['推广 ID', item.promotionId] : null,
+    item.shop ? ['店铺', item.shop] : null,
+    item.shopScore != null ? ['店铺分', String(item.shopScore)] : null,
+    item.pageCommission != null ? ['页面佣金', `${item.pageCommission}%`] : null,
+    item.leaderCommission != null ? ['团长佣金', `${item.leaderCommission}%`] : null,
+    item.adCommission != null ? ['投放期佣金', `${item.adCommission}%`] : null,
+    item.favorableRate != null ? ['好评率', `${item.favorableRate}%`] : null,
+    item.estimatedCommission != null ? ['页面预估单笔佣金', money(item.estimatedCommission)] : null,
+    item.promoterCount ? ['带货达人数', item.promoterCount] : null
+  ].filter(Boolean);
+  return `<dl class="buyin-facts">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)}</dd></div>`).join('')}</dl>`;
+}
+
+function renderBuyinResults() {
+  const result = buyinState?.lastResult;
+  if (!result) return '';
+  const { summary, candidates, searches } = result;
+  const images = result.observations.filter(item => item.imageUrl).length;
+  const canSupplement = result.observations.some(item => item.keyword && !item.imageUrl);
+  return `<section class="panel buyin-results">
+    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 通过 ${summary.passed} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
+      <div class="form-actions">${canSupplement ? `<button class="button secondary small" data-action="buyin-images" ${buyinActive() ? 'disabled' : ''}>补主图</button>` : ''}
+      <a class="button secondary small" href="#products">查看选品池</a></div></div>
+    <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
+    ${searches.filter(item => item.error).map(item => `<p class="panel-note">${html(item.keyword)} · ${html(item.error)}</p>`).join('')}
+    ${!candidates.length ? '<p class="panel-note">本轮没有通过基础筛选的商品。</p>' : ''}
+    ${candidates.map(item => `<article class="buyin-recommendation">
+      <div class="buyin-result-title">${item.imageUrl ? productPhoto({ buyinEvidence: item }) : ''}<h3>${html(item.title)}</h3>${badge(`推荐分 ${item.score}`,'blue')}</div>
+      ${buyinCardEvidence(item)}
+      <p>${html(item.base.join(' · '))}</p>
+      ${item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
+      ${href(item.url, '查看原商品')}
+    </article>`).join('')}
+  </section>`;
+}
+
+async function buyinPost(path, input) {
+  let response;
+  try {
+    response = await fetch('/api/buyin/' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      signal: path === 'history' ? AbortSignal.timeout(3000) : undefined
+    });
+  } catch {
+    throw new Error('无法连接本机工作台服务。');
+  }
+  const accepted = await response.json();
+  if (!response.ok) throw new Error(accepted.error || '百应任务无法完成。');
+  return accepted;
+}
+
+function readBuyinLocalLog() {
+  try { return JSON.parse(localStorage.getItem(buyinLocalLogKey)) || []; }
+  catch { return []; }
+}
+
+function saveBuyinLocalLog(entry, recorded) {
+  try {
+    const items = readBuyinLocalLog().filter(item => item.id !== entry.id);
+    if (!recorded) items.push(entry);
+    localStorage.setItem(buyinLocalLogKey, JSON.stringify(items));
+  } catch { /* Browser storage can be unavailable. */ }
+}
+
+async function recordBuyinAttempt(entry) {
+  try {
+    await buyinPost('history', entry);
+    saveBuyinLocalLog(entry, true);
+    void refreshBuyin();
+  } catch {
+    saveBuyinLocalLog(entry, false);
+  }
+}
+
+function buyinBrowserRequest(action, keyword, timeout) {
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    function receive(event) {
+      const message = event.data;
+      if (event.source !== window || event.origin !== location.origin ||
+          message?.type !== 'affiliate-buyin-response' || message.id !== id) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', receive);
+      resolve(message);
+    }
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', receive);
+      reject(new Error(action === 'ping'
+        ? '未连接百应。请在已加载「电商带货工作台 · 百应连接」的 Edge 中打开或刷新工作台。'
+        : '百应标签页读取超时，请检查选品广场是否仍然打开。'));
+    }, timeout);
+    window.addEventListener('message', receive);
+    window.postMessage({ type: 'affiliate-buyin-request', id, action, keyword }, location.origin);
+  });
+}
+
+async function startBuyin(data, importing) {
+  if (buyinActive()) throw new Error('请等待当前选品任务完成。');
+  buyinRequestError = '';
+  buyinImageNote = '';
+  const input = Object.fromEntries(data);
+  delete input.snapshot;
+  input.runId = crypto.randomUUID();
+  buyinActiveRunId = input.runId;
+  const attempt = { id: input.runId, direction: input.direction.trim(), startedAt: new Date().toISOString(), state: 'started' };
+  buyinBrowserProgress = importing ? '正在导入商品' : '正在连接 Edge 的百应选品广场';
+  updateBuyinPanels(false);
+  let resultsChanged = false;
+  try {
+    await recordBuyinAttempt(attempt);
+    if (importing) {
+      const file = data.get('snapshot');
+      if (!file?.size) throw new Error('请先选择百应商品响应 JSON。');
+      if (file.size > 5_000_000) throw new Error('单个 JSON 文件最多 5 MB。');
+      try { input.snapshot = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+      catch { throw new Error('无法读取 JSON，请检查文件格式。'); }
+    } else {
+      const plan = await buyinPost('plan', input);
+      const connection = await buyinBrowserRequest('ping', '', 2500);
+      if (!connection.ready) throw new Error(connection.error || '无法连接 Edge 的百应选品广场。');
+      input.browserBatches = [];
+      let stopped;
+      for (const [index, keyword] of plan.queries.entries()) {
+        if (stopped) {
+          input.browserBatches.push({ keyword, error: '百应连接已暂停，未搜索。' });
+          continue;
+        }
+        buyinBrowserProgress = `正在搜索 ${keyword}（${index + 1}/${plan.queries.length}）`;
+        updateBuyinPanels(false);
+        const { error, cards, stop } = await buyinBrowserRequest('search', keyword, 35000);
+        input.browserBatches.push({ keyword, cards, error });
+        stopped = stop;
+      }
+    }
+    const accepted = await buyinPost('import', input);
+    buyinResultVersion++;
+    buyinState = { ...buyinState, ...accepted };
+    saveBuyinLocalLog(attempt, true);
+    const counts = applyBuyinResult(accepted.lastResult);
+    resultsChanged = true;
+    if (counts) notify(`新增 ${counts.added} 件，更新 ${counts.updated} 件，跳过 ${counts.unchanged} 件`);
+  } catch (error) {
+    await recordBuyinAttempt({ ...attempt, state: 'failed', finishedAt: new Date().toISOString(), error: error.message });
+    throw error;
+  } finally {
+    buyinBrowserProgress = '';
+    buyinActiveRunId = '';
+    updateBuyinPanels(resultsChanged);
+  }
+  if (resultsChanged && !importing) await replenishBuyinImages(buyinState.lastResult);
+}
+
+async function replenishBuyinImages(result) {
+  const queries = [...new Set(result.observations.filter(item => !item.imageUrl && item.keyword).map(item => item.keyword))];
+  if (!queries.length) return;
+  buyinImageNote = '';
+  let added = 0;
+  let background = false;
+  try {
+    for (const keyword of queries) {
+      buyinBrowserProgress = `商品已保存，正在补主图 · ${keyword}`;
+      updateBuyinPanels(true);
+      const { cards, error, visibility } = await buyinBrowserRequest('images', keyword, 45000);
+      if (error) throw new Error(error);
+      background ||= visibility === 'hidden';
+      const accepted = await buyinPost('images', { runId: result.id, keyword, cards, visibility });
+      buyinResultVersion++;
+      buyinState = accepted;
+      added += accepted.addedImages;
+      const updated = applyBuyinResult(accepted.lastResult);
+      if (updated && currentPage() === 'products' && !dialog.open) render();
+    }
+    const remaining = buyinState.lastResult.observations.filter(item => !item.imageUrl).length;
+    buyinImageNote = `本次补回 ${added} 张主图${remaining ? `，还有 ${remaining} 张缺图` : ''}。`;
+    if (remaining && background) buyinImageNote += '百应标签页在后台时，部分主图可能仍是占位图。';
+  } catch (error) {
+    buyinImageNote = `已补回 ${added} 张主图。补图中断：${error.message}`;
+  } finally {
+    buyinBrowserProgress = '';
+    updateBuyinPanels(true);
+  }
+}
+
+function applyBuyinResult(result) {
+  if (!result || state.lastBuyinId === result.id && (state.lastBuyinImageRevision || 0) >= (result.imageRevision || 0)) return false;
+  const { products, counts } = mergeBuyinResult(state.products, result);
+  state.products = products;
+  state.lastBuyinId = result.id;
+  state.lastBuyinImageRevision = result.imageRevision || 0;
+  saveState(state);
+  return counts;
+}
+
+function updateBuyinPanels(resultsChanged) {
+  if (currentPage() !== 'buyin') return;
+  const progress = document.querySelector('#buyin-progress');
+  if (progress) progress.innerHTML = renderBuyinProgress();
+  const results = document.querySelector('#buyin-recommendations');
+  if (resultsChanged && results) results.innerHTML = renderBuyinResults();
+  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"]')) {
+    button.disabled = buyinActive();
+  }
+}
+
+async function refreshBuyin() {
+  if (buyinRefreshing) return;
+  clearTimeout(buyinTimer);
+  buyinRefreshing = true;
+  try {
+    const version = buyinResultVersion;
+    const response = await fetch('/api/buyin/status', { cache: 'no-store' });
+    if (!response.ok) throw new Error('无法读取百应后台任务。');
+    const snapshot = await response.json();
+    if (version !== buyinResultVersion) return;
+    const previous = buyinState;
+    const priorError = buyinRequestError;
+    buyinRequestError = '';
+    buyinState = snapshot;
+    const updated = applyBuyinResult(snapshot.lastResult);
+    if (updated && currentPage() === 'products' && !dialog.open) render();
+    if (priorError || JSON.stringify(previous) !== JSON.stringify(snapshot)) {
+      updateBuyinPanels(previous?.lastResult?.id !== snapshot.lastResult?.id ||
+        previous?.lastResult?.imageRevision !== snapshot.lastResult?.imageRevision);
+    }
+  } catch (error) {
+    buyinRequestError = '暂时无法更新任务状态，已保存的记录仍可查看。';
+    updateBuyinPanels(false);
+  } finally {
+    buyinRefreshing = false;
+    if (buyinActive() || currentPage() === 'buyin') buyinTimer = setTimeout(refreshBuyin, 1600);
+  }
+}

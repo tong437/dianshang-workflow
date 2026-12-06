@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "电商带货工作台 · 百应连接",
+  "version": "0.1.0",
+  "description": "在已打开的百应选品广场搜索，并将页面商品卡交给本机工作台筛选。",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://buyin.jinritemai.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/*", "http://localhost/*"],
+    "js": ["bridge.js"]
+  }]
+}

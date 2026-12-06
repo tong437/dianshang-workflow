@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.DS_Store
+*.log
+coverage/
+
+# 本地业务资料和采集样本，不进入公开仓库。
+/电商带货工作流*.docx
+/带货工作流.drawio
+/百应截图-*.csv
+/local-data/
