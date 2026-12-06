@@ -73,11 +73,33 @@ test('applies the basic filter before content scoring and preserves distinct com
     { ...sample, productId: '10004', price: 3 },
     { ...sample, productId: '10005', title: '桌面小装饰', monthly: '2.2万', pageCommission: 6 }, sample
   ], plan);
-  assert.deepEqual(output.summary, { unique: 5, rejected: 2, incomplete: 1, passed: 2 });
+  assert.deepEqual(output.summary, { unique: 5, rejected: 2, incomplete: 1, passed: 2, productionExcluded: 0 });
   assert.equal(output.candidates[0].productId, '10001');
   assert.equal(output.candidates[0].adCommission, 2);
   assert.equal(output.candidates[0].extras.length, 3);
+  assert.equal(output.candidates[0].strategy.appeal.score, null);
   assert.match(output.candidates[0].base.join(' '), /页面月销 4.21万/);
+});
+
+test('screens a mixed batch by AI production readiness and keeps video evidence separate', () => {
+  const cover = 'https://p3-aio.ecombdimg.com/cover.webp';
+  const paper = { ...sample, imageUrl: cover };
+  const bags = { ...sample, productId: '10002', title: '抽绳垃圾袋 防漏大号' };
+  const dress = { ...sample, productId: '10003', title: '通勤连衣裙 实拍试穿', imageUrl: cover };
+  const input = { snapshot: {}, audience: '宿舍 通勤', videoEvidence: [{
+    title: paper.title, productId: paper.productId,
+    samples: [{ id: 'first', views: 1000, interactions: 40 }, { id: 'second', views: 1000, interactions: 60 }]
+  }] };
+  const plan = planBuyinSearch({ ...input, productionFilter: 'ready' });
+  assert.equal(plan.direction, '混合商品批次');
+  const ready = rankBuyinProducts([bags, dress, paper], plan);
+  assert.equal(ready.summary.productionExcluded, 2);
+  assert.deepEqual(ready.candidates.map(item => item.productId), [paper.productId]);
+  assert.equal(ready.candidates[0].strategy.appeal.score, 0.5);
+  const all = rankBuyinProducts([dress, bags, paper], planBuyinSearch(input));
+  assert.deepEqual(all.candidates.map(item => item.strategy.production.status), ['ready', 'needs_material', 'deferred']);
+  assert.match(all.candidates[1].strategy.production.risk, /防漏.*真实演示/);
+  assert.equal(all.candidates[1].strategy.appeal.score, null);
 });
 
 test('imports a snapshot and refreshes previously selected goods even when they fail the new filter', () => {

@@ -448,6 +448,7 @@ function productDetail(product) {
       </dl>
       <div class="detail-reason"><strong>推荐理由</strong><p>${html(product.reason || '暂无推荐理由')}</p></div>
       ${product.buyinEvidence ? buyinCardEvidence(product.buyinEvidence) : ''}
+      ${product.buyinEvidence?.strategy ? renderBuyinStrategy(product.buyinEvidence.strategy) : ''}
       ${href(product.url, '打开原商品页')}
       ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '抖音' ? '商品 ID' : 'SKU ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
       <p class="muted-text">${disabled ? '当前标记为不可推广。更正资格后可创建任务。' : product.verification === '待核验' ? '可先确认选品并做内容准备。推广资格请到官方端核对后回填。' : '推广资格为当前记录的人工核验结果。'}</p>
@@ -805,9 +806,9 @@ function renderBuyin() {
       <section class="panel">
         <div class="panel-head"><div><h2>选品策略</h2><p>后台搜索或导入后应用同一套筛选条件</p></div></div>
         <form data-form="buyin" class="buyin-form fields">
-          <label class="field">选品方向<input name="direction" list="buyin-directions" required maxlength="120" value="${html(plan.direction || '家居日用')}" placeholder="类目，或以逗号分开的商品方向"></label>
+          <label class="field">选品方向<input name="direction" list="buyin-directions" maxlength="120" value="${html(plan.direction || '')}" placeholder="后台搜索填关键词，导入混合批次可留空"></label>
           <datalist id="buyin-directions">${options(['家居日用', '个护家清', '食品饮料', '宠物用品', '户外用品'])}</datalist>
-          <label class="field">目标受众或场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
+          <label class="field">账号粉丝兴趣或常见场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
           <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
             ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
             ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
@@ -815,11 +816,17 @@ function renderBuyin() {
             ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
             ${numberField('minShopScore', '最低店铺分（0 为不限）', plan.minShopScore ?? 85, { min: 0, max: 100, step: '1' })}
           </div></details>
+          <label class="field">AI 视频制作条件<select name="productionFilter">
+            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
+            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
+            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
+          </select></label>
           <details class="buyin-thresholds"><summary>附加排序权重</summary><div class="field-grid">
-            ${numberField('demonstrationWeight', '演示性加分', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
-          </div><p class="muted-text">按商品标题识别，每项 0–20 分。设为 0 时关闭该项。</p></details>
+          </div><p class="muted-text">每项 0–20 分。设为 0 时该项不影响排序。对标数据不足时显示待验证。</p></details>
           <label class="field">百应商品响应 JSON（可选）<input type="file" name="snapshot" accept=".json,application/json"></label>
           <p class="form-error" role="alert" hidden></p>
           <div class="form-actions">
@@ -923,15 +930,42 @@ function renderBuyinResults() {
       <a class="button secondary small" href="#products">查看选品池</a></div></div>
     <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
     ${searches.filter(item => item.error).map(item => `<p class="panel-note">${html(item.keyword)} · ${html(item.error)}</p>`).join('')}
-    ${!candidates.length ? '<p class="panel-note">本轮没有通过基础筛选的商品。</p>' : ''}
+    ${summary.productionExcluded ? `<p class="panel-note">${summary.productionExcluded} 件通过基础筛选，但未达到所选 AI 视频制作条件。</p>` : ''}
+    ${!candidates.length ? '<p class="panel-note">本轮没有通过全部选品条件的商品。</p>' : ''}
     ${candidates.map(item => `<article class="buyin-recommendation">
       <div class="buyin-result-title">${item.imageUrl ? productPhoto({ buyinEvidence: item }) : ''}<h3>${html(item.title)}</h3>${badge(`推荐分 ${item.score}`,'blue')}</div>
       ${buyinCardEvidence(item)}
       <p>${html(item.base.join(' · '))}</p>
-      ${item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
+      ${item.strategy ? renderBuyinStrategy(item.strategy) :
+        item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
       ${href(item.url, '查看原商品')}
     </article>`).join('')}
   </section>`;
+}
+
+function renderBuyinStrategy({ production, appeal, replenishment, audience }) {
+  const times = ['0–3 秒', '3–10 秒', '10–15 秒'];
+  return `<div class="buyin-strategy">
+    <div class="buyin-query-list">${badge(production.label, production.status === 'ready' ? 'green' : 'amber')}
+      ${badge(appeal.label, 'muted')}${badge(replenishment.label, 'muted')}${badge(audience.label, 'muted')}</div>
+    <details><summary>15 秒 AI 视频方案 · ${html(production.pitch)}</summary>
+      <ol>${production.scenes.map((scene, index) => `<li>${times[index]} · ${html(scene)}</li>`).join('')}</ol>
+      ${production.materials.length ? `<p>需补素材 · ${html(production.materials.join('、'))}</p>` : ''}
+      <p>${html(production.risk)}</p>
+      <p class="muted-text">${html(appeal.detail)} ${html(replenishment.detail)} ${html(audience.detail)}</p>
+    </details></div>`;
+}
+
+function buyinVideoEvidence() {
+  return state.tasks.flatMap(task => {
+    const product = state.products.find(item => item.id === task.productId);
+    if (!product) return [];
+    const samples = state.references.filter(item => item.taskId === task.id && item.counts?.views > 0 &&
+      ['likes', 'comments', 'collects', 'shares'].some(key => Number.isFinite(item.counts[key])))
+      .map(item => ({ id: item.workId || item.url || item.id, views: item.counts.views,
+        interactions: ['likes', 'comments', 'collects', 'shares'].reduce((sum, key) => sum + (Number(item.counts[key]) || 0), 0) }));
+    return samples.length >= 2 ? [{ title: product.name, productId: product.sourceProductId, shop: product.buyinEvidence?.shop, samples }] : [];
+  });
 }
 
 async function buyinPost(path, input) {
@@ -1000,9 +1034,12 @@ async function startBuyin(data, importing) {
   buyinImageNote = '';
   const input = Object.fromEntries(data);
   delete input.snapshot;
+  input.direction = input.direction.trim();
+  if (!input.direction && !importing) throw new Error('请输入搜索关键词或选品方向。');
+  input.videoEvidence = buyinVideoEvidence();
   input.runId = crypto.randomUUID();
   buyinActiveRunId = input.runId;
-  const attempt = { id: input.runId, direction: input.direction.trim(), startedAt: new Date().toISOString(), state: 'started' };
+  const attempt = { id: input.runId, direction: input.direction || '混合商品批次', startedAt: new Date().toISOString(), state: 'started' };
   buyinBrowserProgress = importing ? '正在导入商品' : '正在连接 Edge 的百应选品广场';
   updateBuyinPanels(false);
   let resultsChanged = false;
@@ -1015,7 +1052,8 @@ async function startBuyin(data, importing) {
       try { input.snapshot = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
       catch { throw new Error('无法读取 JSON，请检查文件格式。'); }
     } else {
-      const plan = await buyinPost('plan', input);
+      const { videoEvidence, ...searchInput } = input;
+      const plan = await buyinPost('plan', searchInput);
       const connection = await buyinBrowserRequest('ping', '', 2500);
       if (!connection.ready) throw new Error(connection.error || '无法连接 Edge 的百应选品广场。');
       input.browserBatches = [];

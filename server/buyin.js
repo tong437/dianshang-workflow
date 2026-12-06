@@ -179,7 +179,7 @@ export function createBuyinService({
       }
 
       const result = {
-        id: job.id, finishedAt: date(), scope: plan.direction, searches, observations: cards,
+        id: job.id, finishedAt: date(), scope: plan.direction, searches, observations: cards, strategyPlan: plan,
         ...rankBuyinProducts(cards, plan, { allowUnknownEligibility: true })
       };
       await saveResult(result);
@@ -204,7 +204,9 @@ export function createBuyinService({
         if (!lastResult || input?.runId !== lastResult.id) throw new DiscoveryError(409, '当前选品批次已更换。');
         const { result, added } = applyBuyinImages(lastResult, input.keyword, input.cards);
         const visibility = ['hidden', 'visible'].includes(input.visibility) ? input.visibility : 'unknown';
-        await saveResult({ ...result, imageCheck: { keyword: input.keyword, visibility, added, checkedAt: date() } });
+        const ranking = added && result.strategyPlan
+          ? rankBuyinProducts(result.observations, result.strategyPlan, { allowUnknownEligibility: true }) : {};
+        await saveResult({ ...result, ...ranking, imageCheck: { keyword: input.keyword, visibility, added, checkedAt: date() } });
         return { ...await status(), addedImages: added };
       })();
       active = update;
@@ -234,7 +236,8 @@ export function createBuyinService({
         ? readBuyinBrowserBatches(input.browserBatches, plan.queries, BUYIN_LIBRARY)
         : { observations: snapshot, searches: [{ keyword: '百应响应导入', count: snapshot.length, state: 'done' }] };
       const result = {
-        id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: plan.direction, observations, searches,
+        id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: plan.direction,
+        observations, searches, strategyPlan: plan,
         ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
       };
       active = saveResult(result);
