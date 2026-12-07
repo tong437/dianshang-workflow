@@ -69,7 +69,7 @@ let catalogOffset = 0;
 let catalogView = '';
 let catalogError = '';
 let catalogHistory = null;
-let sourceForm = {};
+const sourceForm = {};
 const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
 const discoveryByTask = new Map();
 const number = new Intl.NumberFormat('zh-CN');
@@ -638,6 +638,14 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('change', event => {
+  const sourceFormElement = event.target.form;
+  if (event.target.name === 'kind' && sourceFormElement?.dataset.form === 'buyin-source') {
+    for (const field of sourceFormElement.querySelectorAll('[data-source-kinds]')) {
+      const applicable = field.dataset.sourceKinds.split(' ').includes(event.target.value);
+      field.hidden = !applicable;
+      field.querySelector('select, input').disabled = !applicable;
+    }
+  }
   const { filter, taskPicker } = event.target.dataset;
   if (filter) {
     filters[filter] = event.target.value;
@@ -651,6 +659,9 @@ document.addEventListener('change', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.name && event.target.form?.dataset.form === 'buyin-source') {
+    sourceForm[event.target.name] = event.target.value;
+  }
   if (event.target.name !== 'search') return;
   filters.query = event.target.value;
   document.querySelector('#table-results').innerHTML = productTable();
@@ -941,8 +952,14 @@ function availableStrategies() {
 }
 
 function renderSourceForm() {
-  const field = (name, label, values, preset) =>
-    `<label class="field">${label}<select name="${name}">${options(values, sourceForm[name] || preset)}</select></label>`;
+  const kind = sourceForm.kind || 'rank';
+  function field(name, label, kinds, control) {
+    const hidden = kinds.length > 0 && !kinds.includes(kind);
+    return `<label class="field"${kinds.length ? ` data-source-kinds="${kinds.join(' ')}"` : ''}${hidden ? ' hidden' : ''}>
+      ${label}${control(name, hidden ? ' disabled' : '')}</label>`;
+  }
+  const select = (name, label, values, preset, kinds = []) => field(name, label, kinds, (key, disabled) =>
+    `<select name="${key}"${disabled}>${options(values, sourceForm[key] || preset)}</select>`);
   return `<section class="panel">
     <div class="panel-head"><div><h2>百应发现入口</h2><p>沿用下方选品条件。运行策略前会刷新过期来源。</p></div>
     <a class="button secondary small" href="#catalog">查看商品库</a></div>
@@ -951,12 +968,13 @@ function renderSourceForm() {
         `<button type="button" class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}"
         ${buyinActive() ? 'disabled' : ''}>${html(item.name)}</button>`).join('')}</div>
       <div class="field-grid">
-        ${field('kind', '发现入口', sourceLabels, 'rank')}
-        ${field('category', '百应主类目', sourceCategories, '全部')}
-        ${field('board', '榜单（联盟榜单使用）', sourceBoards, '爆款榜')}
-        ${field('period', '榜单时间', sourcePeriods, '近7日')}
-        ${field('genre', '带货体裁', sourceGenres, '短视频')}
-        <label class="field">下级类目（选填）<input name="subcategory" maxlength="24" value="${html(sourceForm.subcategory)}"></label>
+        ${select('kind', '发现入口', sourceLabels, 'rank')}
+        ${select('category', '百应主类目', sourceCategories, '全部', ['rank', 'category', 'hot'])}
+        ${select('board', '榜单类型', sourceBoards, '爆款榜', ['rank'])}
+        ${select('period', '榜单时间', sourcePeriods, '近7日', ['rank'])}
+        ${select('genre', '带货体裁', sourceGenres, '短视频', ['rank'])}
+        ${field('subcategory', '下级类目（选填）', ['category'], (name, disabled) =>
+          `<input name="${name}" maxlength="24" value="${html(sourceForm[name])}"${disabled}>`)}
       </div>
       <label class="field">策略名称（保存时填写）<input name="name" maxlength="45" value="${html(sourceForm.name)}"></label>
       <p class="form-error" role="alert" hidden></p>
@@ -1030,9 +1048,8 @@ async function showCatalogHistory(product) {
 }
 
 async function submitSource(data, operation) {
-  sourceForm = Object.fromEntries(data);
-  const { kind, category, subcategory, board, period, genre, name } = sourceForm;
-  const query = { kind, category, subcategory, board, period, genre };
+  const { name, ...query } = Object.fromEntries(data);
+  Object.assign(sourceForm, { ...query, name });
   const conditions = Object.fromEntries(new FormData(document.querySelector('[data-form="buyin"]')));
   delete conditions.snapshot;
   if (operation === 'save') {
