@@ -333,6 +333,11 @@ dialog::backdrop { background: #142039aa; }
 .buyin-log time { color: var(--muted, #5d6b82); font-size: 12px; }
 .buyin-log p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .buyin-log-queries { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.buyin-strategy { display: grid; gap: 8px; min-width: 0; }
+.buyin-strategy details { padding: 10px 12px; border: 1px solid var(--line, #e1e7f0); border-radius: 8px; }
+.buyin-strategy summary { cursor: pointer; font-weight: 600; }
+.buyin-strategy ol { margin: 8px 0; padding-left: 20px; }
+.buyin-strategy details p { margin: 8px 0 0; }
 .buyin-thresholds { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .buyin-thresholds summary { cursor: pointer; font-size: .9rem; font-weight: 650; }
 .buyin-thresholds .field-grid { margin-top: 10px; }

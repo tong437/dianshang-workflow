@@ -6,7 +6,7 @@ if (location.port === '4173' && location.pathname === '/') {
 
     let result;
     try {
-      result = await chrome.runtime.sendMessage({ action: message.action, keyword: message.keyword });
+      result = await chrome.runtime.sendMessage({ action: message.action, keyword: message.keyword, query: message.query });
     } catch {
       result = { error: '百应连接已失效，请刷新工作台页面后重试。' };
     }

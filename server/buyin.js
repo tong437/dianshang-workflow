@@ -6,6 +6,8 @@ import { DiscoveryError } from './request-error.js';
 import { BUYIN_LIBRARY, BUYIN_LOGIN, isBuyinDashboard, searchBuyin, securityGate } from './buyin-page.js';
 import { planBuyinSearch, rankBuyinProducts } from './buyin-ranking.js';
 import { applyBuyinImages, readBuyinBrowserBatches, readBuyinSnapshot } from './buyin-snapshot.js';
+import { createBuyinCatalog } from './buyin-catalog.js';
+import { buyinSources, sourceQuery, sourceLabel } from './buyin-sources.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const date = () => new Date().toISOString();
@@ -30,6 +32,7 @@ export function createBuyinService({
   search = searchBuyin
 } = {}) {
   const resultPath = join(directory, 'last-result.json');
+  const catalog = createBuyinCatalog(directory);
   const historyPath = join(directory, 'runs.jsonl');
   let historyPromise;
   let historyWrite = Promise.resolve();
@@ -147,6 +150,8 @@ export function createBuyinService({
     // Preserve the pre-log result before it is replaced by a new run.
     const previous = (await status()).lastResult;
     if (previous && !(await history()).has(previous.id)) await record(summarizeResult(previous));
+    if (previous && !previous.reusedSource && previous.id !== result.id) catalog.capture(previous);
+    if (!result.reusedSource) catalog.capture(result);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const temp = resultPath + '.tmp';
     await writeFile(temp, JSON.stringify(result), { mode: 0o600 });
@@ -179,7 +184,7 @@ export function createBuyinService({
       }
 
       const result = {
-        id: job.id, finishedAt: date(), scope: plan.direction, searches, observations: cards,
+        id: job.id, finishedAt: date(), scope: plan.direction, searches, observations: cards, strategyPlan: plan,
         ...rankBuyinProducts(cards, plan, { allowUnknownEligibility: true })
       };
       await saveResult(result);
@@ -197,6 +202,61 @@ export function createBuyinService({
 
   return {
     status,
+    async catalog(filters) {
+      const { lastResult } = await status();
+      if (lastResult && !lastResult.reusedSource) catalog.capture(lastResult);
+      return catalog.view(filters);
+    },
+    workspace: () => catalog.workspace(),
+    saveWorkspace: input => catalog.saveWorkspace(input),
+    saveStrategy(input) {
+      const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 45) : '';
+      if (!name) throw new DiscoveryError(400, '请为策略填写名称。');
+      const query = sourceQuery(input.query);
+      const { videoEvidence, queries, ...conditions } = planBuyinSearch({ ...input.conditions, direction: sourceLabel(query) });
+      catalog.saveStrategy(name, { query, conditions });
+      return { name };
+    },
+    sourcePlan(input) {
+      const query = sourceQuery(input?.query);
+      const cached = catalog.latest(JSON.stringify(query));
+      return { query, label: sourceLabel(query), updatedAt: cached?.captured_at,
+        fresh: Boolean(cached && Date.now() - Date.parse(cached.captured_at) < buyinSources[query.kind].maxAge) };
+    },
+    async importDiscovery(input) {
+      if (active) throw new DiscoveryError(409, '请等待正在运行的百应任务完成。');
+      const query = sourceQuery(input?.query);
+      const source = buyinSources[query.kind];
+      const label = sourceLabel(query);
+      const plan = planBuyinSearch({ ...input.conditions, direction: label });
+      const previous = input.reuse && catalog.latest(JSON.stringify(query));
+      if (input.reuse && !previous) throw new DiscoveryError(409, '请先刷新这个来源。');
+      let snapshot;
+      if (previous) {
+        if (Date.now() - Date.parse(previous.captured_at) >= source.maxAge) throw new DiscoveryError(409, '来源数据已过期，请先刷新。');
+        snapshot = { observations: previous.cards, searches: previous.searches };
+      } else snapshot = readBuyinBrowserBatches([{ ...input.batch, keyword: label }], [label], source.url, '百应' + source.label, 100);
+      const { observations, searches } = snapshot;
+      const result = {
+        id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: label,
+        observations, searches, sourceQuery: query, reusedSource: Boolean(previous), strategyPlan: plan,
+        ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
+      };
+      if (input.preview) {
+        if (!previous) catalog.capture(result);
+        await record({ ...summarizeResult({ ...result, candidates: [] }),
+          direction: '刷新商品库 · ' + label, catalogOnly: true });
+        return { sourceResult: { total: observations.length, searches, label }, history: (await status()).history };
+      }
+      active = saveResult(result);
+      try {
+        await active;
+        job = { id: result.id, state: 'done', plan, imported: true, viaBrowser: !previous };
+        return status();
+      } finally {
+        active = undefined;
+      }
+    },
     async supplementImages(input) {
       if (active) throw new DiscoveryError(409, '请等待正在运行的百应任务完成。');
       const update = (async () => {
@@ -204,7 +264,9 @@ export function createBuyinService({
         if (!lastResult || input?.runId !== lastResult.id) throw new DiscoveryError(409, '当前选品批次已更换。');
         const { result, added } = applyBuyinImages(lastResult, input.keyword, input.cards);
         const visibility = ['hidden', 'visible'].includes(input.visibility) ? input.visibility : 'unknown';
-        await saveResult({ ...result, imageCheck: { keyword: input.keyword, visibility, added, checkedAt: date() } });
+        const ranking = added && result.strategyPlan
+          ? rankBuyinProducts(result.observations, result.strategyPlan, { allowUnknownEligibility: true }) : {};
+        await saveResult({ ...result, ...ranking, imageCheck: { keyword: input.keyword, visibility, added, checkedAt: date() } });
         return { ...await status(), addedImages: added };
       })();
       active = update;
@@ -234,7 +296,8 @@ export function createBuyinService({
         ? readBuyinBrowserBatches(input.browserBatches, plan.queries, BUYIN_LIBRARY)
         : { observations: snapshot, searches: [{ keyword: '百应响应导入', count: snapshot.length, state: 'done' }] };
       const result = {
-        id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: plan.direction, observations, searches,
+        id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: plan.direction,
+        observations, searches, strategyPlan: plan,
         ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
       };
       active = saveResult(result);
@@ -260,6 +323,7 @@ export function createBuyinService({
       return page.locator('iframe').filter({ visible: true }).first().screenshot({ type: 'png', timeout: 6000 });
     },
     async close() {
+      catalog.close();
       if (context) await context.close();
     }
   };

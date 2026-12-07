@@ -10,6 +10,7 @@ const staticFiles = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/model.js', ['model.js', 'text/javascript; charset=utf-8']],
+  ['/source-options.js', ['../browser-extension/source-options.js', 'text/javascript; charset=utf-8']],
   ['/products-template.csv', ['products-template.csv', 'text/csv; charset=utf-8']],
   ['/assets/demo-products.jpg', ['assets/demo-products.jpg', 'image/jpeg']]
 ]);
@@ -50,10 +51,31 @@ export function createWorkbenchServer({ buyin = createBuyinService() } = {}) {
       return;
     }
 
-    const path = request.url.split('?', 1)[0];
     try {
+      const url = new URL(request.url, 'http://' + host);
+      const path = url.pathname;
       if (path === '/api/buyin/status' && request.method === 'GET') {
         json(response, 200, await buyin.status());
+        return;
+      }
+      if (path === '/api/catalog' && request.method === 'GET') {
+        json(response, 200, await buyin.catalog(Object.fromEntries(url.searchParams)));
+        return;
+      }
+      if (path === '/api/workspace' && request.method === 'GET') {
+        json(response, 200, buyin.workspace());
+        return;
+      }
+      if (['/api/workspace', '/api/catalog/strategy', '/api/catalog/plan', '/api/catalog/run'].includes(path) &&
+          request.method === 'POST') {
+        if (request.headers.origin && request.headers.origin !== `http://${host}`) {
+          throw new DiscoveryError(403, '请从本地工作台提交。');
+        }
+        const input = await readJson(request, 5_242_880);
+        const result = path === '/api/workspace' ? buyin.saveWorkspace(input) :
+          path === '/api/catalog/strategy' ? buyin.saveStrategy(input) :
+          path === '/api/catalog/plan' ? buyin.sourcePlan(input) : await buyin.importDiscovery(input);
+        json(response, 200, result);
         return;
       }
       if (path === '/api/buyin/qr' && request.method === 'GET') {

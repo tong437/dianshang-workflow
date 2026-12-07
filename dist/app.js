@@ -1,4 +1,5 @@
 import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
+import { sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 
 const glyphs = {
   rocket: '<path d="M7 14c-2 0-4 2-4 5 3 0 5-2 5-4M8 13l3 3c5-1 9-5 10-12-7 1-11 5-13 9Z"/><path d="m10 8-4 1-3 3 5 1m8 1-1 4-3 3-1-5"/><circle cx="16" cy="9" r="1.5"/>',
@@ -28,6 +29,7 @@ const glyphs = {
 
 const pages = {
   products: { label: '选品池', icon: 'box' },
+  catalog: { label: '商品库', icon: 'inbox' },
   buyin: { label: '百应自动选品', icon: 'target' },
   tasks: { label: '商品任务', icon: 'grid' },
   references: { label: '对标素材', icon: 'film' },
@@ -60,6 +62,14 @@ let buyinRefreshing = false;
 let buyinRequestError = '';
 let buyinImageNote = '';
 let buyinResultVersion = 0;
+let workspaceRevision = null;
+let workspaceWrite = Promise.resolve();
+let catalogState = {};
+let catalogOffset = 0;
+let catalogView = '';
+let catalogError = '';
+let catalogHistory = null;
+const sourceForm = {};
 const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
 const discoveryByTask = new Map();
 const number = new Intl.NumberFormat('zh-CN');
@@ -134,8 +144,65 @@ function notify(message) {
 }
 
 function persist(message) {
-  const saved = saveState(state);
+  const saved = persistWorkspace();
   notify(saved ? message : `${message}。浏览器无法保存，刷新后本次会话数据会丢失。`);
+}
+
+function persistWorkspace() {
+  const saved = saveState(state);
+  const snapshot = structuredClone(state);
+  workspaceWrite = workspaceWrite.then(async () => {
+    if (workspaceRevision === null) {
+      try {
+        if (localStorage.getItem('affiliate-workbench/workspace-migrated')) {
+          localStorage.setItem('affiliate-workbench/workspace-pending', '1');
+        }
+      } catch {}
+      return;
+    }
+    try {
+      const response = await localPost('/api/workspace', { revision: workspaceRevision, state: snapshot });
+      workspaceRevision = response.revision;
+    } catch (error) {
+      workspaceRevision = null;
+      try { localStorage.setItem('affiliate-workbench/workspace-pending', '1'); } catch {}
+      notify(error.message + '。本次修改保存在当前浏览器。');
+    }
+  });
+  return saved;
+}
+
+async function loadWorkspace() {
+  try {
+    const response = await fetch('/api/workspace', { cache: 'no-store' });
+    if (!response.ok) return;
+    const workspace = await response.json();
+    workspaceRevision = workspace.revision;
+    if (localStorage.getItem('affiliate-workbench/workspace-pending')) {
+      workspaceRevision = null;
+      notify('当前浏览器保留了未同步的工作区修改。');
+      return;
+    }
+    const migrated = localStorage.getItem('affiliate-workbench/workspace-migrated');
+    if (workspace.state) {
+      if (!migrated) {
+        let changed = false;
+        for (const key of ['products', 'tasks', 'references']) {
+          const existing = new Set(workspace.state[key].map(item => item.id));
+          const additions = state[key].filter(item => !existing.has(item.id) && !item.id?.startsWith('demo-'));
+          workspace.state[key].push(...additions);
+          changed ||= Boolean(additions.length);
+        }
+        Object.assign(state, workspace.state);
+        if (changed) persistWorkspace();
+      } else Object.assign(state, workspace.state);
+    } else if (state.tasks.length || state.references.length || state.products.some(item => !item.id?.startsWith('demo-'))) {
+      persistWorkspace();
+    }
+    await workspaceWrite;
+    if (workspaceRevision !== null) localStorage.setItem('affiliate-workbench/workspace-migrated', '1');
+    saveState(state);
+  } catch { /* The existing browser copy is still available offline. */ }
 }
 
 function currentPage() {
@@ -278,6 +345,7 @@ function empty(title, description, action = '') {
 function renderPage(page) {
   if (page === 'sources') return renderSources();
   if (page === 'buyin') return renderBuyin();
+  if (page === 'catalog') return renderCatalog();
   if (page === 'tasks') return renderTasks();
   const captions = {
     references: '导入短视频和笔记，记录采用理由和能复用的内容结构。',
@@ -448,6 +516,7 @@ function productDetail(product) {
       </dl>
       <div class="detail-reason"><strong>推荐理由</strong><p>${html(product.reason || '暂无推荐理由')}</p></div>
       ${product.buyinEvidence ? buyinCardEvidence(product.buyinEvidence) : ''}
+      ${product.buyinEvidence?.strategy ? renderBuyinStrategy(product.buyinEvidence.strategy) : ''}
       ${href(product.url, '打开原商品页')}
       ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '抖音' ? '商品 ID' : 'SKU ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
       <p class="muted-text">${disabled ? '当前标记为不可推广。更正资格后可创建任务。' : product.verification === '待核验' ? '可先确认选品并做内容准备。推广资格请到官方端核对后回填。' : '推广资格为当前记录的人工核验结果。'}</p>
@@ -514,6 +583,15 @@ document.addEventListener('click', event => {
   const product = state.products.find(item => item.id === id);
   const task = state.tasks.find(item => item.id === id);
   switch (action) {
+    case 'catalog-next': catalogOffset += 60; void refreshCatalog(); break;
+    case 'catalog-prev': catalogOffset = Math.max(0, catalogOffset - 60); void refreshCatalog(); break;
+    case 'catalog-history': void showCatalogHistory(id); break;
+    case 'catalog-refresh': if (catalogView && !buyinActive()) void executeSource(JSON.parse(catalogView), {}, { force: true, preview: true }); break;
+    case 'catalog-saved': {
+      const saved = availableStrategies().find(item => item.name === id);
+      if (saved && !buyinActive()) void executeSource(saved.input.query, saved.input.conditions);
+      break;
+    }
     case 'buyin-images': {
       if (!buyinActive() && buyinState?.lastResult) void replenishBuyinImages(buyinState.lastResult);
       break;
@@ -560,6 +638,14 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('change', event => {
+  const sourceFormElement = event.target.form;
+  if (event.target.name === 'kind' && sourceFormElement?.dataset.form === 'buyin-source') {
+    for (const field of sourceFormElement.querySelectorAll('[data-source-kinds]')) {
+      const applicable = field.dataset.sourceKinds.split(' ').includes(event.target.value);
+      field.hidden = !applicable;
+      field.querySelector('select, input').disabled = !applicable;
+    }
+  }
   const { filter, taskPicker } = event.target.dataset;
   if (filter) {
     filters[filter] = event.target.value;
@@ -573,6 +659,9 @@ document.addEventListener('change', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.name && event.target.form?.dataset.form === 'buyin-source') {
+    sourceForm[event.target.name] = event.target.value;
+  }
   if (event.target.name !== 'search') return;
   filters.query = event.target.value;
   document.querySelector('#table-results').innerHTML = productTable();
@@ -666,6 +755,18 @@ document.addEventListener('submit', async event => {
     if (kind === 'product') submitProduct(data, id);
     if (kind === 'csv') await submitCsv(data);
     if (kind === 'buyin') await startBuyin(data, submit?.value === 'import');
+    if (kind === 'buyin-source') await submitSource(data, submit?.value);
+    if (kind === 'catalog-view') {
+      catalogView = data.get('query') || '';
+      catalogOffset = 0;
+      catalogHistory = null;
+      await refreshCatalog();
+      if (catalogView && !buyinActive()) {
+        const query = JSON.parse(catalogView);
+        const checked = await localPost('/api/catalog/plan', { query });
+        if (!checked.fresh) await executeSource(query, {}, { force: true, preview: true });
+      }
+    }
     if (kind === 'reference') submitReference(data, task, form);
     if (kind === 'discovery' && task) {
       const query = Object.fromEntries(data);
@@ -701,12 +802,10 @@ window.addEventListener('hashchange', () => {
   mobileNav = false;
   render();
   if (currentPage() === 'buyin') void refreshBuyin();
+  if (currentPage() === 'catalog') void refreshCatalog();
   document.querySelector('#main').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 });
-
-render();
-void refreshBuyin();
 
 function discoveryFor(task) {
   if (!discoveryByTask.has(task.id)) {
@@ -801,13 +900,14 @@ function shareUrl(text) {
 function renderBuyin() {
   const plan = buyinState?.job?.plan || {};
   return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，自动搜商品、筛选和入池。') + `
+    ${renderSourceForm()}
     <div class="editor-layout buyin-layout">
       <section class="panel">
         <div class="panel-head"><div><h2>选品策略</h2><p>后台搜索或导入后应用同一套筛选条件</p></div></div>
         <form data-form="buyin" class="buyin-form fields">
-          <label class="field">选品方向<input name="direction" list="buyin-directions" required maxlength="120" value="${html(plan.direction || '家居日用')}" placeholder="类目，或以逗号分开的商品方向"></label>
+          <label class="field">选品方向<input name="direction" list="buyin-directions" maxlength="120" value="${html(plan.direction || '')}" placeholder="后台搜索填关键词，导入混合批次可留空"></label>
           <datalist id="buyin-directions">${options(['家居日用', '个护家清', '食品饮料', '宠物用品', '户外用品'])}</datalist>
-          <label class="field">目标受众或场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
+          <label class="field">账号粉丝兴趣或常见场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
           <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
             ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
             ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
@@ -815,11 +915,17 @@ function renderBuyin() {
             ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
             ${numberField('minShopScore', '最低店铺分（0 为不限）', plan.minShopScore ?? 85, { min: 0, max: 100, step: '1' })}
           </div></details>
+          <label class="field">AI 视频制作条件<select name="productionFilter">
+            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
+            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
+            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
+          </select></label>
           <details class="buyin-thresholds"><summary>附加排序权重</summary><div class="field-grid">
-            ${numberField('demonstrationWeight', '演示性加分', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
-          </div><p class="muted-text">按商品标题识别，每项 0–20 分。设为 0 时关闭该项。</p></details>
+          </div><p class="muted-text">每项 0–20 分。设为 0 时该项不影响排序。对标数据不足时显示待验证。</p></details>
           <label class="field">百应商品响应 JSON（可选）<input type="file" name="snapshot" accept=".json,application/json"></label>
           <p class="form-error" role="alert" hidden></p>
           <div class="form-actions">
@@ -831,6 +937,177 @@ function renderBuyin() {
       <div id="buyin-progress">${renderBuyinProgress()}</div>
     </div>
     <div id="buyin-recommendations">${renderBuyinResults()}</div>`;
+}
+
+const sourceLabels = [['rank', '联盟榜单'], ['category', '选品广场类目'], ['hot', '热点趋势'], ['peer', '同行跟选']];
+const sourcePresets = [
+  { name: '爆款跟进', input: { query: { kind: 'rank', board: '爆款榜', category: '全部', subcategory: '', period: '近7日', genre: '短视频' },
+    conditions: { productionFilter: 'ready_or_material', minCommission: 5 } } },
+  { name: '类目挖掘', input: { query: { kind: 'category', category: '个护家清', subcategory: '' },
+    conditions: { productionFilter: 'ready_or_material', minShopScore: 85, minMonthly: 100 } } }
+];
+
+function availableStrategies() {
+  return [...new Map([...sourcePresets, ...(catalogState.strategies || [])].map(item => [item.name, item])).values()];
+}
+
+function renderSourceForm() {
+  const kind = sourceForm.kind || 'rank';
+  function field(name, label, kinds, control) {
+    const hidden = kinds.length > 0 && !kinds.includes(kind);
+    return `<label class="field"${kinds.length ? ` data-source-kinds="${kinds.join(' ')}"` : ''}${hidden ? ' hidden' : ''}>
+      ${label}${control(name, hidden ? ' disabled' : '')}</label>`;
+  }
+  const select = (name, label, values, preset, kinds = []) => field(name, label, kinds, (key, disabled) =>
+    `<select name="${key}"${disabled}>${options(values, sourceForm[key] || preset)}</select>`);
+  return `<section class="panel">
+    <div class="panel-head"><div><h2>百应发现入口</h2><p>沿用下方选品条件。运行策略前会刷新过期来源。</p></div>
+    <a class="button secondary small" href="#catalog">查看商品库</a></div>
+    <form data-form="buyin-source" class="buyin-form fields">
+      <div class="buyin-query-list">${availableStrategies().map(item =>
+        `<button type="button" class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}"
+        ${buyinActive() ? 'disabled' : ''}>${html(item.name)}</button>`).join('')}</div>
+      <div class="field-grid">
+        ${select('kind', '发现入口', sourceLabels, 'rank')}
+        ${select('category', '百应主类目', sourceCategories, '全部', ['rank', 'category', 'hot'])}
+        ${select('board', '榜单类型', sourceBoards, '爆款榜', ['rank'])}
+        ${select('period', '榜单时间', sourcePeriods, '近7日', ['rank'])}
+        ${select('genre', '带货体裁', sourceGenres, '短视频', ['rank'])}
+        ${field('subcategory', '下级类目（选填）', ['category'], (name, disabled) =>
+          `<input name="${name}" maxlength="24" value="${html(sourceForm[name])}"${disabled}>`)}
+      </div>
+      <label class="field">策略名称（保存时填写）<input name="name" maxlength="45" value="${html(sourceForm.name)}"></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="submit" class="button primary" value="run" ${buyinActive() ? 'disabled' : ''}>运行当前策略</button>
+        <button type="submit" class="button secondary" value="refresh" ${buyinActive() ? 'disabled' : ''}>仅刷新商品库</button>
+        <button type="submit" class="button secondary" value="save">保存策略</button>
+      </div>
+    </form>
+  </section>`;
+}
+
+function renderCatalog() {
+  const { items = [], sources = [], capture, hasMore } = catalogState;
+  const rows = items.map(({ product, card, captured_at, scope }) => `<tr>
+    <td><div class="table-product">${productPhoto({ buyinEvidence: card })}<div><button class="name-button"
+      data-action="catalog-history" data-id="${html(product)}">${html(card.title)}</button><small>${html(scope)}</small></div></div></td>
+    <td>${card.rank ?? '—'}${card.topic ? ` · ${html(card.topic)}${card.heat ? ' · 热度 ' + html(card.heat) : ''}` : ''}</td>
+    <td>${money(card.price)}</td><td>${Number.isFinite(card.pageCommission) ? card.pageCommission + '%' : '待补'}</td>
+    <td>${card.monthly ? '月销 ' + html(card.monthly) : card.recentSales ? '7 日销量 ' + html(card.recentSales) : '待补'}</td><td>${html(runDate.format(new Date(captured_at)))}</td>
+  </tr>`).join('');
+  return sectionTitle('商品库', '查看各来源最近一次成功采集，以及商品的价格、佣金和榜单记录。') + `
+    <section class="panel">
+      <form data-form="catalog-view" class="buyin-form fields"><div class="form-actions">
+        <label class="field">来源快照<select name="query">${options([['', '全部商品'], ...sources.map(item => [item.query, item.scope])], catalogView)}</select></label>
+        <button class="button secondary" type="submit">查看</button>
+        ${catalogView ? '<button class="button secondary" type="button" data-action="catalog-refresh">刷新来源</button>' : ''}
+      </div><p class="form-error" role="alert" hidden></p></form>
+      ${buyinBrowserProgress ? `<p class="panel-note" role="status">${html(buyinBrowserProgress)}</p>` : ''}
+      ${catalogError ? `<p class="panel-note" role="status">${html(catalogError)}</p>` : ''}
+      ${capture ? `<p class="panel-note">最近成功采集 · ${html(runDate.format(new Date(capture.captured_at)))} · ${html(capture.coverage)}${capture.stale ? ' · 已过期' : ''} · 已观察 ${capture.searches.reduce((sum, item) => sum + item.count, 0)} 件</p>` : ''}
+      ${catalogHistory ? `<details class="panel-note" open><summary>商品历史 · ${html(catalogHistory[0]?.card.title)}</summary>
+        <ul>${catalogHistory.map(item => `<li>${html(runDate.format(new Date(item.captured_at)))} · ${html(item.scope)} ·
+        ${money(item.card.price)} · ${Number.isFinite(item.card.pageCommission) ? item.card.pageCommission + '%' : '佣金待补'} ·
+        ${item.card.rank ? '第 ' + item.card.rank + ' 名' : '无榜单名次'}</li>`).join('')}</ul></details>` : ''}
+      ${rows ? `<div class="table-wrap"><table class="product-table"><thead><tr><th>商品</th><th>名次或话题</th><th>到手价</th><th>佣金</th><th>销量</th><th>采集时间</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+        '<p class="panel-note">当前来源没有可展示的商品。</p>'}
+      <div class="form-actions buyin-form">${catalogOffset ? '<button class="button secondary small" data-action="catalog-prev">上一页</button>' : ''}
+        ${hasMore ? '<button class="button secondary small" data-action="catalog-next">下一页</button>' : ''}</div>
+    </section>`;
+}
+
+async function refreshCatalog() {
+  try {
+    const response = await fetch('/api/catalog?' + new URLSearchParams({ query: catalogView, offset: catalogOffset }), { cache: 'no-store' });
+    if (!response.ok) throw new Error('商品库暂时无法读取。');
+    catalogState = await response.json();
+    if (currentPage() === 'catalog') render();
+    if (currentPage() === 'buyin') {
+      const form = document.querySelector('[data-form="buyin-source"]');
+      const list = form?.querySelector('.buyin-query-list');
+      if (list) {
+        const htmlForm = document.createElement('template');
+        htmlForm.innerHTML = renderSourceForm();
+        list.innerHTML = htmlForm.content.querySelector('.buyin-query-list').innerHTML;
+      }
+    }
+  } catch (error) {
+    catalogError = error.message;
+    if (currentPage() === 'catalog') render();
+  }
+}
+
+async function showCatalogHistory(product) {
+  try {
+    const response = await fetch('/api/catalog?' + new URLSearchParams({ product }));
+    if (!response.ok) throw new Error('暂时无法查看商品历史。');
+    catalogHistory = (await response.json()).history;
+    if (currentPage() === 'catalog') render();
+  } catch (error) { notify(error.message); }
+}
+
+async function submitSource(data, operation) {
+  const { name, ...query } = Object.fromEntries(data);
+  Object.assign(sourceForm, { ...query, name });
+  const conditions = Object.fromEntries(new FormData(document.querySelector('[data-form="buyin"]')));
+  delete conditions.snapshot;
+  if (operation === 'save') {
+    await localPost('/api/catalog/strategy', { name, query, conditions });
+    await refreshCatalog();
+    notify('策略已保存');
+    return;
+  }
+  await executeSource(query, conditions, { force: operation === 'refresh', preview: operation === 'refresh' });
+}
+
+async function executeSource(query, conditions, { force = false, preview = false } = {}) {
+  if (buyinActive()) return;
+  buyinBrowserProgress = '正在核对来源数据';
+  catalogError = '';
+  buyinImageNote = '';
+  updateBuyinPanels(false);
+  const id = crypto.randomUUID();
+  let label = '';
+  try {
+    const source = await localPost('/api/catalog/plan', { query });
+    label = source.label;
+    const direction = preview ? '刷新商品库 · ' + label : label;
+    buyinActiveRunId = id;
+    await recordBuyinAttempt({ id, direction, state: 'started', startedAt: new Date().toISOString() });
+    let batch;
+    if (force || !source.fresh) {
+      buyinBrowserProgress = `正在读取 ${source.label}`;
+      updateBuyinPanels(false);
+      const connection = await buyinBrowserRequest('ping', '', 2500);
+      if (!connection.ready) throw new Error(connection.error || '无法连接 Edge。');
+      batch = await buyinBrowserRequest('discover', '', 50000, source.query);
+      if (batch.error) throw new Error(batch.error);
+    }
+    const accepted = await localPost('/api/catalog/run', { query: source.query, preview, batch, reuse: !batch,
+      runId: id, conditions: { ...conditions, videoEvidence: buyinVideoEvidence() } });
+    if (!preview) {
+      buyinResultVersion++;
+      buyinState = accepted;
+      applyBuyinResult(accepted.lastResult);
+      notify(`筛选完成 · 推荐 ${accepted.lastResult.candidates.length} 件`);
+    } else {
+      buyinState = { ...buyinState, history: accepted.history };
+      notify(`商品库已刷新 · ${accepted.sourceResult.total} 件`);
+    }
+  } catch (error) {
+    if (label) await recordBuyinAttempt({
+      id, direction: preview ? '刷新商品库 · ' + label : label, state: 'failed', error: error.message
+    });
+    catalogError = error.message;
+    buyinImageNote = error.message;
+    notify(error.message);
+  } finally {
+    buyinBrowserProgress = '';
+    buyinActiveRunId = '';
+    updateBuyinPanels(true);
+    await refreshCatalog();
+  }
 }
 
 function buyinActive() {
@@ -859,7 +1136,7 @@ function renderBuyinProgress() {
         return `<li><div class="buyin-log-head"><strong>${html(item.direction)}</strong>
           ${badge(status, item.state === 'done' ? 'green' : item.state === 'failed' ? 'amber' : 'muted')}</div>
           <time datetime="${html(timestamp(item))}">${html(dateLabel)}</time>
-          ${item.state === 'done' ? `<p>商品卡 ${item.total} 张 · 主图 ${item.images} 张 · 推荐 ${item.recommended} 件（${item.recommendedImages} 件有图）</p>` : ''}
+          ${item.state === 'done' ? `<p>商品卡 ${item.total} 张 · 主图 ${item.images} 张${item.catalogOnly ? '' : ` · 推荐 ${item.recommended} 件（${item.recommendedImages} 件有图）`}</p>` : ''}
           ${item.searches?.length ? `<ul class="buyin-log-queries">${item.searches.map(search => `<li>${html(search.keyword)} · ${search.state === 'failed' ? html(search.error || '读取未确认') : `${search.count} 张`}</li>`).join('')}</ul>` : ''}
           ${item.error ? `<p>${html(item.error)}</p>` : ''}
         </li>`;
@@ -918,28 +1195,55 @@ function renderBuyinResults() {
   const images = result.observations.filter(item => item.imageUrl).length;
   const canSupplement = result.observations.some(item => item.keyword && !item.imageUrl);
   return `<section class="panel buyin-results">
-    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 通过 ${summary.passed} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
+    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 基础通过 ${summary.passed} 件 · 推荐 ${result.candidates.length} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
       <div class="form-actions">${canSupplement ? `<button class="button secondary small" data-action="buyin-images" ${buyinActive() ? 'disabled' : ''}>补主图</button>` : ''}
       <a class="button secondary small" href="#products">查看选品池</a></div></div>
     <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
     ${searches.filter(item => item.error).map(item => `<p class="panel-note">${html(item.keyword)} · ${html(item.error)}</p>`).join('')}
-    ${!candidates.length ? '<p class="panel-note">本轮没有通过基础筛选的商品。</p>' : ''}
+    ${summary.productionExcluded ? `<p class="panel-note">${summary.productionExcluded} 件通过基础筛选，但未达到所选 AI 视频制作条件。</p>` : ''}
+    ${!candidates.length ? '<p class="panel-note">本轮没有通过全部选品条件的商品。</p>' : ''}
     ${candidates.map(item => `<article class="buyin-recommendation">
       <div class="buyin-result-title">${item.imageUrl ? productPhoto({ buyinEvidence: item }) : ''}<h3>${html(item.title)}</h3>${badge(`推荐分 ${item.score}`,'blue')}</div>
       ${buyinCardEvidence(item)}
       <p>${html(item.base.join(' · '))}</p>
-      ${item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
+      ${item.strategy ? renderBuyinStrategy(item.strategy) :
+        item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
       ${href(item.url, '查看原商品')}
     </article>`).join('')}
   </section>`;
 }
 
-async function buyinPost(path, input) {
+function renderBuyinStrategy({ production, appeal, replenishment, audience }) {
+  const times = ['0–3 秒', '3–10 秒', '10–15 秒'];
+  return `<div class="buyin-strategy">
+    <div class="buyin-query-list">${badge(production.label, production.status === 'ready' ? 'green' : 'amber')}
+      ${badge(appeal.label, 'muted')}${badge(replenishment.label, 'muted')}${badge(audience.label, 'muted')}</div>
+    <details><summary>15 秒 AI 视频方案 · ${html(production.pitch)}</summary>
+      <ol>${production.scenes.map((scene, index) => `<li>${times[index]} · ${html(scene)}</li>`).join('')}</ol>
+      ${production.materials.length ? `<p>需补素材 · ${html(production.materials.join('、'))}</p>` : ''}
+      <p>${html(production.risk)}</p>
+      <p class="muted-text">${html(appeal.detail)} ${html(replenishment.detail)} ${html(audience.detail)}</p>
+    </details></div>`;
+}
+
+function buyinVideoEvidence() {
+  return state.tasks.flatMap(task => {
+    const product = state.products.find(item => item.id === task.productId);
+    if (!product) return [];
+    const samples = state.references.filter(item => item.taskId === task.id && item.counts?.views > 0 &&
+      ['likes', 'comments', 'collects', 'shares'].some(key => Number.isFinite(item.counts[key])))
+      .map(item => ({ id: item.workId || item.url || item.id, views: item.counts.views,
+        interactions: ['likes', 'comments', 'collects', 'shares'].reduce((sum, key) => sum + (Number(item.counts[key]) || 0), 0) }));
+    return samples.length >= 2 ? [{ title: product.name, productId: product.sourceProductId, shop: product.buyinEvidence?.shop, samples }] : [];
+  });
+}
+
+async function localPost(path, input) {
   let response;
   try {
-    response = await fetch('/api/buyin/' + path, {
+    response = await fetch(path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-      signal: path === 'history' ? AbortSignal.timeout(3000) : undefined
+      signal: path === '/api/buyin/history' ? AbortSignal.timeout(3000) : undefined
     });
   } catch {
     throw new Error('无法连接本机工作台服务。');
@@ -947,6 +1251,10 @@ async function buyinPost(path, input) {
   const accepted = await response.json();
   if (!response.ok) throw new Error(accepted.error || '百应任务无法完成。');
   return accepted;
+}
+
+function buyinPost(path, input) {
+  return localPost('/api/buyin/' + path, input);
 }
 
 function readBuyinLocalLog() {
@@ -972,7 +1280,7 @@ async function recordBuyinAttempt(entry) {
   }
 }
 
-function buyinBrowserRequest(action, keyword, timeout) {
+function buyinBrowserRequest(action, keyword, timeout, query) {
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
     function receive(event) {
@@ -990,7 +1298,7 @@ function buyinBrowserRequest(action, keyword, timeout) {
         : '百应标签页读取超时，请检查选品广场是否仍然打开。'));
     }, timeout);
     window.addEventListener('message', receive);
-    window.postMessage({ type: 'affiliate-buyin-request', id, action, keyword }, location.origin);
+    window.postMessage({ type: 'affiliate-buyin-request', id, action, keyword, query }, location.origin);
   });
 }
 
@@ -1000,9 +1308,12 @@ async function startBuyin(data, importing) {
   buyinImageNote = '';
   const input = Object.fromEntries(data);
   delete input.snapshot;
+  input.direction = input.direction.trim();
+  if (!input.direction && !importing) throw new Error('请输入搜索关键词或选品方向。');
+  input.videoEvidence = buyinVideoEvidence();
   input.runId = crypto.randomUUID();
   buyinActiveRunId = input.runId;
-  const attempt = { id: input.runId, direction: input.direction.trim(), startedAt: new Date().toISOString(), state: 'started' };
+  const attempt = { id: input.runId, direction: input.direction || '混合商品批次', startedAt: new Date().toISOString(), state: 'started' };
   buyinBrowserProgress = importing ? '正在导入商品' : '正在连接 Edge 的百应选品广场';
   updateBuyinPanels(false);
   let resultsChanged = false;
@@ -1015,7 +1326,8 @@ async function startBuyin(data, importing) {
       try { input.snapshot = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
       catch { throw new Error('无法读取 JSON，请检查文件格式。'); }
     } else {
-      const plan = await buyinPost('plan', input);
+      const { videoEvidence, ...searchInput } = input;
+      const plan = await buyinPost('plan', searchInput);
       const connection = await buyinBrowserRequest('ping', '', 2500);
       if (!connection.ready) throw new Error(connection.error || '无法连接 Edge 的百应选品广场。');
       input.browserBatches = [];
@@ -1077,6 +1389,7 @@ async function replenishBuyinImages(result) {
     buyinImageNote = `已补回 ${added} 张主图。补图中断：${error.message}`;
   } finally {
     buyinBrowserProgress = '';
+    buyinActiveRunId = '';
     updateBuyinPanels(true);
   }
 }
@@ -1087,20 +1400,26 @@ function applyBuyinResult(result) {
   state.products = products;
   state.lastBuyinId = result.id;
   state.lastBuyinImageRevision = result.imageRevision || 0;
-  saveState(state);
+  persistWorkspace();
   return counts;
 }
 
 function updateBuyinPanels(resultsChanged) {
+  if (currentPage() === 'catalog') { render(); return; }
   if (currentPage() !== 'buyin') return;
   const progress = document.querySelector('#buyin-progress');
   if (progress) progress.innerHTML = renderBuyinProgress();
   const results = document.querySelector('#buyin-recommendations');
   if (resultsChanged && results) results.innerHTML = renderBuyinResults();
-  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"]')) {
+  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"], [data-form="buyin-source"] button:not([value="save"])')) {
     button.disabled = buyinActive();
   }
 }
+
+await loadWorkspace();
+render();
+void refreshBuyin();
+if (currentPage() === 'catalog' || currentPage() === 'buyin') void refreshCatalog();
 
 async function refreshBuyin() {
   if (buyinRefreshing) return;

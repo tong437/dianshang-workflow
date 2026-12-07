@@ -136,6 +136,9 @@ export function mergeBuyinResult(products, result) {
       updated.imageKey = current.imageKey || '';
       updated.imageUrl = current.imageUrl;
     }
+    const recommendation = result.candidates.find(item => item.productId === current.productId &&
+      item.url === current.url && item.title === current.title && item.shop === current.shop);
+    if (recommendation?.strategy) updated.strategy = recommendation.strategy;
     if (JSON.stringify(previous) === JSON.stringify(updated)) {
       counts.unchanged++;
     } else {

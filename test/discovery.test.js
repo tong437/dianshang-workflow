@@ -59,3 +59,58 @@ test('buyin history retains repeated searches and failed attempts across service
   assert.equal(restored.lastResult.id, first);
   assert.ok(restored.history.every(item => item.startedAt && item.finishedAt));
 });
+
+test('source refresh stores official snapshots and keeps workspace and rank history across restarts', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'buyin-catalog-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const service = createBuyinService({ directory });
+  const rank = { kind: 'rank', category: '个护家清', board: '爆款榜', period: '近7日', genre: '短视频' };
+  const product = {
+    productId: '123', title: '抽绳垃圾袋', shop: '家清店', monthly: '3000', price: 9.9,
+    pageCommission: 8, shopScore: 92, rank: 1, imageUrl: 'https://p3-aio.ecombdimg.com/example.png'
+  };
+  const first = await service.importDiscovery({ query: rank, batch: { cards: [product], hasMore: true, total: 100 } });
+  assert.equal(first.lastResult.observations[0].rank, 1);
+  assert.equal(first.lastResult.candidates[0].productId, product.productId);
+  const preview = await service.importDiscovery({ query: rank, preview: true,
+    batch: { cards: [{ ...product, rank: 3, pageCommission: 12 }], hasMore: true, total: 100 } });
+  assert.equal(preview.sourceResult.total, 1);
+  await assert.rejects(service.importDiscovery({ query: rank, preview: true, batch: { error: '页面无响应' } }), /页面无响应/);
+  assert.equal((await service.status()).lastResult.id, first.lastResult.id);
+  const source = service.sourcePlan({ query: rank });
+  assert.equal(source.fresh, true);
+  const exact = await service.catalog({ query: JSON.stringify(source.query) });
+  assert.equal(exact.items[0].card.rank, 3);
+  assert.equal(exact.capture.coverage, '已读取部分结果');
+  await service.importDiscovery({ query: { kind: 'category', category: '个护家清' },
+    preview: true, batch: { cards: [{ ...product, rank: null }], hasMore: false } });
+  assert.equal((await service.catalog()).items.length, 1);
+  const history = await service.catalog({ product: 'douyin:123' });
+  assert.deepEqual(history.history.map(item => item.card.pageCommission).sort((a, b) => a - b), [8, 8, 12]);
+
+  service.saveStrategy({ name: '爆款跟进', query: rank, conditions: { minCommission: 10 } });
+  const state = { products: [{ id: 'item', notes: '保留备注' }],
+    tasks: [{ id: 'task', productId: 'item' }], references: [{ id: 'ref', taskId: 'task' }] };
+  assert.deepEqual(service.saveWorkspace({ revision: 0, state }), { revision: 1 });
+  assert.throws(() => service.saveWorkspace({ revision: 0, state }), /另一个页面/);
+  const restarted = createBuyinService({ directory });
+  assert.deepEqual(restarted.workspace(), { revision: 1, state });
+  assert.equal((await restarted.catalog()).strategies[0].input.conditions.minCommission, 10);
+  const cached = await restarted.importDiscovery({ query: rank, reuse: true, conditions: { minCommission: 10 } });
+  assert.equal(cached.lastResult.reusedSource, true);
+  assert.equal(cached.lastResult.candidates[0].pageCommission, 12);
+  assert.equal((await restarted.catalog({ product: 'douyin:123' })).history.length, 3);
+});
+
+test('an empty following list is still a successful source refresh', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'buyin-empty-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const service = createBuyinService({ directory });
+  const query = { kind: 'peer', category: '个护家清' };
+  await service.importDiscovery({ query, batch: { cards: [], hasMore: false }, preview: true });
+  const plan = service.sourcePlan({ query });
+  assert.equal(plan.query.category, '全部');
+  const view = await service.catalog({ query: JSON.stringify(plan.query) });
+  assert.equal(view.capture.coverage, '本次页面结果');
+  assert.deepEqual(view.items, []);
+});
