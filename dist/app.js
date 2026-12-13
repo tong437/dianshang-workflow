@@ -1,4 +1,8 @@
-import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
+import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
+import { trafficPlans, buildTrafficPlan, buildTrafficActual, suggestedTrafficCommission } from './traffic.js';
+import { renderTraffic, renderTrafficSimulation } from './traffic-page.js';
+import { mountTrends, renderReview, recordTrafficObservation } from './traffic-charts.js';
+import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, sameWork, findLocalReferences } from './model.js';
 import { sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 
 const glyphs = {
@@ -42,7 +46,7 @@ const sources = [
   { name: '抖音精选联盟', platform: '抖音', purpose: '达人选品、推广资格与佣金', status: '待授权接入', url: 'https://op.jinritemai.com/docs/api-docs/61/1725' },
   { name: '小红书选品中心', platform: '小红书', purpose: '买手选品和推广资格，支持手动核验后导入', status: '官方端核验', url: 'https://school.xiaohongshu.com/lesson/normal/b19973a777764a729a69008e2744f1eb' },
   { name: '蝉妈妈', platform: '抖音', purpose: '找起量商品和同款带货内容，待验证商品与作品的查询覆盖', status: '待验证', url: 'https://www.chanmama.com/open-platform/' },
-  { name: '巨量千川', platform: '抖音', purpose: '读取素材报表和投放数据，首版使用本地预算草案', status: '待授权接入', url: 'https://open.oceanengine.com/mui/doc/v2/1776463843653639' }
+  { name: '巨量千川', platform: '抖音', purpose: '素材报表与投放数据待授权，当前支持手工回填', status: '待授权接入', url: 'https://open.oceanengine.com/mui/doc/v2/1776463843653639' }
 ];
 
 const root = document.querySelector('#layout');
@@ -72,6 +76,20 @@ let catalogHistory = null;
 const sourceForm = {};
 const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
 const discoveryByTask = new Map();
+const trafficSelection = new Map();
+let poolDemo = false;
+let releaseTrends;
+let reviewId;
+let trafficItems = [];
+const reviewPanel = () => renderReview(trafficItems.filter(item => item.plan.actual && item.demo === poolDemo),
+  reviewId, { html,money,options });
+let demoLimits = dailyLimits({ budget: 80, loss: 65 });
+const trafficTasks = () => state.tasks.filter(task => productOf(task)?.platform === '抖音');
+function renderAdvanced() {
+  render();
+  const panel = document.querySelector('[data-pool-advanced]');
+  if (panel) panel.open = true;
+}
 const number = new Intl.NumberFormat('zh-CN');
 const shortDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
 const runDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' });
@@ -130,7 +148,10 @@ function activeTask() {
 }
 
 function taskStage(task) {
-  if (task.budget) return ['投流草案已保存', 'budget'];
+  const plans = trafficPlans(task);
+  if (plans.some(plan => plan.actual?.source === 'manual')) return ['试投实绩已回填', 'budget'];
+  if (plans.some(plan => plan.actual?.source === 'demo')) return ['试投演示已回填', 'budget'];
+  if (plans.length) return ['试投卡已保存', 'budget'];
   if (task.brief) return ['内容简报已保存', 'briefs'];
   if (state.references.some(reference => reference.taskId === task.id && reference.selected)) return ['已有采用对标', 'briefs'];
   return ['待选对标', 'references'];
@@ -222,6 +243,8 @@ function go(page, task) {
 function render() {
   const page = currentPage();
   const { label } = pages[page];
+  releaseTrends?.();
+  releaseTrends = null;
   root.innerHTML = `
     <aside class="sidebar ${mobileNav ? 'open' : ''}" aria-label="主导航">
       <a class="brand" href="#products"><span class="brand-icon">${icon('rocket', 23)}</span><span>带货工作台</span></a>
@@ -239,6 +262,7 @@ function render() {
       </header>
       <main id="main" tabindex="-1" class="main-content">${page === 'products' ? renderProducts() : renderPage(page)}</main>
     </div>`;
+  if (page === 'budget') releaseTrends = mountTrends(root);
   document.title = `${label} · 带货工作台`;
 }
 
@@ -329,7 +353,7 @@ function renderCurrentTask() {
       <div class="panel-head"><div><h2>当前商品任务</h2><p>从确认的商品继续工作</p></div><span class="heading-icon">${icon('grid', 18)}</span></div>
       ${!task || !product ? `<div class="current-empty"><div class="empty-icon">${icon('inbox', 29)}</div><strong>还没有商品任务</strong><p>打开候选商品查看推荐理由，确认选品后即可创建任务。</p></div>` : `
         <div class="current-product">${productPhoto(product)}<div><strong>${html(product.name)}</strong><small>${html(product.platform)} · ${taskStage(task)[0]}</small></div></div>
-        <div class="task-progress"><div class="done"></div><div class="${state.references.some(reference => reference.taskId === task.id && reference.selected) ? 'done' : ''}"></div><div class="${task.brief ? 'done' : ''}"></div><div class="${task.budget ? 'done' : ''}"></div></div>
+        <div class="task-progress"><div class="done"></div><div class="${state.references.some(reference => reference.taskId === task.id && reference.selected) ? 'done' : ''}"></div><div class="${task.brief ? 'done' : ''}"></div><div class="${trafficPlans(task).length ? 'done' : ''}"></div></div>
         <button class="button primary full" data-action="next-task" data-id="${html(task.id)}">继续任务</button>`}
     </section>`;
 }
@@ -350,17 +374,23 @@ function renderPage(page) {
   const captions = {
     references: '导入短视频和笔记，记录采用理由和能复用的内容结构。',
     briefs: '把商品资料和已采用的对标整理成可编辑的创作简报。',
-    budget: '为抖音商品估算试投成本、预计结算佣金和保本获客成本。'
+    budget: '先看今天值得投哪条、投多少，再决定是否执行。'
   };
   const eligible = state.tasks.filter(task => page !== 'budget' || productOf(task)?.platform === '抖音');
   const task = eligible.find(item => item.id === selectedTaskId) || eligible[0];
   const addReference = page === 'references' && task ? `<button class="button primary" data-action="reference" data-id="${html(task.id)}">${icon('plus', 17)}添加对标</button>` : '';
   const title = sectionTitle(pages[page].label, captions[page], addReference);
-  if (!task) return title + `<section class="panel">${empty(page === 'budget' ? '还没有抖音商品任务' : '还没有商品任务', '先在选品池确认一件商品。', '<a class="button primary" href="#products">前往选品池</a>')}</section>`;
-  return title + taskPicker(eligible, task) + (
-    page === 'references' ? renderReferences(task) :
-      page === 'briefs' ? renderBrief(task) : renderBudget(task)
-  );
+  if (page === 'budget') {
+    trafficItems = poolDemo ? demoCandidates() : poolCandidates(eligible, productOf);
+    return title + renderPool(trafficItems, poolDemo ? demoLimits : state.trafficDaily, poolDemo,
+      { html, money, numberField, badge }, !!task) + reviewPanel() +
+      (task && !poolDemo ? `<details class="pool-advanced" data-pool-advanced>
+        <summary>高级设置 · 单卡测算、素材诊断与实绩回填</summary>
+        ${taskPicker(eligible, task)}${renderBudget(task)}</details>` :
+        `<details class="pool-advanced"><summary>查看七种模拟投放结果</summary>${renderTrafficSimulation({ html, money })}</details>`);
+  }
+  if (!task) return title + `<section class="panel">${empty('还没有商品任务', '先在选品池确认一件商品。', '<a class="button primary" href="#products">前往选品池</a>')}</section>`;
+  return title + taskPicker(eligible, task) + (page === 'references' ? renderReferences(task) : renderBrief(task));
 }
 
 function renderTasks() {
@@ -425,41 +455,36 @@ function renderBrief(task) {
 }
 
 function renderBudget(task) {
-  const product = productOf(task);
-  const draft = task.budget || {};
-  const commission = Number.isFinite(product.price) && Number.isFinite(product.commission)
-    ? (product.price * product.commission / 100).toFixed(2) : '';
-  return `<div class="editor-layout">
-    <form class="panel editor-panel" data-form="budget" data-id="${html(task.id)}">
-      <div class="panel-head"><div><h2>试投方案</h2><p>所有金额使用人民币，佣金按创作者结算口径估算</p></div>${task.budget ? badge('草案已保存', 'green') : ''}</div>
-      <div class="fields">
-        <label class="field">素材或投放目标<input name="goal" maxlength="180" value="${html(draft.goal)}" placeholder="记录素材版本和本轮试投目标"></label>
-        <label class="field">受众和测试变量<input name="audience" maxlength="180" value="${html(draft.audience)}" placeholder="记录人群、创意角度或出价假设"></label>
-        <div class="field-grid">
-          ${numberField('budget', '预算上限（元）', draft.budget, { min: 0, step: '0.01', required: true })}
-          ${numberField('orders', '预计归因订单数', draft.orders, { min: 0, step: '1', required: true })}
-          ${numberField('commission', '每笔结算前佣金（元）', draft.commission ?? commission, { min: 0, step: '0.01', required: true })}
-          ${numberField('refund', '预计退款率（%）', draft.refund, { min: 0, max: 100, step: '0.01', required: true })}
-          ${numberField('cost', '其他成本（元）', draft.cost ?? 0, { min: 0, step: '0.01', required: true })}
-        </div>
-      </div>
-      <div class="form-actions editor-actions"><button class="button primary" type="submit">测算并保存草案</button></div>
-    </form>
-    <section class="panel budget-result"><div class="panel-head"><div><h2>预算测算</h2><p>基于最后一次保存的输入</p></div></div>
-      ${task.budget ? budgetNumbers(task.budget) : '<p class="panel-note">输入预算、预计订单和退款率后查看结果。</p>'}
-      <p class="calculation-note">预计结算佣金 = 预计订单 ×（1 − 退款率）× 单笔佣金。净收益已扣除广告预算和其他成本。</p>
-    </section>
-  </div>`;
+  const plans = trafficPlans(task);
+  const plan = trafficSelection.has(task.id)
+    ? plans.find(item => item.id === trafficSelection.get(task.id)) : plans[0];
+  return renderTraffic({
+    task, product: productOf(task), plans, plan,
+    references: state.references.filter(item => item.taskId === task.id && item.selected)
+  }, { html, money, href, options, badge, numberField, icon });
 }
 
-function budgetNumbers(draft) {
-  const estimate = estimateBudget(draft);
-  return `<dl class="results">
-    <div><dt>预计结算佣金</dt><dd>${money(estimate.settlement)}</dd></div>
-    <div><dt>预计净收益</dt><dd class="${estimate.net < 0 ? 'negative' : 'positive'}">${money(estimate.net)}</dd></div>
-    <div><dt>预计单笔获客费用</dt><dd>${estimate.acquisition === null ? '—' : money(estimate.acquisition)}</dd></div>
-    <div><dt>保本单笔获客费用</dt><dd>${estimate.breakEven === null ? '—' : estimate.breakEven < 0 ? '无法保本' : money(estimate.breakEven)}</dd></div>
-  </dl>`;
+function saveTraffic(task, form, input) {
+  if (productOf(task)?.platform !== '抖音') throw new Error('仅支持抖音商品的试投测算。');
+  const plans = trafficPlans(task);
+  const planId = form.dataset.planId;
+  const existing = plans.find(item => item.id === planId);
+  if (planId && !existing) throw new Error('试投卡不存在。');
+  const isActual = form.dataset.form === 'traffic-actual';
+  const actual = isActual ? buildTrafficActual(input, existing) : null;
+  const next = isActual
+    ? { ...existing, actual, observations: recordTrafficObservation(existing, actual) }
+    : buildTrafficPlan(input, { existing, suggestion: suggestedTrafficCommission(productOf(task)) });
+  task.trafficPlans = existing ? plans.map(item => item.id === planId ? next : item) : [next, ...plans];
+  delete task.budget;
+  trafficSelection.set(task.id, next.id);
+  if (isActual) reviewId = next.id;
+  const resetLimits = isActual && !poolCandidates([task], productOf).find(row => row.plan.id === next.id)?.demo;
+  if (resetLimits) delete state.trafficDaily;
+  persist(resetLimits ? '已回填，请重新确认今天的剩余额度' : isActual ? '试投回填已保存' : '试投卡已保存');
+  renderAdvanced();
+  const summary = document.querySelector(isActual ? '[data-traffic-review]' : '[data-traffic-result]');
+  summary?.scrollIntoView({ block: 'nearest' });
 }
 
 function renderSources() {
@@ -559,7 +584,7 @@ function helpDialog() {
       <li>手动录入或导入商品。标注推荐理由，在官方端核验推广资格。</li>
       <li>确认选品，把视频或笔记的分享链接关联到商品任务。</li>
       <li>采用有用的对标，编辑并保存抖音短视频或小红书图文简报。</li>
-      <li>抖音任务可以测算预算并保存草案。数据保存在当前浏览器。</li>
+      <li>抖音任务可以保存试投卡、测算预算并回填结果。</li>
     </ol>
   </div><div class="dialog-actions"><button class="button primary" data-action="close">完成</button></div>`);
 }
@@ -568,7 +593,7 @@ function confirmProduct(product) {
   if (product.verification === '不可推广') return;
   let task = taskFor(product.id);
   if (!task) {
-    task = { id: crypto.randomUUID(), productId: product.id, brief: null, budget: null };
+    task = { id: crypto.randomUUID(), productId: product.id, brief: null, trafficPlans: [] };
     state.tasks.unshift(task);
     persist('已确认选品并创建任务');
   }
@@ -583,6 +608,54 @@ document.addEventListener('click', event => {
   const product = state.products.find(item => item.id === id);
   const task = state.tasks.find(item => item.id === id);
   switch (action) {
+    case 'review-card': {
+      const select = root.querySelector('[data-review-select]');
+      if (select) {
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles:true }));
+        root.querySelector('.review-switch').scrollIntoView({ block:'start' });
+      }
+      break;
+    }
+    case 'pool-toggle':
+      poolDemo = !poolDemo;
+      render();
+      break;
+    case 'pool-open':
+      selectedTaskId = task.id;
+      trafficSelection.set(task.id, value);
+      renderAdvanced();
+      document.querySelector('[data-pool-advanced]').scrollIntoView();
+      break;
+    case 'pool-organic':
+      showDialog('记录自然表现', organicForm(task, trafficPlans(task).find(plan => plan.id === value), { html, numberField }));
+      break;
+    case 'pool-add':
+      if (state.trafficDaily?.day !== trafficDay()) {
+        notify('请先确认今天的剩余额度');
+        document.querySelector('[data-form="pool-limits"] input').focus();
+      } else showDialog('添加候选视频', candidateForm(trafficTasks(), productOf, state.trafficDaily, { html, numberField, options }));
+      break;
+    case 'new-traffic':
+      if (task) {
+        trafficSelection.set(task.id, '');
+        renderAdvanced();
+        document.querySelector('[data-form="traffic-plan"] input[name="name"]')?.focus();
+      }
+      break;
+    case 'traffic-commission': {
+      const suggestion = suggestedTrafficCommission(productOf(task));
+      const form = button.closest('form');
+      if (suggestion && form) {
+        form.elements.commission.value = suggestion.amount;
+        form.elements.commissionSource.value = 'buyin-ad';
+      }
+      break;
+    }
+    case 'jump-traffic':
+      event.preventDefault();
+      document.querySelector('#traffic-actual')?.focus();
+      break;
     case 'catalog-next': catalogOffset += 60; void refreshCatalog(); break;
     case 'catalog-prev': catalogOffset = Math.max(0, catalogOffset - 60); void refreshCatalog(); break;
     case 'catalog-history': void showCatalogHistory(id); break;
@@ -646,19 +719,59 @@ document.addEventListener('change', event => {
       field.querySelector('select, input').disabled = !applicable;
     }
   }
-  const { filter, taskPicker } = event.target.dataset;
+  if (event.target.name === 'assetStage' && sourceFormElement?.dataset.form === 'traffic-plan') {
+    const stage = event.target.value;
+    for (const field of sourceFormElement.querySelectorAll('[data-traffic-stage]')) {
+      field.disabled = field.hidden = !field.dataset.trafficStage.split(' ').includes(stage);
+    }
+    sourceFormElement.querySelector('[data-traffic-pending]').hidden = stage !== 'pending';
+    if (stage !== 'pending') sourceFormElement.querySelector('[data-traffic-pending]').closest('details').open = true;
+  }
+  if (event.target.matches('[data-review-select]')) {
+    reviewId = event.target.value;
+    releaseTrends?.();
+    event.target.closest('.review-switch').outerHTML = reviewPanel();
+    releaseTrends = mountTrends(root);
+    root.querySelector('[data-review-select]').focus({ preventScroll:true });
+    return;
+  }
+  const { filter, taskPicker, trafficPicker, id } = event.target.dataset;
+  if (trafficPicker !== undefined) {
+    trafficSelection.set(id, event.target.value);
+    renderAdvanced();
+    document.querySelector('[data-traffic-picker]')?.focus();
+  }
   if (filter) {
     filters[filter] = event.target.value;
     document.querySelector('#table-results').innerHTML = productTable();
   }
   if (taskPicker !== undefined) {
     selectedTaskId = event.target.value;
-    render();
+    renderAdvanced();
     document.querySelector('#task-select')?.focus();
   }
 });
 
 document.addEventListener('input', event => {
+  const form = event.target.form;
+  if (form?.dataset.form === 'pool-limits') {
+    const key = event.target.dataset.range || event.target.name;
+    const slider = form.querySelector(`[data-range="${key}"]`);
+    const field = form.elements.namedItem(key);
+    if (slider === event.target) field.value = slider.value;
+    else {
+      if (field.valueAsNumber > Number(slider.max)) slider.max = Math.min(10000000,Math.ceil(field.valueAsNumber*1.5));
+      slider.value = field.value || '0';
+    }
+    const limits = form.checkValidity() ? dailyLimits(Object.fromEntries(new FormData(form))) : null;
+    const pool = allocateTraffic(trafficItems,limits,poolDemo);
+    root.querySelector('[data-distribution]').innerHTML = renderDistribution(pool,money,html);
+    root.querySelector('[data-pool-rows]').innerHTML = renderPoolRows(pool,poolDemo,{html,money,badge});
+    form.querySelector('button').textContent = poolDemo?'应用模拟额度':'预览中 · 确认今日额度';
+    const add = root.querySelector('[data-action="pool-add"]');
+    if (add) add.disabled = true;
+    return;
+  }
   if (event.target.name && event.target.form?.dataset.form === 'buyin-source') {
     sourceForm[event.target.name] = event.target.value;
   }
@@ -781,11 +894,34 @@ document.addEventListener('submit', async event => {
       persist('内容简报已保存');
       render();
     }
-    if (kind === 'budget' && task) {
-      task.budget = Object.fromEntries([...data].map(([key, value]) => [key, ['goal', 'audience'].includes(key) ? value.trim() : Number(value)]));
-      persist('投流测算草案已保存');
+    if (kind === 'pool-limits') {
+      const limits = dailyLimits(Object.fromEntries(data));
+      if (poolDemo) demoLimits = limits;
+      else {
+        state.trafficDaily = limits;
+        persist('已按今天剩余额度测算');
+      }
       render();
     }
+    if (kind === 'pool-add') {
+      const target = trafficTasks().find(item => item.id === data.get('task'));
+      const next = quickPlan(Object.fromEntries(data), state.trafficDaily);
+      target.trafficPlans = [next, ...trafficPlans(target)];
+      delete target.budget;
+      selectedTaskId = target.id;
+      trafficSelection.set(target.id, next.id);
+      persist('已加入候选');
+      dialog.close();
+      render();
+    }
+    if (kind === 'pool-organic') {
+      const plan = task.trafficPlans.find(item => item.id === form.dataset.planId);
+      plan.organic = readOrganic(Object.fromEntries(data));
+      persist('已更新自然表现');
+      dialog.close();
+      render();
+    }
+    if (kind === 'traffic-plan' || kind === 'traffic-actual') saveTraffic(task, form, Object.fromEntries(data));
   } catch (error) {
     formError(form, error.message);
   } finally {

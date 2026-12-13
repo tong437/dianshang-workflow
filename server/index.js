@@ -10,6 +10,12 @@ const staticFiles = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/model.js', ['model.js', 'text/javascript; charset=utf-8']],
+  ['/traffic.js', ['traffic.js', 'text/javascript; charset=utf-8']],
+  ['/traffic-page.js', ['traffic-page.js', 'text/javascript; charset=utf-8']],
+  ['/traffic-strategy.js', ['traffic-strategy.js', 'text/javascript; charset=utf-8']],
+  ['/traffic-pool.js', ['traffic-pool.js', 'text/javascript; charset=utf-8']],
+  ['/echarts.js', ['../node_modules/echarts/dist/echarts.esm.min.js', 'text/javascript; charset=utf-8']],
+  ['/traffic-charts.js', ['traffic-charts.js', 'text/javascript; charset=utf-8']],
   ['/source-options.js', ['../browser-extension/source-options.js', 'text/javascript; charset=utf-8']],
   ['/products-template.csv', ['products-template.csv', 'text/csv; charset=utf-8']],
   ['/assets/demo-products.jpg', ['assets/demo-products.jpg', 'image/jpeg']]
