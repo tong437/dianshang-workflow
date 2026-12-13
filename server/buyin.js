@@ -1,3 +1,4 @@
+import { captureWechat } from './wechat-catalog.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -207,6 +208,7 @@ export function createBuyinService({
       if (lastResult && !lastResult.reusedSource) catalog.capture(lastResult);
       return catalog.view(filters);
     },
+    importWechat: input => captureWechat(catalog, input),
     workspace: () => catalog.workspace(),
     saveWorkspace: input => catalog.saveWorkspace(input),
     saveStrategy(input) {
@@ -242,6 +244,7 @@ export function createBuyinService({
         observations, searches, sourceQuery: query, reusedSource: Boolean(previous), strategyPlan: plan,
         ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
       };
+      if (previous && !input.preview) catalog.rescore(previous.run, observations, plan);
       if (input.preview) {
         if (!previous) catalog.capture(result);
         await record({ ...summarizeResult({ ...result, candidates: [] }),

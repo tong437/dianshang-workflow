@@ -1,4 +1,5 @@
 import { searchLibrary } from './search-library.js';
+import { searchWechat } from './wechat-details.js';
 import { finishImageObservation, mergeObservedImages, startImageObservation } from './observe-images.js';
 import { readSource } from './read-source.js';
 import { sourceCategories, sourceBoards, sourcePeriods, sourceGenres, validSubcategory } from './source-options.js';
@@ -125,6 +126,10 @@ async function search(keyword, imagesOnly) {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const documentUrl = sender.url?.split(/[?#]/, 1)[0];
   if (sender.frameId !== 0 || !workbenches.includes(documentUrl)) return;
+  if (message?.action === 'wechat-search') {
+    searchWechat(message.query).then(reply, error => reply({ error: error.message }));
+    return true;
+  }
   if (message?.action === 'ping') {
     reply({ ready: true });
     return;

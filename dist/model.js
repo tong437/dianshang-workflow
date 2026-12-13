@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'affiliate-workbench/v1';
 
-export const platforms = ['抖音', '小红书'];
+export const platforms = ['抖音', '视频号', '小红书'];
 export const categories = ['家居日用', '户外装备', '个人护理', '其他'];
 export const demoProducts = [
   { id: 'demo-1', name: '透明叠放收纳盒', platform: '抖音', category: '家居日用', price: 39.9, commission: 25, signal: '近期起量', reason: '整理前后差异明显，适合拍收纳对比。', verification: '待核验', photo: 0 },
@@ -108,19 +108,11 @@ function productKeys(product) {
 }
 
 export function mergeBuyinResult(products, result) {
-  const eligible = [];
   const counts = { added: 0, updated: 0, unchanged: 0 };
-  const makeProduct = item => ({
-    id: crypto.randomUUID(), name: item.title, platform: '抖音',
-    category: categories.includes(result.scope) ? result.scope : '其他',
-    url: item.url, sourceProductId: item.productId, price: item.price, commission: null,
-    source: item.source || '百应网页自动选品', verification: '待核验', signal: '基础筛选通过',
-    reason: [...item.base, ...item.extras].join('。'), buyinEvidence: item
-  });
   const observations = result.observations || result.candidates;
   for (const product of products) {
     const previous = product.buyinEvidence;
-    if (!previous) continue;
+    if (!previous || product.platform !== '抖音') continue;
     const current = observations.find(item =>
       (product.sourceProductId && item.productId === product.sourceProductId ||
        !product.sourceProductId && product.url && item.url === product.url ||
@@ -138,7 +130,7 @@ export function mergeBuyinResult(products, result) {
     }
     const recommendation = result.candidates.find(item => item.productId === current.productId &&
       item.url === current.url && item.title === current.title && item.shop === current.shop);
-    if (recommendation?.strategy) updated.strategy = recommendation.strategy;
+    if (recommendation?.strategy) Object.assign(updated, { strategy: recommendation.strategy, score: recommendation.score });
     if (JSON.stringify(previous) === JSON.stringify(updated)) {
       counts.unchanged++;
     } else {
@@ -148,14 +140,9 @@ export function mergeBuyinResult(products, result) {
       counts.updated++;
     }
   }
-  for (const item of result.candidates) {
-    const product = makeProduct(item);
-    const keys = productKeys(product);
-    if ([...products, ...eligible].some(previous => productKeys(previous).some(key => keys.includes(key)))) continue;
-    eligible.push(product);
-  }
-  counts.added = eligible.length;
-  return { products: [...eligible, ...products], counts };
+  const selected = addSelected(products, result.candidates, true, result.scope);
+  counts.added = selected.added;
+  return { products: selected.products, counts };
 }
 
 export function estimateBudget({ budget, orders, commission, refund, cost }) {
@@ -204,4 +191,79 @@ export function findLocalReferences(references, { keyword, platform, sort, perio
     if (!unique.some(other => sameWork(work, other))) unique.push(work);
   }
   return unique;
+}
+
+export function syncWechatProducts(products, cards, add = false) {
+  const existing = new Map(products.filter(item => item.platform === '视频号' && item.sourceProductId)
+    .map(item => [item.sourceProductId, item]));
+  let updated = 0;
+  const valid = cards.filter(card => card.platform === '视频号' && card.productId);
+  for (const card of valid) {
+    const product = existing.get(card.productId);
+    if (!product || product.market?.retrievedAt > card.retrievedAt) continue;
+    product.market = card;
+    product.price = card.price;
+    product.commission = card.pageCommission;
+    updated++;
+  }
+  return add ? { ...addSelected(products, valid), updated } : { products, added: 0, updated };
+}
+
+export function wechatEligibility(card, conditions) {
+  const monthly = card.monthly?.replace(/[,，]/g, '').trim().match(/^(\d+(?:\.\d+)?)\s*(万|千|亿)?\+?$/);
+  const sales = monthly ? Number(monthly[1]) * ({ 万: 10000, 千: 1000, 亿: 1e8 }[monthly[2]] || 1) : null;
+  const limits = [
+    [card.price, conditions.priceMin, conditions.priceMax],
+    [card.pageCommission, conditions.minCommission],
+    [card.shopScore, conditions.minShopScore],
+    [sales, conditions.minMonthly]
+  ];
+  if (card.showcaseStatus === '不可加橱窗') return '未通过';
+  for (const [value, min, max] of limits) {
+    if (value == null && (Number(min) > 0 || max)) return '待补';
+    if (value != null && (value < Number(min || 0) || (max && value > Number(max)))) return '未通过';
+  }
+  return '通过';
+}
+
+export const autoPoolLimit = 3;
+
+export function findPoolProduct(products, card) {
+  const keys = productKeys({
+    platform: card.platform || '抖音', name: card.title, sourceProductId: card.productId,
+    url: card.url, buyinEvidence: card
+  });
+  return products.find(product => productKeys(product).some(key => keys.includes(key)));
+}
+
+// Retain the workspace identity, including any task links, when leaving the pool.
+export function addSelected(products, cards, automatic = false, scope = '') {
+  const selected = automatic ? cards.slice(0, autoPoolLimit) : cards;
+  const incoming = [];
+  let restored = 0;
+  for (const card of selected) {
+    const existing = findPoolProduct(products, card);
+    if (existing) {
+      if (!automatic && existing.outOfPool) {
+        existing.outOfPool = false;
+        existing.shelved = false;
+        restored++;
+      }
+      continue;
+    }
+    const wechat = card.platform === '视频号';
+    const reason = [...(card.base || []), ...(card.extras || [])].join('。');
+    incoming.push({
+      id: crypto.randomUUID(), platform: card.platform || '抖音', sourceProductId: card.productId,
+      name: card.title, shop: card.shop, url: card.url, price: card.price,
+      commission: wechat ? card.pageCommission : null,
+      category: card.category && card.category !== '全部' ? card.category : categories.includes(scope) ? scope : '其他',
+      ...(wechat ? { market: card } : { buyinEvidence: card }),
+      source: card.source || (automatic ? '百应网页自动选品' : '百应商品库'), verification: '待核验',
+      signal: automatic ? '基础筛选通过' : '手动选入',
+      reason: reason || '从商品库手动选入'
+    });
+  }
+  const merged = mergeProducts(products, incoming);
+  return { products: merged, added: merged.length - products.length + restored };
 }

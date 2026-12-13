@@ -1,14 +1,25 @@
+import { catalogScore } from './buyin-ranking.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { buyinSources } from './buyin-sources.js';
 import { DiscoveryError } from './request-error.js';
 
+const platformKeys = { 抖音: 'douyin', 小红书: 'xiaohongshu', 视频号: 'wechat-channels' };
+const catalogPlatforms = Object.keys(platformKeys);
+
+function readCard(payload) {
+  return { platform: '抖音', ...JSON.parse(payload) };
+}
+
 function identity(card, runId) {
-  if (card.productId) return 'douyin:' + card.productId;
-  if (card.url) return 'url:' + card.url;
-  if (card.shop) return 'listing:' + card.title + '|' + card.shop;
-  return 'observation:' + runId + '|' + card.title;
+  const platform = platformKeys[card.platform];
+  if (card.productId) return platform + ':' + card.productId;
+  // Existing Buyin records without an ID keep their original history keys.
+  const prefix = platform === 'douyin' ? '' : platform + ':';
+  if (card.url) return prefix + 'url:' + card.url;
+  if (card.shop) return prefix + 'listing:' + card.title + '|' + card.shop;
+  return prefix + 'observation:' + runId + '|' + card.title;
 }
 
 export function createBuyinCatalog(directory) {
@@ -33,10 +44,26 @@ export function createBuyinCatalog(directory) {
       CREATE TABLE IF NOT EXISTS strategy (name TEXT PRIMARY KEY, input TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, state TEXT NOT NULL);
     `);
+    if (!db.prepare('PRAGMA table_info(observation)').all().some(col => col.name === 'score')) {
+      db.function('initial_score', payload => catalogScore(readCard(payload)));
+      db.exec('BEGIN; ALTER TABLE observation ADD COLUMN score INTEGER; UPDATE observation SET score = initial_score(payload); COMMIT;');
+    }
     return db;
   }
 
   return {
+    rescore(run, cards, plan) {
+      const store = database();
+      const update = store.prepare('UPDATE observation SET score = ? WHERE run = ? AND product = ?');
+      store.exec('BEGIN');
+      try {
+        for (const card of cards) update.run(catalogScore(card, plan), run, identity({ platform: '抖音', ...card }, run));
+        store.exec('COMMIT');
+      } catch (error) {
+        store.exec('ROLLBACK');
+        throw error;
+      }
+    },
     capture(result) {
       if (!result?.id || !Array.isArray(result.observations)) return;
       const store = database();
@@ -47,14 +74,16 @@ export function createBuyinCatalog(directory) {
       try {
         store.prepare('INSERT INTO capture VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(run) DO NOTHING')
           .run(result.id, result.scope, query, result.finishedAt, coverage, JSON.stringify(result.searches));
-        const insert = store.prepare(`INSERT INTO observation VALUES (?, ?, ?)
+        const insert = store.prepare(`INSERT INTO observation (run, product, payload, score) VALUES (?, ?, ?, ?)
           ON CONFLICT(run, product) DO UPDATE SET payload = excluded.payload`);
         const known = new Set();
-        for (const card of result.observations) {
+        for (const observation of result.observations) {
+          const platform = catalogPlatforms.includes(observation.platform) ? observation.platform : '抖音';
+          const card = { ...observation, platform };
           const key = identity(card, result.id);
           if (known.has(key)) continue;
           known.add(key);
-          insert.run(result.id, key, JSON.stringify(card));
+          insert.run(result.id, key, JSON.stringify(card), catalogScore(card, result.strategyPlan));
         }
         store.exec('COMMIT');
       } catch (error) {
@@ -62,23 +91,33 @@ export function createBuyinCatalog(directory) {
         throw error;
       }
     },
-    view({ query, product, offset = 0 } = {}) {
+    view({ query, product, platform = '', search = '', category = '', day = '', offset = 0 } = {}) {
       const store = database();
       const start = Math.max(0, Math.min(100000, Number.parseInt(offset, 10) || 0));
       if (product) return { history: store.prepare(`SELECT payload, captured_at, scope, coverage
         FROM observation JOIN capture USING (run) WHERE product = ? ORDER BY captured_at DESC, capture.rowid DESC LIMIT 50`)
-        .all(product).map(({ payload, ...row }) => ({ ...row, card: JSON.parse(payload) })) };
+        .all(product).map(({ payload, ...row }) => ({ ...row, card: readCard(payload) })) };
       const capture = query && store.prepare('SELECT * FROM capture WHERE query = ? ORDER BY captured_at DESC, capture.rowid DESC LIMIT 1').get(query);
+      const platformFilter = "(? = '' OR COALESCE(json_extract(payload, '$.platform'), '抖音') = ?)";
+      const filters = `${platformFilter}
+        AND instr(lower(json_extract(payload, '$.title') || ' ' || COALESCE(json_extract(payload, '$.shop'), '') ||
+          ' ' || COALESCE(json_extract(payload, '$.keyword'), '') || ' ' || product), lower(?)) > 0
+        AND (? = '' OR json_extract(payload, '$.category') = ? OR json_extract(NULLIF(query, ''), '$.category') = ?)
+        AND (? = '' OR date(captured_at, '+8 hours') = ?)`;
+      const params = [platform, platform, search.trim(), category, category, category, day, day, start];
       const rows = capture
-        ? store.prepare(`SELECT product, payload, captured_at, scope FROM observation JOIN capture USING (run)
-          WHERE run = ? ORDER BY COALESCE(json_extract(payload, '$.rank'), 999999), product LIMIT 61 OFFSET ?`).all(capture.run, start)
-        : query ? [] : store.prepare(`SELECT product, payload, captured_at, scope FROM (
-          SELECT product, payload, captured_at, scope, row_number() OVER (PARTITION BY product ORDER BY captured_at DESC, capture.rowid DESC) AS newest
+        ? store.prepare(`SELECT product, payload, score, captured_at, scope FROM observation JOIN capture USING (run)
+          WHERE run = ? AND ${filters} ORDER BY score DESC, product LIMIT 61 OFFSET ?`)
+          .all(capture.run, ...params)
+        : query ? [] : store.prepare(`SELECT product, payload, score, captured_at, scope FROM (
+          SELECT product, payload, score, captured_at, scope, row_number() OVER (PARTITION BY product ORDER BY captured_at DESC, capture.rowid DESC) AS newest
           FROM observation JOIN capture USING (run)
-        ) WHERE newest = 1 ORDER BY captured_at DESC, product LIMIT 61 OFFSET ?`).all(start);
+          WHERE ${filters}
+        ) WHERE newest = 1 ORDER BY score DESC, captured_at DESC, product LIMIT 61 OFFSET ?`).all(...params);
       const maxAge = capture && buyinSources[JSON.parse(capture.query).kind]?.maxAge;
       return {
-        items: rows.slice(0, 60).map(({ payload, ...row }) => ({ ...row, card: JSON.parse(payload) })),
+        platforms: catalogPlatforms,
+        items: rows.slice(0, 60).map(({ payload, ...row }) => ({ ...row, card: readCard(payload) })),
         hasMore: rows.length > 60,
         sources: store.prepare(`SELECT query, scope, MAX(captured_at) AS captured_at FROM capture
           WHERE query != '' GROUP BY query ORDER BY captured_at DESC LIMIT 100`).all(),

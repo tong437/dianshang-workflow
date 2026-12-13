@@ -1,5 +1,5 @@
-import { categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
-import { sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
+import { syncWechatProducts, findPoolProduct, addSelected, categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, estimateBudget, sameWork, findLocalReferences } from './model.js';
+import { wechatCategories, sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 
 const glyphs = {
   rocket: '<path d="M7 14c-2 0-4 2-4 5 3 0 5-2 5-4M8 13l3 3c5-1 9-5 10-12-7 1-11 5-13 9Z"/><path d="m10 8-4 1-3 3 5 1m8 1-1 4-3 3-1-5"/><circle cx="16" cy="9" r="1.5"/>',
@@ -30,7 +30,7 @@ const glyphs = {
 const pages = {
   products: { label: '选品池', icon: 'box' },
   catalog: { label: '商品库', icon: 'inbox' },
-  buyin: { label: '百应自动选品', icon: 'target' },
+  buyin: { label: '选品', icon: 'target' },
   tasks: { label: '商品任务', icon: 'grid' },
   references: { label: '对标素材', icon: 'film' },
   briefs: { label: '内容简报', icon: 'file' },
@@ -39,6 +39,7 @@ const pages = {
 };
 
 const sources = [
+  { name: '微信小店选品广场', platform: '视频号', purpose: '关键词与类目采集、商品 ID 和佣金', status: 'Edge 扩展', url: 'https://store.weixin.qq.com/talent/pool/home' },
   { name: '抖音精选联盟', platform: '抖音', purpose: '达人选品、推广资格与佣金', status: '待授权接入', url: 'https://op.jinritemai.com/docs/api-docs/61/1725' },
   { name: '小红书选品中心', platform: '小红书', purpose: '买手选品和推广资格，支持手动核验后导入', status: '官方端核验', url: 'https://school.xiaohongshu.com/lesson/normal/b19973a777764a729a69008e2744f1eb' },
   { name: '蝉妈妈', platform: '抖音', purpose: '找起量商品和同款带货内容，待验证商品与作品的查询覆盖', status: '待验证', url: 'https://www.chanmama.com/open-platform/' },
@@ -67,6 +68,25 @@ let workspaceWrite = Promise.resolve();
 let catalogState = {};
 let catalogOffset = 0;
 let catalogView = '';
+let catalogPlatform = '';
+let catalogFilters = {};
+let selectionPlatform = '抖音';
+const wechatDefaults = { priceMin: 5, priceMax: 100, minMonthly: 100, minCommission: 5, minShopScore: 4.25 };
+const wechatPlan = { mode: 'keyword', category: '全部', keyword: '', ...wechatDefaults };
+try { Object.assign(wechatPlan, JSON.parse(localStorage.getItem('wechat-selection-plan'))); } catch {}
+for (const [key, value] of Object.entries(wechatDefaults)) {
+  if (wechatPlan[key] === '') wechatPlan[key] = value;
+}
+let wechatBatch;
+try { wechatBatch = JSON.parse(sessionStorage.getItem('wechat-last-ranking')); } catch {}
+let wechatProgress = '等待启动任务';
+let wechatLog = [];
+try {
+  const history = JSON.parse(localStorage.getItem('wechat-selection-history'));
+  if (Array.isArray(history)) wechatLog = history.map(item => item.status === '等待结果' ? { ...item, status: '未记录完成' } : item);
+} catch {}
+let wechatBusy = false;
+let wechatError = '';
 let catalogError = '';
 let catalogHistory = null;
 const sourceForm = {};
@@ -107,11 +127,11 @@ function badge(label, type = '') {
 }
 
 function platformBadge(platform) {
-  return badge(platform, platform === '抖音' ? 'douyin' : platform === '小红书' ? 'redbook' : '');
+  return badge(platform, platform === '抖音' ? 'douyin' : platform === '小红书' ? 'redbook' : 'green');
 }
 
 function productPhoto(product, extra = '') {
-  const imageUrl = safeUrl(product.buyinEvidence?.imageUrl);
+  const imageUrl = safeUrl(product.market?.imageUrl || product.buyinEvidence?.imageUrl);
   if (imageUrl) return `<img class="product-photo ${extra}" src="${html(imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
   const photo = Number.isInteger(product.photo) ? ` photo-${product.photo}` : '';
   return `<span class="product-photo${photo} ${extra}" aria-hidden="true">${photo ? '' : icon('box', 22)}</span>`;
@@ -247,19 +267,19 @@ function navLink(key, item, current) {
 }
 
 function renderProducts() {
-  const pending = state.products.filter(product => !taskFor(product.id)).length;
-  const rising = state.products.filter(product => product.signal === '近期起量').length;
+  const pending = state.products.filter(product => !product.outOfPool && !taskFor(product.id)).length;
+  const rising = state.products.filter(product => !product.outOfPool && product.signal === '近期起量').length;
   return `
     <section class="hero" aria-labelledby="page-title">
       <div class="hero-content"><div class="hero-label">${icon('target', 15)}商品发现</div>
         <h1 id="page-title">选品工作台</h1>
         <p>筛选候选商品，核对推广条件，确认后开始找对标内容。</p>
-        <div class="hero-actions"><a class="button hero-button" href="#buyin">${icon('target', 18)}百应自动选品</a><button class="button hero-button" data-action="product">${icon('plus', 18)}导入商品</button></div>
+        <div class="hero-actions"><a class="button hero-button" href="#buyin">${icon('target', 18)}多平台选品</a><button class="button hero-button" data-action="product">${icon('plus', 18)}导入商品</button></div>
       </div>
       <div class="hero-art" aria-hidden="true"><div class="orbit orbit-outer"></div><div class="orbit orbit-middle"></div><div class="orbit orbit-inner"></div><div class="art-center">${icon('box', 48)}</div><div class="art-satellite art-spark">${icon('sparkle', 22)}</div><div class="art-satellite art-trend">${icon('trend', 29)}</div><span class="art-dot"></span></div>
     </section>
     <section class="stats" aria-label="选品概况">
-      ${stat('box', 'blue', '候选商品', state.products.length, '查看全部', 'all')}
+      ${stat('box', 'blue', '候选商品', state.products.filter(item => !item.outOfPool).length, '查看全部', 'all')}
       ${stat('trend', 'amber', '近期起量', rising, '筛选起量商品', 'rising')}
       ${stat('check', 'mint', '已确认选品', state.tasks.length, pending ? `${pending} 件待选择` : '查看商品任务', 'tasks')}
     </section>
@@ -272,6 +292,7 @@ function renderProducts() {
         </div>
         <div class="table-tools">
           <label class="select-wrap">${icon('filter', 17)}<select data-filter="category" aria-label="筛选类目">${options([['', '全部类目'], ...new Set([...categories, ...state.products.map(product => product.category)])], filters.category)}</select>${icon('down', 14)}</label>
+          <label class="select-wrap"><select data-filter="status" aria-label="跟进状态">${options([['','全部状态'],'待核验','待确认','已确认','已搁置'],filters.status)}</select>${icon('down',14)}</label>
           <label class="select-wrap"><select data-filter="sort" aria-label="商品排序">${options([['default','默认排序'], ['price','价格从低到高'], ['commission','佣金率从高到低']], filters.sort)}</select>${icon('down', 14)}</label>
           ${filters.view === 'rising' ? '<button class="button subtle small" data-action="filter" data-value="all">清除起量筛选</button>' : ''}
         </div>
@@ -282,6 +303,7 @@ function renderProducts() {
         <section class="panel source-panel"><div class="panel-head"><div><h2>数据接入</h2><p>管理候选与对标的来源</p></div></div>
           <div class="source-mini"><span class="source-icon dy">${icon('box', 17)}</span><div><strong>抖音精选联盟</strong><small>等待应用与账号授权</small></div>${badge('待接入', 'muted')}</div>
           <div class="source-mini"><span class="source-icon xhs">${icon('target', 17)}</span><div><strong>小红书选品中心</strong><small>官方端核验后导入</small></div>${badge('手动', 'muted')}</div>
+          <div class="source-mini"><span class="source-icon">${icon('box',17)}</span><div><strong>视频号 · 微信小店</strong><small>Edge 选品广场</small></div></div>
           <a class="panel-link" href="#sources">查看数据源 ${icon('chevron', 15)}</a>
         </section>
       </div>
@@ -294,9 +316,10 @@ function stat(symbol, color, label, count, detail, action) {
 
 function productTable() {
   const query = filters.query.trim().toLowerCase();
-  const rows = state.products.filter(product =>
+  const rows = state.products.filter(product => !product.outOfPool &&
     (filters.platform === '全部平台' || product.platform === filters.platform) &&
     (!filters.category || product.category === filters.category) &&
+    (!filters.status || poolStatus(product) === filters.status) &&
     (filters.view === 'all' || product.signal === '近期起量') &&
     (!query || `${product.name} ${product.category} ${product.reason}`.toLowerCase().includes(query))
   );
@@ -310,16 +333,17 @@ function productTable() {
         const task = taskFor(product.id);
         const signalClass = product.signal === '近期起量' ? 'amber' : product.signal === '持续热卖' ? 'green' : 'muted';
         return `<tr>
-          <td><div class="table-product">${productPhoto(product)}<div><button class="name-button" data-action="detail" data-id="${html(product.id)}">${html(product.name)}</button><small>${html(product.category)} · ${html(product.source)}</small></div></div></td>
+          <td><div class="table-product">${productPhoto(product)}<div><button class="name-button" data-action="detail" data-id="${html(product.id)}">${html(product.name)}</button><small>${html(product.category)} · ${html(product.source)} · ${poolStatus(product)}</small>${product.market ? `<small>${marketFacts(product.market)}</small>` : ''}</div></div></td>
           <td>${platformBadge(product.platform)}</td>
           <td class="numeric">${money(product.price)}</td>
           <td class="numeric">${product.commission != null ? `${product.commission}%` : product.buyinEvidence?.pageCommission != null ? `${product.buyinEvidence.pageCommission}% · 页面` : '待补'}</td>
           <td>${badge(product.signal, signalClass)}</td>
-          <td><button class="button row-button" data-action="${task ? 'open-task' : 'detail'}" data-id="${html(task?.id || product.id)}">${task ? '查看任务' : '查看'}</button></td>
+          <td><button class="button row-button" data-action="${task ? 'open-task' : 'detail'}" data-id="${html(task?.id || product.id)}">${task ? '查看任务' : '查看'}</button>
+            <button class="button secondary small" data-action="pool-remove" data-id="${html(product.id)}">移出选品池</button></td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>
-    <div class="table-foot">显示 ${rows.length} 件商品 <span>共 ${state.products.length} 件</span></div>`;
+    <div class="table-foot">显示 ${rows.length} 件商品 <span>共 ${state.products.filter(item => !item.outOfPool).length} 件</span></div>`;
 }
 
 function renderCurrentTask() {
@@ -492,7 +516,7 @@ function productForm(product = {}) {
         <label class="field">类目<span class="select-wrap"><select name="category" aria-label="类目">${options(trackedCategories, product.category)}</select>${icon('down', 14)}</span></label>
         ${numberField('price', '参考售价（元）', product.price, { min: 0.01, step: '0.01' })}
         ${numberField('commission', '佣金率（%）', product.commission, { min: 0, max: 100, step: '0.01' })}
-        <label class="field">选品信号<span class="select-wrap"><select name="signal" aria-label="选品信号">${options(['待补数据','近期起量','持续热卖'], product.signal)}</select>${icon('down', 14)}</span></label>
+        <label class="field">选品信号<span class="select-wrap"><select name="signal" aria-label="选品信号">${options(['待补数据','基础筛选通过','近期起量','持续热卖'], product.signal)}</select>${icon('down', 14)}</span></label>
         <label class="field">推广资格<span class="select-wrap"><select name="verification" aria-label="推广资格">${options(['待核验', '可推广', '不可推广'], product.verification)}</select>${icon('down', 14)}</span></label>
       </div>
       <label class="field">商品链接<input type="url" name="url" value="${html(product.url)}" placeholder="https://…"></label>
@@ -515,13 +539,16 @@ function productDetail(product) {
         <div><dt>推广资格</dt><dd>${html(product.verification)}</dd></div>
       </dl>
       <div class="detail-reason"><strong>推荐理由</strong><p>${html(product.reason || '暂无推荐理由')}</p></div>
+      ${product.market ? `<p class="muted-text">${marketFacts(product.market)}</p>` : ''}
       ${product.buyinEvidence ? buyinCardEvidence(product.buyinEvidence) : ''}
       ${product.buyinEvidence?.strategy ? renderBuyinStrategy(product.buyinEvidence.strategy) : ''}
       ${href(product.url, '打开原商品页')}
-      ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '抖音' ? '商品 ID' : 'SKU ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
+      ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '小红书' ? 'SKU ID' : '商品 ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
       <p class="muted-text">${disabled ? '当前标记为不可推广。更正资格后可创建任务。' : product.verification === '待核验' ? '可先确认选品并做内容准备。推广资格请到官方端核对后回填。' : '推广资格为当前记录的人工核验结果。'}</p>
     </div>
     <div class="dialog-actions"><button class="button secondary" data-action="edit-product" data-id="${html(product.id)}">编辑资料</button>
+      ${!task && product.verification !== '不可推广' ? `<button class="button secondary" data-action="shelve" data-id="${html(product.id)}">${product.shelved ? '恢复跟进' : '搁置'}</button>` : ''}
+      ${!task && product.verification !== '不可推广' ? '<small class="muted-text">搁置后仍留在池内，可恢复跟进。</small>' : ''}
       <button class="button primary" data-action="${task ? 'open-task' : 'confirm'}" data-id="${html(task?.id || product.id)}" ${disabled ? 'disabled' : ''}>${task ? '打开商品任务' : '确认选品并创建任务'}</button></div>`);
 }
 
@@ -529,7 +556,7 @@ function csvDialog() {
   showDialog('导入商品清单', `
     <form data-form="csv">
       <div class="dialog-body fields">
-        <p>上传 UTF-8 CSV。商品名称、平台为必填，平台填写「抖音」或「小红书」。重复商品会自动跳过。</p>
+        <p>上传 UTF-8 CSV。商品名称、平台为必填，平台填写「抖音」「视频号」或「小红书」。重复商品会自动跳过。</p>
         <a class="text-link" href="./products-template.csv" download>下载 CSV 模板</a>
         <label class="field">选择文件<input name="csv" type="file" accept=".csv,text/csv" required></label>
         <p class="form-error" role="alert" hidden></p>
@@ -586,7 +613,38 @@ document.addEventListener('click', event => {
     case 'catalog-next': catalogOffset += 60; void refreshCatalog(); break;
     case 'catalog-prev': catalogOffset = Math.max(0, catalogOffset - 60); void refreshCatalog(); break;
     case 'catalog-history': void showCatalogHistory(id); break;
-    case 'catalog-refresh': if (catalogView && !buyinActive()) void executeSource(JSON.parse(catalogView), {}, { force: true, preview: true }); break;
+    case 'selection-platform': selectionPlatform = value; render(); break;
+    case 'redbook-product': productForm({ platform: '小红书' }); break;
+    case 'pool-remove':
+    case 'pool-restore':
+      if (product) {
+        product.outOfPool = action === 'pool-remove';
+        if (!product.outOfPool) product.shelved = false;
+        persist(product.outOfPool ? '已移出选品池，商品库和已有任务保留' : '已重新入池');
+        render();
+      }
+      break;
+    case 'shelve':
+      if (product && !taskFor(product.id)) {
+        product.shelved = !product.shelved;
+        persist(product.shelved ? '已搁置' : '已恢复跟进');
+        dialog.close();
+        render();
+      }
+      break;
+    case 'catalog-add': {
+      const item = catalogState.items.find(row => row.product === id);
+      if (item) manualAdd([item.card]);
+      render();
+      break;
+    }
+    case 'catalog-refresh': {
+      if (!catalogView || buyinActive()) break;
+      const query = JSON.parse(catalogView);
+      if (query.kind === 'wechat') void collectWechat(query, { ...wechatPlan }, true);
+      else void executeSource(query, {}, { force: true, preview: true });
+      break;
+    }
     case 'catalog-saved': {
       const saved = availableStrategies().find(item => item.name === id);
       if (saved && !buyinActive()) void executeSource(saved.input.query, saved.input.conditions);
@@ -608,7 +666,7 @@ document.addEventListener('click', event => {
     case 'filter':
       if (value === 'tasks') go('tasks');
       else {
-        Object.assign(filters, { platform: '全部平台', query: '', category: '', view: value });
+        Object.assign(filters, { platform: '全部平台', query: '', category: '', status: '', view: value });
         render();
       }
       break;
@@ -645,6 +703,19 @@ document.addEventListener('change', event => {
       field.hidden = !applicable;
       field.querySelector('select, input').disabled = !applicable;
     }
+  }
+  if (event.target.form?.dataset.form === 'wechat' && event.target.name === 'mode') {
+    Object.assign(wechatPlan, Object.fromEntries(new FormData(event.target.form)));
+    render();
+    return;
+  }
+  if (event.target.matches('[data-review-select]')) {
+    reviewId = event.target.value;
+    releaseTrends?.();
+    event.target.closest('.review-switch').outerHTML = reviewPanel();
+    releaseTrends = mountTrends(root);
+    root.querySelector('[data-review-select]').focus({ preventScroll:true });
+    return;
   }
   const { filter, taskPicker } = event.target.dataset;
   if (filter) {
@@ -698,7 +769,7 @@ function submitProduct(data, id) {
   if (existing) Object.assign(existing, product);
   else {
     state.products = merged;
-    Object.assign(filters, { platform: '全部平台', query: '', category: '', view: 'all', sort: 'default' });
+    Object.assign(filters, { platform: '全部平台', query: '', category: '', status: '', view: 'all', sort: 'default' });
   }
   persist(existing ? '商品资料已保存' : '已加入选品池');
   dialog.close();
@@ -712,7 +783,7 @@ async function submitCsv(data) {
   const merged = mergeProducts(state.products, incoming);
   const count = merged.length - state.products.length;
   state.products = merged;
-  Object.assign(filters, { platform: '全部平台', query: '', category: '', view: 'all', sort: 'default' });
+  Object.assign(filters, { platform: '全部平台', query: '', category: '', status: '', view: 'all', sort: 'default' });
   persist(`已导入 ${count} 件商品，跳过 ${incoming.length - count} 件重复商品`);
   dialog.close();
   render();
@@ -756,12 +827,33 @@ document.addEventListener('submit', async event => {
     if (kind === 'csv') await submitCsv(data);
     if (kind === 'buyin') await startBuyin(data, submit?.value === 'import');
     if (kind === 'buyin-source') await submitSource(data, submit?.value);
+    if (kind === 'wechat') {
+      const plan = Object.fromEntries(data);
+      if (plan.priceMax && Number(plan.priceMin) > Number(plan.priceMax)) throw new Error('最低价不能高于最高价。');
+      const query = plan.mode === 'category' ? { category: plan.category } : { keyword: plan.keyword.trim() };
+      if (!query.keyword && !query.category) throw new Error('请输入关键词。');
+      Object.assign(wechatPlan, plan);
+      try { localStorage.setItem('wechat-selection-plan', JSON.stringify(wechatPlan)); } catch {}
+      await collectWechat(query, plan, submit?.value === 'refresh');
+    }
+    if (kind === 'selection-add') {
+      const batch = form.dataset.platform === '视频号' ? wechatBatch : buyinState?.lastResult;
+      const indexes = new Set(data.getAll('selected'));
+      if (!indexes.size) throw new Error('请勾选需要入池的商品。');
+      manualAdd(batch.candidates.filter((_, i) => indexes.has(String(i))));
+      render();
+    }
     if (kind === 'catalog-view') {
+      const platform = data.get('platform') || '';
       catalogView = data.get('query') || '';
+      if (catalogView && platform && platform !== (JSON.parse(catalogView).kind === 'wechat' ? '视频号' : '抖音')) catalogView = '';
+      catalogFilters = { search: data.get('term'), day: data.get('day'), category: data.get('category') };
+      catalogError = '';
+      catalogPlatform = platform;
       catalogOffset = 0;
       catalogHistory = null;
       await refreshCatalog();
-      if (catalogView && !buyinActive()) {
+      if (catalogView && JSON.parse(catalogView).kind !== 'wechat' && !buyinActive()) {
         const query = JSON.parse(catalogView);
         const checked = await localPost('/api/catalog/plan', { query });
         if (!checked.fresh) await executeSource(query, {}, { force: true, preview: true });
@@ -897,9 +989,130 @@ function shareUrl(text) {
   return safeUrl(match);
 }
 
+function poolStatus(product) {
+  if (taskFor(product.id)) return '已确认';
+  if (product.shelved || product.verification === '不可推广') return '已搁置';
+  return product.verification === '可推广' ? '待确认' : '待核验';
+}
+
+function marketFacts(card) {
+  const fields = [
+    card.shop, card.monthly && '月销 ' + card.monthly, card.shopScore != null && '店铺分 ' + card.shopScore,
+    card.estimatedCommission != null && '预计佣金 ' + money(card.estimatedCommission),
+    card.adCommission != null && '投流 ' + card.adCommission + '%',
+    card.favorableRate != null && '好评率 ' + card.favorableRate + '%',
+    card.returnRate != null && '品退率 ' + card.returnRate + '%',
+    card.promoterCount && '带货人数 ' + card.promoterCount, card.showcaseStatus,
+    card.retrievedAt && runDate.format(new Date(card.retrievedAt))
+  ];
+  return html(fields.filter(Boolean).join(' · '));
+}
+
 function renderBuyin() {
+  const tabs = '<div class="tabs" aria-label="选品平台">' + platforms.map(name =>
+    `<button class="tab ${selectionPlatform === name ? 'active' : ''}" data-action="selection-platform"
+      data-value="${name}" aria-pressed="${selectionPlatform === name}">${name}</button>`).join('') + '</div>';
+  if (selectionPlatform === '抖音') return tabs + renderDouyin();
+  if (selectionPlatform === '小红书') return tabs + sectionTitle('小红书选品', '在小红书选品中心核验后录入候选商品。') +
+    '<div class="form-actions"><button class="button primary" data-action="redbook-product">手动录入</button><button class="button secondary" data-action="csv">导入 CSV</button></div>';
+  const plan = wechatPlan;
+  return tabs + sectionTitle('视频号选品', '通过 Edge 已登录的微信小店选品广场读取当前列表，每次最多 48 件。有 ID 的商品自动入库，筛选后前三名自动入池，其余可勾选。') +
+    `<div class="editor-layout buyin-layout"><section class="panel"><div class="panel-head"><div><h2>选品策略</h2><p>按关键词或微信小店类目选品</p></div></div><form data-form="wechat" class="fields buyin-form">
+      <div class="field-grid"><label class="field">选品来源<select name="mode">${options([['keyword','关键词'],['category','选品广场类目']], plan.mode)}</select></label>
+      ${plan.mode === 'category' ? `<label class="field">微信小店类目<select name="category">${options(wechatCategories, plan.category)}</select></label>`
+        : `<label class="field">搜索关键词<input name="keyword" required maxlength="120" placeholder="例如 收纳盒" value="${html(plan.keyword)}"></label>`}</div>
+      ${selectionFields(plan, true)}
+      <div class="form-actions"><button class="button primary" type="submit" ${wechatBusy ? 'disabled' : ''}>采集并筛选</button>
+      <button class="button secondary" type="submit" value="refresh" ${wechatBusy ? 'disabled' : ''}>仅刷新商品库</button>
+      <a class="button secondary" href="#catalog">查看商品库</a></div>
+      <p class="form-error" role="alert" ${wechatError ? '' : 'hidden'}>${html(wechatError)}</p>
+    </form></section><div>${renderWechatProgress()}</div></div>${renderBuyinResults(wechatBatch, true)}`;
+}
+
+function selectionFields(plan, wechat = false) {
+  return `          <label class="field">账号粉丝兴趣或常见场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
+          <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
+            ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
+            ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
+            ${numberField('minMonthly', '最低月销', plan.minMonthly ?? 100, { min: 0, step: '1' })}
+            ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
+            ${numberField('minShopScore', wechat ? '最低店铺分（5 分制）' : '最低店铺分（100 分制）', plan.minShopScore ?? (wechat ? 4.25 : 85), { min: 0, max: wechat ? 5 : 100, step: wechat ? '0.01' : '1' })}
+          </div></details>
+          <label class="field">AI 视频制作可行性<select name="productionFilter">
+            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
+            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
+            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
+          </select></label>
+          <details class="buyin-thresholds"><summary>综合评分权重</summary><div class="field-grid">
+            ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
+          </div><p class="muted-text">月销、佣金、店铺分分别最多 30、25、15 分。以下附加项每项 0–20 分。设为 0 时该项不影响排序。对标数据不足时显示待验证。</p></details>
+`;
+}
+
+function manualAdd(cards) {
+  const result = addSelected(state.products, cards);
+  state.products = result.products;
+  persist(`已加入选品池 ${result.added} 件`);
+}
+
+function renderWechatProgress() {
+  return `<div class="buyin-progress-stack"><section class="panel">
+    <div class="panel-head"><div><h2>任务进度</h2><p role="status">${html(wechatProgress)}</p></div></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>任务日志</h2><p>${wechatLog.length} 条记录</p></div></div>
+    ${wechatLog.length ? '' : '<p class="panel-note">还没有任务记录。</p>'}
+    <ol class="buyin-log">${wechatLog.map(item => `<li><div class="buyin-log-head"><strong>${html(item.name)}</strong>
+      ${badge(item.status, item.status === '任务完成' ? 'green' : 'amber')}</div>
+      <time>${runDate.format(new Date(item.date))}</time><p>${html(item.detail)}</p></li>`).join('')}</ol></section></div>`;
+}
+
+async function collectWechat(query, conditions, preview = false) {
+  if (wechatBusy) return;
+  wechatBusy = true;
+  wechatError = catalogError = '';
+
+  const entry = { name: (preview ? '刷新商品库 · ' : '选品 · ') + (query.keyword || query.category), date: Date.now(), status: '等待结果' };
+  wechatLog = [entry, ...wechatLog].slice(0, 100);
+  function progress(message) {
+    entry.detail = wechatProgress = message;
+    try { localStorage.setItem('wechat-selection-history', JSON.stringify(wechatLog)); } catch {}
+    if (currentPage() === 'catalog' || currentPage() === 'buyin' && selectionPlatform === '视频号') render();
+  }
+  progress('正在读取微信小店选品广场…');
+  try {
+    const result = await buyinBrowserRequest('wechat-search', '', 60000, query);
+    if (result.error || !result.cards) throw new Error(result.error || '请重载 Edge 扩展后刷新工作台。');
+    progress(`已读取 ${result.cards.length} 件，正在入库和评分…`);
+    const batch = await localPost('/api/catalog/wechat', { query, runId: crypto.randomUUID(), cards: result.cards,
+      conditions: { ...conditions, videoEvidence: buyinVideoEvidence('视频号') } });
+    const synced = syncWechatProducts(state.products, batch.observations);
+    const selected = addSelected(synced.products, preview ? [] : batch.candidates, true);
+    state.products = selected.products;
+    if (selected.added || synced.updated) persistWorkspace();
+    if (!preview) {
+      wechatBatch = batch;
+      try { sessionStorage.setItem('wechat-last-ranking', JSON.stringify(batch)); } catch {}
+    }
+    entry.status = '任务完成';
+    const stats = batch.summary;
+    entry.detail = `读取 ${batch.total} 件 · 入库 ${batch.observations.length} 件 · 缺 ID 或标题 ${batch.missing} 件` +
+      (preview ? ' · 仅刷新' : ` · 基础淘汰 ${stats.rejected} 件 · 缺数据 ${stats.incomplete} 件 · 制作条件淘汰 ${stats.productionExcluded} 件 · 推荐 ${stats.passed} 件 · 新入池 ${selected.added} 件`);
+    if (currentPage() === 'catalog') await refreshCatalog();
+  } catch (error) {
+    entry.status = '任务失败';
+    entry.detail = wechatError = error.message;
+    if (currentPage() === 'catalog') catalogError = error.message;
+  } finally {
+    wechatBusy = false;
+    progress(entry.detail);
+  }
+}
+
+function renderDouyin() {
   const plan = buyinState?.job?.plan || {};
-  return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，自动搜商品、筛选和入池。') + `
+  return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，保留榜单、类目和关键词搜索。筛选后前三名自动入池，其余可勾选。') + `
     ${renderSourceForm()}
     <div class="editor-layout buyin-layout">
       <section class="panel">
@@ -907,25 +1120,7 @@ function renderBuyin() {
         <form data-form="buyin" class="buyin-form fields">
           <label class="field">选品方向<input name="direction" list="buyin-directions" maxlength="120" value="${html(plan.direction || '')}" placeholder="后台搜索填关键词，导入混合批次可留空"></label>
           <datalist id="buyin-directions">${options(['家居日用', '个护家清', '食品饮料', '宠物用品', '户外用品'])}</datalist>
-          <label class="field">账号粉丝兴趣或常见场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
-          <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
-            ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
-            ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
-            ${numberField('minMonthly', '最低月销', plan.minMonthly ?? 100, { min: 0, step: '1' })}
-            ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
-            ${numberField('minShopScore', '最低店铺分（0 为不限）', plan.minShopScore ?? 85, { min: 0, max: 100, step: '1' })}
-          </div></details>
-          <label class="field">AI 视频制作条件<select name="productionFilter">
-            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
-            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
-            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
-          </select></label>
-          <details class="buyin-thresholds"><summary>附加排序权重</summary><div class="field-grid">
-            ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
-            ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
-            ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
-            ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
-          </div><p class="muted-text">每项 0–20 分。设为 0 时该项不影响排序。对标数据不足时显示待验证。</p></details>
+          ${selectionFields(plan)}
           <label class="field">百应商品响应 JSON（可选）<input type="file" name="snapshot" accept=".json,application/json"></label>
           <p class="form-error" role="alert" hidden></p>
           <div class="form-actions">
@@ -988,29 +1183,45 @@ function renderSourceForm() {
 }
 
 function renderCatalog() {
-  const { items = [], sources = [], capture, hasMore } = catalogState;
-  const rows = items.map(({ product, card, captured_at, scope }) => `<tr>
+  const { items = [], sources = [], platforms: productPlatforms = [], capture, hasMore } = catalogState;
+  const removed = state.products.filter(item => item.outOfPool && (!catalogPlatform || catalogPlatform === item.platform));
+  const rows = items.map(({ product, card, captured_at, scope, score }) => {
+    const existing = findPoolProduct(state.products, card);
+    return `<tr>
     <td><div class="table-product">${productPhoto({ buyinEvidence: card })}<div><button class="name-button"
       data-action="catalog-history" data-id="${html(product)}">${html(card.title)}</button><small>${html(scope)}</small></div></div></td>
-    <td>${card.rank ?? '—'}${card.topic ? ` · ${html(card.topic)}${card.heat ? ' · 热度 ' + html(card.heat) : ''}` : ''}</td>
+    <td>${platformBadge(card.platform || '抖音')}</td>
+    <td>${card.platform === '视频号' ? html(card.showcaseStatus) : card.rank ?? '—'}${card.topic ? ` · ${html(card.topic)}${card.heat ? ' · 热度 ' + html(card.heat) : ''}` : ''}</td>
     <td>${money(card.price)}</td><td>${Number.isFinite(card.pageCommission) ? card.pageCommission + '%' : '待补'}</td>
-    <td>${card.monthly ? '月销 ' + html(card.monthly) : card.recentSales ? '7 日销量 ' + html(card.recentSales) : '待补'}</td><td>${html(runDate.format(new Date(captured_at)))}</td>
-  </tr>`).join('');
-  return sectionTitle('商品库', '查看各来源最近一次成功采集，以及商品的价格、佣金和榜单记录。') + `
+    <td>${card.monthly ? '月销 ' + html(card.monthly) : card.recentSales ? '7 日销量 ' + html(card.recentSales) : '待补'}</td><td>${html(runDate.format(new Date(captured_at)))}
+    </td><td class="numeric">${score ?? '—'}</td><td>
+      ${existing && !existing.outOfPool ? badge('已入池','green') :
+        `<button class="button secondary small" data-action="catalog-add" data-id="${html(product)}">${existing ? '重新入池' : '加入选品池'}</button>`}</td>
+  </tr>`;
+  }).join('');
+  return sectionTitle('商品库', '按综合分从高到低排列，缺月销或佣金的商品排在末尾。可直接入池，无需通过自动筛选。') + `
+    ${removed.length ? `<details class="panel removed-products"><summary>已移出选品池 · ${removed.length} 件</summary>
+      ${removed.map(item => `<div class="selection-rank"><span>${html(item.platform)} · ${html(item.name)}</span>
+        <button class="button secondary small" data-action="pool-restore" data-id="${html(item.id)}">重新入池</button></div>`).join('')}</details>` : ''}
     <section class="panel">
       <form data-form="catalog-view" class="buyin-form fields"><div class="form-actions">
+        <label class="field">平台<select name="platform">${options([['', '全部平台'], ...productPlatforms], catalogPlatform)}</select></label>
         <label class="field">来源快照<select name="query">${options([['', '全部商品'], ...sources.map(item => [item.query, item.scope])], catalogView)}</select></label>
+        <label class="field">商品、店铺或 ID<input name="term" value="${html(catalogFilters.search)}"></label>
+        <label class="field">类目<input name="category" placeholder="例如 日用百货" value="${html(catalogFilters.category)}"></label>
+        <label class="field">采集日期<input type="date" name="day" value="${html(catalogFilters.day)}"></label>
         <button class="button secondary" type="submit">查看</button>
         ${catalogView ? '<button class="button secondary" type="button" data-action="catalog-refresh">刷新来源</button>' : ''}
       </div><p class="form-error" role="alert" hidden></p></form>
+      ${wechatBusy ? '<p class="panel-note" role="status">正在读取微信小店列表…</p>' : ''}
       ${buyinBrowserProgress ? `<p class="panel-note" role="status">${html(buyinBrowserProgress)}</p>` : ''}
       ${catalogError ? `<p class="panel-note" role="status">${html(catalogError)}</p>` : ''}
       ${capture ? `<p class="panel-note">最近成功采集 · ${html(runDate.format(new Date(capture.captured_at)))} · ${html(capture.coverage)}${capture.stale ? ' · 已过期' : ''} · 已观察 ${capture.searches.reduce((sum, item) => sum + item.count, 0)} 件</p>` : ''}
       ${catalogHistory ? `<details class="panel-note" open><summary>商品历史 · ${html(catalogHistory[0]?.card.title)}</summary>
         <ul>${catalogHistory.map(item => `<li>${html(runDate.format(new Date(item.captured_at)))} · ${html(item.scope)} ·
         ${money(item.card.price)} · ${Number.isFinite(item.card.pageCommission) ? item.card.pageCommission + '%' : '佣金待补'} ·
-        ${item.card.rank ? '第 ' + item.card.rank + ' 名' : '无榜单名次'}</li>`).join('')}</ul></details>` : ''}
-      ${rows ? `<div class="table-wrap"><table class="product-table"><thead><tr><th>商品</th><th>名次或话题</th><th>到手价</th><th>佣金</th><th>销量</th><th>采集时间</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+        ${item.card.platform === '视频号' ? marketFacts(item.card) : item.card.rank ? '第 ' + item.card.rank + ' 名' : '无榜单名次'}</li>`).join('')}</ul></details>` : ''}
+      ${rows ? `<div class="table-scroll"><table class="product-table"><thead><tr><th>商品</th><th>平台</th><th>名次、话题或橱窗</th><th>到手价</th><th>佣金</th><th>销量</th><th>采集时间</th><th>综合分 ↓</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
         '<p class="panel-note">当前来源没有可展示的商品。</p>'}
       <div class="form-actions buyin-form">${catalogOffset ? '<button class="button secondary small" data-action="catalog-prev">上一页</button>' : ''}
         ${hasMore ? '<button class="button secondary small" data-action="catalog-next">下一页</button>' : ''}</div>
@@ -1019,7 +1230,9 @@ function renderCatalog() {
 
 async function refreshCatalog() {
   try {
-    const response = await fetch('/api/catalog?' + new URLSearchParams({ query: catalogView, offset: catalogOffset }), { cache: 'no-store' });
+    const response = await fetch('/api/catalog?' + new URLSearchParams({
+      ...catalogFilters, query: catalogView, platform: catalogPlatform, offset: catalogOffset
+    }), { cache: 'no-store' });
     if (!response.ok) throw new Error('商品库暂时无法读取。');
     catalogState = await response.json();
     if (currentPage() === 'catalog') render();
@@ -1089,8 +1302,8 @@ async function executeSource(query, conditions, { force = false, preview = false
     if (!preview) {
       buyinResultVersion++;
       buyinState = accepted;
-      applyBuyinResult(accepted.lastResult);
-      notify(`筛选完成 · 推荐 ${accepted.lastResult.candidates.length} 件`);
+      const counts = applyBuyinResult(accepted.lastResult);
+      notify(`筛选完成 · 推荐 ${accepted.lastResult.candidates.length} 件 · 新入池 ${counts?.added || 0} 件`);
     } else {
       buyinState = { ...buyinState, history: accepted.history };
       notify(`商品库已刷新 · ${accepted.sourceResult.total} 件`);
@@ -1180,7 +1393,9 @@ function buyinCardEvidence(item) {
     item.shopScore != null ? ['店铺分', String(item.shopScore)] : null,
     item.pageCommission != null ? ['页面佣金', `${item.pageCommission}%`] : null,
     item.leaderCommission != null ? ['团长佣金', `${item.leaderCommission}%`] : null,
-    item.adCommission != null ? ['投放期佣金', `${item.adCommission}%`] : null,
+    item.showcaseStatus ? ['橱窗状态', item.showcaseStatus] : null,
+    item.returnRate != null ? ['品退率', item.returnRate + '%'] : null,
+    item.adCommission != null ? [item.platform === '视频号' ? '投流比例' : '投放期佣金', `${item.adCommission}%`] : null,
     item.favorableRate != null ? ['好评率', `${item.favorableRate}%`] : null,
     item.estimatedCommission != null ? ['页面预估单笔佣金', money(item.estimatedCommission)] : null,
     item.promoterCount ? ['带货达人数', item.promoterCount] : null
@@ -1188,28 +1403,38 @@ function buyinCardEvidence(item) {
   return `<dl class="buyin-facts">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)}</dd></div>`).join('')}</dl>`;
 }
 
-function renderBuyinResults() {
-  const result = buyinState?.lastResult;
+function renderBuyinResults(batch, wechat = false) {
+  const result = wechat ? batch : buyinState?.lastResult;
   if (!result) return '';
-  const { summary, candidates, searches } = result;
+  const { summary, candidates, searches = [] } = result;
   const images = result.observations.filter(item => item.imageUrl).length;
-  const canSupplement = result.observations.some(item => item.keyword && !item.imageUrl);
+  const canSupplement = !wechat && result.observations.some(item => item.keyword && !item.imageUrl);
   return `<section class="panel buyin-results">
-    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope)} · 读取 ${summary.unique} 件 · 基础通过 ${summary.passed} 件 · 推荐 ${result.candidates.length} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
+    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope || result.source)} · 读取 ${result.total ?? summary.unique} 件 · 基础通过 ${summary.passed + summary.productionExcluded} 件 · 推荐 ${result.candidates.length} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
       <div class="form-actions">${canSupplement ? `<button class="button secondary small" data-action="buyin-images" ${buyinActive() ? 'disabled' : ''}>补主图</button>` : ''}
       <a class="button secondary small" href="#products">查看选品池</a></div></div>
     <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
     ${searches.filter(item => item.error).map(item => `<p class="panel-note">${html(item.keyword)} · ${html(item.error)}</p>`).join('')}
     ${summary.productionExcluded ? `<p class="panel-note">${summary.productionExcluded} 件通过基础筛选，但未达到所选 AI 视频制作条件。</p>` : ''}
     ${!candidates.length ? '<p class="panel-note">本轮没有通过全部选品条件的商品。</p>' : ''}
-    ${candidates.map(item => `<article class="buyin-recommendation">
+    <p class="panel-note">默认优先推荐现有素材可做的商品，同档按综合分排序。前三名自动入池，已移出的商品可手动加回。</p>
+    <form data-form="selection-add" data-platform="${wechat ? '视频号' : '抖音'}">
+    ${candidates.map((item, index) => {
+      const existing = findPoolProduct(state.products, item);
+      return `<article class="buyin-recommendation">
+      <div class="selection-rank"><strong>第 ${index + 1} 名</strong>
+      ${existing && !existing.outOfPool ? badge('已入池', 'green') :
+        `<label><input type="checkbox" name="selected" value="${index}"> ${existing ? '重新入池' : '选择入池'}</label>`}</div>
       <div class="buyin-result-title">${item.imageUrl ? productPhoto({ buyinEvidence: item }) : ''}<h3>${html(item.title)}</h3>${badge(`推荐分 ${item.score}`,'blue')}</div>
       ${buyinCardEvidence(item)}
       <p>${html(item.base.join(' · '))}</p>
       ${item.strategy ? renderBuyinStrategy(item.strategy) :
         item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
       ${href(item.url, '查看原商品')}
-    </article>`).join('')}
+    </article>`;
+    }).join('')}
+    ${candidates.length ? '<div class="selection-submit"><p class="form-error" role="alert" hidden></p><button class="button primary" type="submit">勾选加入选品池</button></div>' : ''}
+    </form>
   </section>`;
 }
 
@@ -1226,15 +1451,15 @@ function renderBuyinStrategy({ production, appeal, replenishment, audience }) {
     </details></div>`;
 }
 
-function buyinVideoEvidence() {
+function buyinVideoEvidence(platform = '抖音') {
   return state.tasks.flatMap(task => {
     const product = state.products.find(item => item.id === task.productId);
-    if (!product) return [];
+    if (product?.platform !== platform) return [];
     const samples = state.references.filter(item => item.taskId === task.id && item.counts?.views > 0 &&
       ['likes', 'comments', 'collects', 'shares'].some(key => Number.isFinite(item.counts[key])))
       .map(item => ({ id: item.workId || item.url || item.id, views: item.counts.views,
         interactions: ['likes', 'comments', 'collects', 'shares'].reduce((sum, key) => sum + (Number(item.counts[key]) || 0), 0) }));
-    return samples.length >= 2 ? [{ title: product.name, productId: product.sourceProductId, shop: product.buyinEvidence?.shop, samples }] : [];
+    return samples.length >= 2 ? [{ title: product.name, productId: product.sourceProductId, shop: product.buyinEvidence?.shop || product.shop, samples }] : [];
   });
 }
 
@@ -1293,7 +1518,7 @@ function buyinBrowserRequest(action, keyword, timeout, query) {
     }
     const timer = setTimeout(() => {
       window.removeEventListener('message', receive);
-      reject(new Error(action === 'ping'
+      reject(new Error(action === 'wechat-search' ? '微信小店读取超时，请检查 Edge 扩展及选品广场。' : action === 'ping'
         ? '未连接百应。请在已加载「电商带货工作台 · 百应连接」的 Edge 中打开或刷新工作台。'
         : '百应标签页读取超时，请检查选品广场是否仍然打开。'));
     }, timeout);

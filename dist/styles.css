@@ -354,3 +354,13 @@ img.product-photo { object-fit: cover; }
 .buyin-facts > div { display: flex; gap: 5px; align-items: baseline; }
 .buyin-facts dt { color: var(--muted); font-size: .83rem; }
 .buyin-facts dd { font-size: .85rem; font-weight: 650; }
+
+.selection-rank, .selection-submit { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; }
+.selection-rank label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.selection-rank input { width: 17px; height: 17px; accent-color: #294fea; }
+.selection-submit { position: sticky; bottom: 0; background: white; padding: 12px 20px; border-top: 1px solid var(--line); justify-content: flex-end; }
+.removed-products { padding: 16px 20px; margin-bottom: 14px; }
+.removed-products summary { cursor: pointer; font-weight: 600; }
+.product-table th, .product-table td:last-child { white-space: nowrap; }
+.product-table .table-product { min-width: 240px; }
+.buyin-layout .field select, .buyin-form .field select { border: 1px solid #dce3ee; border-radius: 7px; padding: 9px; min-width: 0; width: 100%; color: inherit; background: white; }
