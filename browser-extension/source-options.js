@@ -7,3 +7,6 @@ export const sourceGenres = ['不限体裁', '短视频', '直播', '橱窗', '�
 export const validSubcategory = value => typeof value === 'string' &&
   /^(?:[\p{L}\p{N}/、&（）()· -]{1,24})?$/u.test(value) &&
   !/添加|关注|取消|选品车|橱窗|删除|确认|提交|支付|购买/.test(value);
+
+export const wechatCategories = ['全部', '食品饮料', '茶酒生鲜', '男装女装', '家纺鞋包', '本地生活',
+  '日用百货', '美妆护肤', '个护清洁', '运动户外', '数码办公', '母婴玩具', '图书教培', '珠宝钟表', '宠物绿植'];

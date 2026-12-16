@@ -66,13 +66,14 @@ export function createWorkbenchServer({ buyin = createBuyinService() } = {}) {
         json(response, 200, buyin.workspace());
         return;
       }
-      if (['/api/workspace', '/api/catalog/strategy', '/api/catalog/plan', '/api/catalog/run'].includes(path) &&
+      if (['/api/workspace', '/api/catalog/wechat', '/api/catalog/strategy', '/api/catalog/plan', '/api/catalog/run'].includes(path) &&
           request.method === 'POST') {
         if (request.headers.origin && request.headers.origin !== `http://${host}`) {
           throw new DiscoveryError(403, '请从本地工作台提交。');
         }
         const input = await readJson(request, 5_242_880);
         const result = path === '/api/workspace' ? buyin.saveWorkspace(input) :
+          path === '/api/catalog/wechat' ? buyin.importWechat(input) :
           path === '/api/catalog/strategy' ? buyin.saveStrategy(input) :
           path === '/api/catalog/plan' ? buyin.sourcePlan(input) : await buyin.importDiscovery(input);
         json(response, 200, result);

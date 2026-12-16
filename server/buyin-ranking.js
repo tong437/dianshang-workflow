@@ -70,7 +70,7 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
       continue;
     }
     if (card.price < plan.priceMin || card.price > plan.priceMax || monthly < plan.minMonthly || commission < plan.minCommission ||
-        plan.minShopScore > 0 && card.shopScore < plan.minShopScore || card.canAdd === false) {
+        plan.minShopScore > 0 && card.shopScore < plan.minShopScore || card.canAdd === false || card.showcaseStatus === '不可加橱窗') {
       summary.rejected++;
       continue;
     }
@@ -82,35 +82,51 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
       summary.productionExcluded++;
       continue;
     }
-    const base = [`百应到手价 ¥${card.price}`, `页面月销 ${card.monthly}`, card.pageCommission != null
+    const base = [`到手价 ¥${card.price}`, `页面月销 ${card.monthly}`, card.pageCommission != null
       ? `页面佣金 ${card.pageCommission}%` : `团长佣金 ${card.leaderCommission}%`,
-    card.canAdd ? '显示可加选品车' : '推广资格待核验'];
+    card.platform === '视频号' ? card.showcaseStatus : card.canAdd ? '显示可加选品车' : '推广资格待核验'];
     if (card.shopScore != null) base.push(`店铺 ${card.shopScore} 分`);
-    const extras = [];
-    let bonus = 0;
-    if (plan.demonstrationWeight) {
-      extras.push(strategy.production.label);
-      bonus += plan.demonstrationWeight * productionRank / 2;
-    }
-    if (plan.appealWeight && strategy.appeal.score !== null) {
-      extras.push(strategy.appeal.label);
-      bonus += plan.appealWeight * strategy.appeal.score;
-    }
-    if (plan.replenishmentWeight && strategy.replenishment.level === 'high') {
-      extras.push(strategy.replenishment.label);
-      bonus += plan.replenishmentWeight;
-    }
-    if (plan.audienceWeight && strategy.audience.matched) {
-      extras.push(strategy.audience.label);
-      bonus += plan.audienceWeight;
-    }
-    const score = Math.round(Math.min(30, Math.log10(monthly + 1) * 7) +
-      Math.min(25, commission * 1.25) + (card.shopScore ?? 0) * 0.15 + bonus);
+    const { score, extras } = scoreProduct(card, plan, strategy, monthly, commission);
     candidates.push({ ...card, score, base, extras, strategy });
     summary.passed++;
   }
   candidates.sort((a, b) => (plan.demonstrationWeight
     ? productionOrder[b.strategy.production.status] - productionOrder[a.strategy.production.status] : 0) ||
     b.score - a.score || (buyinCount(b.monthly) ?? 0) - (buyinCount(a.monthly) ?? 0));
-  return { candidates: candidates.slice(0, 12), summary };
+  return { candidates, summary };
+}
+
+function scoreProduct(card, plan, strategy, monthly, commission) {
+  const productionRank = productionOrder[strategy.production.status];
+  const extras = [];
+  let bonus = 0;
+  if (plan.demonstrationWeight) {
+    extras.push(strategy.production.label);
+    bonus += plan.demonstrationWeight * productionRank / 2;
+  }
+  if (plan.appealWeight && strategy.appeal.score !== null) {
+    extras.push(strategy.appeal.label);
+    bonus += plan.appealWeight * strategy.appeal.score;
+  }
+  if (plan.replenishmentWeight && strategy.replenishment.level === 'high') {
+    extras.push(strategy.replenishment.label);
+    bonus += plan.replenishmentWeight;
+  }
+  if (plan.audienceWeight && strategy.audience.matched) {
+    extras.push(strategy.audience.label);
+    bonus += plan.audienceWeight;
+  }
+  const score = Math.round(Math.min(30, Math.log10(monthly + 1) * 7) +
+    Math.min(25, commission * 1.25) + (card.shopScore ?? 0) * (card.platform === '视频号' ? 3 : 0.15) + bonus);
+  return { score, extras };
+}
+
+const defaultPlan = planBuyinSearch({ direction: '商品库' });
+
+// Catalog scores are independent of the eligibility gates. Missing core metrics stay unscored.
+export function catalogScore(card, plan = defaultPlan) {
+  const monthly = buyinCount(card.monthly);
+  const commission = card.pageCommission ?? card.leaderCommission;
+  if (!card.title || monthly === null || !Number.isFinite(commission)) return null;
+  return scoreProduct(card, plan, evaluateBuyinStrategy(card, plan), monthly, commission).score;
 }

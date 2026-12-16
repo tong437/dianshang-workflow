@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>微信小店选品预览</title>
+  <style>
+    body { width: 360px; margin: 0; padding: 16px; font: 14px system-ui, sans-serif; color: #172126; }
+    h1 { margin: 0 0 12px; font-size: 17px; }
+    form { display: flex; gap: 8px; }
+    input, button { font: inherit; padding: 7px 9px; }
+    input { min-width: 0; flex: 1; }
+    #status { color: #536269; }
+    ol { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    li small { display: block; color: #536269; }
+  </style>
+</head>
+<body>
+  <h1>微信小店选品预览</h1>
+  <form>
+    <input name="keyword" aria-label="商品关键词" required maxlength="120" placeholder="商品关键词">
+    <button>搜索</button>
+  </form>
+  <p id="status" role="status">搜索使用已登录的选品广场标签页。</p>
+  <button id="details" type="button" hidden>从列表补商品 ID</button>
+  <p id="active-detail" role="status" hidden></p>
+  <ol id="results"></ol>
+  <script type="module" src="wechat-pool.js"></script>
+</body>
+</html>

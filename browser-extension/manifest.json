@@ -2,9 +2,14 @@
   "manifest_version": 3,
   "name": "电商带货工作台 · 百应连接",
   "version": "0.1.0",
-  "description": "在已打开的百应选品广场搜索，并将页面商品卡交给本机工作台筛选。",
-  "permissions": ["scripting"],
+  "description": "连接百应选品，并支持在微信小店选品广场预览关键词搜索结果。",
+  "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://buyin.jinritemai.com/*"],
+  "optional_host_permissions": ["https://store.weixin.qq.com/*"],
+  "action": {
+    "default_title": "微信小店选品预览",
+    "default_popup": "wechat-pool.html"
+  },
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [{
     "matches": ["http://127.0.0.1/*", "http://localhost/*"],
