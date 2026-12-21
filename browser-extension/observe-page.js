@@ -35,16 +35,21 @@
         if (typeof productId !== 'string' || !/^\d{1,30}$/.test(productId) ||
             typeof product?.name !== 'string') continue;
         const urls = product.main_img?.url_list;
-        const imageUrl = Array.isArray(urls) && urls.find(value => {
+        const safe = value => {
           if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return false;
           const url = new URL(value);
           return url.protocol === 'https:' && !url.username && !url.password &&
             /(?:^|\.)(?:ecombdimg\.com|douyinpic\.com)$/.test(url.hostname);
-        });
+        };
+        const imageUrl = Array.isArray(urls) && urls.find(safe);
+        const imageUrls = ['main_imgs','images','img_list','image_list','detail_images']
+          .flatMap(k=>Array.isArray(product[k])?product[k].slice(0,12):[])
+          .map(img=>Array.isArray(img?.url_list)?img.url_list.find(safe):img?.url||img).filter(safe).slice(0,12);
         const shop = item.base_model.shop_info?.shop_name;
-        const row = { productId, title: product.name.trim().slice(0, 300),
+        const identifier=value=>typeof value==='string'&&/^\d{8,24}$/.test(value)?value:'';
+        const row = { productId, commodityId:identifier(item.commodity_id),promotionId:identifier(item.promotion_id), title: product.name.trim().slice(0, 300),
           shop: typeof shop === 'string' ? shop.trim().slice(0, 120) : '',
-          imageUrl: imageUrl || '' };
+          imageUrls, imageUrl: imageUrl || '' };
         if (mode !== 'images') {
           const base = item.base_model;
           const price = base.marketing_info?.price_desc?.price?.origin;

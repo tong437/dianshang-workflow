@@ -1,0 +1,432 @@
+import { thumbnail } from './ai-board.js';
+
+function windowFor(board,index){
+  if(index<=-2){
+    const part=productionPlan(board)[-index-2];
+    return {...part,seconds:part.end-part.from};
+  }
+  if(index!==-1)return board.edit.groups[index];
+  const parts=board.edit.cuts.filter(c=>c.start<5).map(c=>c.start+'–'+Math.min(c.end,5)+' 秒　'+c.shot);
+  return {from:0,end:5,seconds:5,parts};
+}
+
+export function libtvPrompt(board,index) {
+  const g=windowFor(board,index);
+  if(g.ai)return productionPrompt(board,g);
+  return [board.product+'，'+g.seconds+' 秒。'+board.scene,
+    '参考图只用于商品外观，保留包装颜色和轮廓。不要重绘标签或展示看不到的一面。不要添加价格、字幕、促销贴纸或配音。',
+    ...g.parts.map(line=>line.replace('切到已核实的规格信息卡','留空白背景，规格由后期添加')),
+    '末尾稳住机位，给剪辑留余量。'].join('\n');
+}
+
+export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0}) {
+  const photos=assets.filter(a=>a.kind==='image'&&!a.conflict&&a.category!=='营销海报'&&['owned','licensed','preview'].includes(a.rights));
+  const history=projects||[];
+  root.innerHTML=`<summary>LibTV · Seedance 2.0 Mini <span>单段试片与费用预估</span></summary>
+    <div class="brief-between"><div class="script-actions">
+      <button type="button" class="button secondary small" data-login>登录 LibTV</button>
+      <button type="button" class="button secondary small" data-check>检查连接</button></div>
+      <span>9:16 竖屏 · 无声 · 1 条</span></div>
+    <details><summary data-route-title></summary><div data-route></div></details>
+    <div class="libtv-settings">
+      <label>生成片段<select data-segment></select></label>
+      <label>分辨率<select data-size><option value="480p">480p 试片</option><option value="720p">720p 成片</option></select></label>
+      <label>每秒积分估值<input data-rate-box type="number" min="0" step="any" value="8"></label>
+      <label>每百积分（元）<input data-cost type="number" min="0" step="any" value="4.4"></label>
+    </div>
+    <p data-estimate></p>
+    <p class="board-meta">按标准月卡 66 元 / 1500 积分试算，默认图片参考、一次通过。480p 和 720p 暂估每秒 8 和 16 积分。可按画布报价修改，实际扣费以 LibTV 为准。</p>
+    <div data-media></div>
+    <div class="libtv-gallery">${photos.map((a,i)=>`<div>${thumbnail(a,taskId)}
+      <label><input type="checkbox" data-img="${i}"> 图 ${i+1}${a.crop&&(a.crop.w<1||a.crop.h<1)?' · 裁切':''}${a.rights==='preview'?' · 待授权':''}</label></div>`).join('')}</div>
+    <p data-photo-note class="board-meta">${photos.length?'选择 1–3 张同款图。点击可看原图，上传按缩略图范围裁切。':'请先到素材库补充商品图。'}不会上传对标视频、原声或商品链接。切换片段或修改分镜将刷新提示词。</p>
+    <textarea aria-label="发送到 LibTV 的提示词" rows="6" maxlength="3000" data-prompt></textarea>
+    <label><input type="checkbox" data-consent> 已核对所选图和文字，有权上传至 LibTV 个人画布用于 AI 生成。</label>
+    <div class="script-actions"><button type="button" class="button primary" data-send disabled>创建画布草稿</button>
+      <button type="button" class="button secondary" data-copy>复制提示词</button></div>
+    <p data-message role="status">先检查连接。创建草稿后在画布确认积分并手动生成。</p>
+    <div data-history></div>`;
+  const get=k=>root.querySelector('[data-'+k+']');
+  const segment=get('segment'),size=get('size'),rate=get('rate-box'),cost=get('cost'),prompt=get('prompt');
+  const boxes=[...root.querySelectorAll('[data-img]')];
+  let board, busy=false, connected=false, blocked=false;
+  const group=()=>windowFor(board,+segment.value);
+  let recovery;
+  const ids=()=>[...(recovery?.imageId()?[recovery.imageId()]:boxes.filter(box=>box.checked).map(box=>photos[box.dataset.img].id)),...(recovery?.frameId()?[recovery.frameId()]:[])];
+  function message(s){get('message').textContent=s;}
+  function links(){
+    get('history').replaceChildren(...history.slice(0,5).map(item=>{
+      const a=document.createElement('a');
+      a.href='https://www.libtv.com/canvas?projectId='+encodeURIComponent(item.uuid);
+      a.target='_blank';a.rel='noopener noreferrer';
+      a.textContent=(item.ready?'打开画布':'检查未完成的画布')+' · '+item.seconds+' 秒 · '+item.resolution+' · '+new Date(item.createdAt).toLocaleString();
+      return a;
+    }));
+  }
+  function update(){
+    const count=ids().length;
+    const packSelected=!!recovery?.imageId();
+    get('media').querySelector('[data-mix]').title=blocked?'请核对分镜与主对标，或等本轮制作完成。':'';
+    get('photo-note').hidden=packSelected;
+    get('media').querySelector('[data-mix]').disabled=busy||blocked;
+    root.querySelector('.libtv-gallery').hidden=!!recovery?.imageId();
+    for(const box of boxes)box.disabled=busy||!!recovery?.imageId()||(!box.checked&&count>=3);
+    for(const el of [prompt,segment,size,get('consent'),get('login'),get('check')])el.disabled=busy;
+    get('send').disabled=busy||blocked||!connected||!get('consent').checked||!count||count>3||count===Number(!!recovery?.frameId())||!prompt.value.trim();
+    const quote=seconds=>{
+      const points=Math.ceil(seconds*Number(rate.value));
+      return points+' 积分'+(Number(cost.value)>0?'（约 ¥'+(points*Number(cost.value)/100).toFixed(2)+'）':'');
+    };
+    const hybrid=+segment.value<=-2;
+    const all=hybrid?productionPlan(board).filter(p=>p.ai).reduce((sum,p)=>sum+p.end-p.from,0):board.edit.groups.reduce((sum,g)=>sum+g.seconds,0);
+    get('estimate').textContent=Number(rate.value)>0?'本段 '+quote(group().seconds)+(hybrid?' · 混剪共生成 ':+segment.value===-1?' · 另做全片 ':' · 全片 ')+all+' 秒 '+quote(all):'请填入预计每秒消耗的积分。';
+  }
+  function refill(){
+    delete prompt.dataset.edited;
+    recovery.select(productionPlan(board),+segment.value);
+    prompt.value=referencePrompt();
+    get('consent').checked=false;
+    const bound=board.rows.filter(r=>r.start<group().end&&r.end>group().from).map(r=>r.asset?.id);
+    const rank=a=>group().ai&&a.category===group().role?20:(bound.includes(a.id)?10:0)+(a.category==='商品全貌'?5:a.category==='包装细节'?2:0);
+    const best=photos.slice().sort((a,b)=>rank(b)-rank(a)).slice(0,board.type==='A'?2:1);
+    boxes.forEach((box,i)=>box.checked=best.includes(photos[i]));
+    update();
+  }
+  function referencePrompt(){
+    let text=libtvPrompt(board,+segment.value);
+    if(recovery.imageId())text=text.replace('只取参考图正中间的深蓝色单包','只使用图一的单包外观');
+    if(recovery.frameId())text+='\n最后一张参考图是上一段末帧。从该构图接续，保持墙面、杯子、挂点、光线与机位一致。商品外观以第一张图为准。';
+    return text;
+  }
+  async function request(action) {
+    if(busy)return;
+    const payload=action==='draft'?{action,slot:+segment.value<=-2?-2-(+segment.value):null,ids:ids(),seconds:group().seconds,resolution:size.value,
+      prompt:prompt.value,previewToken:token,confirmed:get('consent').checked}:{action};
+    busy=true;update();
+    message(action==='draft'?'正在创建草稿，请勿重复提交。':action==='login'?'请在浏览器中完成 LibTV 授权。':'正在检查账号与 Mini 参数…');
+    try{
+      const response=await fetch('/api/video-production/'+encodeURIComponent(taskId)+'/libtv',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'操作未完成，请检查 LibTV。');
+      connected=true;
+      if(data.project){
+        const prior=history.findIndex(d=>d.uuid===data.project.uuid);
+        if(prior>=0)history.splice(prior,1);
+        history.unshift(data.project);links();recovery.afterDraft();
+        message(data.warning||'草稿已就绪，请打开画布检查素材、时长及积分后手动生成。');
+      }else message('LibTV 已连接，Mini 参数已核对。创建草稿不会自动生成视频。');
+    }catch(e){connected=false;message(e.message+(action==='draft'?' 如已提交，请检查个人画布后再试。':''));}
+    finally{busy=false;get('consent').checked=false;update();}
+  }
+  get('login').onclick=()=>request('login');
+  get('check').onclick=()=>request('check');
+  get('send').onclick=()=>request('draft');
+  get('copy').onclick=async()=>{
+    try{await navigator.clipboard.writeText(prompt.value);message('提示词已复制。');}
+    catch{prompt.select();message('请手动复制选中文字。');}
+  };
+  segment.onchange=refill;
+  size.onchange=()=>{rate.value=size.value==='480p'?8:16;get('consent').checked=false;update();};
+  root.oninput=e=>{
+    if(e.target===prompt||boxes.includes(e.target))get('consent').checked=false;
+    update();
+  };
+  links();
+  recovery=mountMedia({host:get('media'),taskId,photos,media,concept,history,token,onChange:()=>{
+    if(!board||!recovery)return;
+    get('consent').checked=false;
+    if(!prompt.dataset.edited)prompt.value=referencePrompt();
+    update();
+  }});
+  prompt.addEventListener('input',()=>prompt.dataset.edited='1');
+  return (next,disabled)=>{
+    blocked=disabled;
+    const groups=next.edit.groups;
+    if(!groups.length){root.hidden=true;return;}
+    root.hidden=false;
+    const previous=board;
+    board=next;
+    if(previous&&previous.variant===next.variant&&JSON.stringify(previous.rows)===JSON.stringify(next.rows)){update();return;}
+    const plan=productionPlan(next);
+    const hybrid=plan.some(p=>p.parts);
+    get('route-title').textContent=hybrid?'推荐混剪 · 3 段模型画面 + 3 段本地素材 · 查看配套口播':'查看逐镜制作建议';
+    get('route').replaceChildren(...plan.map(part=>{
+      const line=document.createElement('p');
+      line.textContent=part.from+'–'+part.end+' 秒 · '+(part.ai?'AI · ':'')+part.label+' · '+part.role+(part.voice?' ｜ '+part.voice:'');
+      return line;
+    }));
+    if(hybrid){
+      const note=document.createElement('p');
+      note.textContent='独立混剪方案，保留原脚本。回收前两段后可在本机合成，第三段可选用抽纸末帧。';
+      get('route').prepend(note);
+    }
+    const trial=next.total>5;
+    const previousIndex=segment.value;
+    const i=Math.max(trial?-1:0,Math.min(+segment.value,groups.length-1));
+    segment.replaceChildren(...groups.map((g,j)=>new Option('开头 '+board.variant+' · '+g.from+'–'+g.end+' 秒',j)));
+    if(trial)segment.prepend(new Option('开头 '+board.variant+' · 前 5 秒试片',-1));
+    if(hybrid)segment.prepend(...plan.flatMap((part,j)=>part.parts?[new Option('混剪 '+part.from+'–'+part.end+' 秒 · '+part.label,-2-j)]:[]));
+    segment.value=String(hybrid&&!previous?-2:hybrid&&+previousIndex<=-2?previousIndex:i);refill();
+  };
+}
+
+// A separate edit proposal keeps the saved script and its timing intact.
+export function productionPlan(board){
+  const hanging=/挂抽|悬挂.*抽纸|挂式抽纸/.test(board.product);
+  const demo=hanging&&board.type==='B'&&board.total===30&&/台面/.test(board.scene);
+  if(demo)return [
+    {label:'场景亮相',from:0,end:5,role:'商品全貌',ai:true,voice:'台面小，纸巾一定要放桌上吗？',
+      parts:['0–2 秒　台面高度近景，白杯旁只有很窄的空位。第一秒画面上方已能看到挂抽的下缘。','2–5 秒　镜头缓慢上移，展示已挂在杯子左上方的单包挂抽，包装正面朝镜头，底部露出一点白纸。']},
+    {label:'单手抽纸',from:5,end:10,role:'商品全貌',ai:true,voice:'挂在手边，往下一拉就能取纸。',
+      parts:['0–1 秒　单包挂抽已挂在白杯左上方，底部抽口露出一小截白纸。固定近景。','1–4 秒　一只右手从下方入镜，拇指食指捏住纸端，向下抽出一张白纸，包装留在原位，杯子不动。','4–5 秒　手持抽出的纸离开画面，抽口保留下一张纸的边缘。全程一镜到底。']},
+    {label:'空间关系',from:10,end:15,role:'商品全貌',ai:true,voice:'挂之前先比一下，手肘别碰到杯子。',
+      parts:['0–5 秒　侧面中景，单包挂抽挂在白杯左上方。手向抽口伸去后停下，镜头缓慢拉远，露出台面空位。']},
+    {label:'本地推近包装正面',from:15,end:20,role:'商品全貌',voice:'这款是'+board.product+'。'},
+    {label:'本地裁切包装细节',from:20,end:25,role:'包装细节',voice:'先看每包抽数，再看一箱有几包。'},
+    {label:'本地商品图收尾',from:25,end:30,role:'商品全貌',voice:'量好家里的空位，再选适合自己的规格。'}
+  ];
+  return (board.rows||[]).map(r=>{
+    const ai=r.role==='使用场景'&&r.asset?.kind!=='video'&&board.type!=='A';
+    return {from:r.start,end:r.end,role:r.role,ai,label:ai?'模型演示':r.asset?.kind==='video'?'本地实拍剪辑':r.role==='核对资料'?'本地信息卡':'本地图片运镜'};
+  });
+}
+
+export function productionPrompt(board,part){
+  const specific=/维达.*线条小狗/.test(board.product)?
+    '只取参考图正中间的深蓝色单包，保留顶部挂孔、白色品牌标记和下方插画。排除外箱、周围其他包装、赠品和广告背景。':'只展示参考图中的一包商品，保留真实外观。';
+  return [board.product+'，5 秒，竖屏 9:16。自然侧光，浅色墙，窄洗手台，白杯固定在台面右侧。',specific,
+    ...part.parts,'不添加价格、文字、字幕或配音。包装不变形，不新增标识。不出现人脸。'].join('\n');
+}
+
+
+// Local media is task-scoped. Only an explicit draft submission can upload it.
+function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
+  const base='/api/video-production/'+encodeURIComponent(taskId);
+  const url=id=>base+'/assets/'+encodeURIComponent(id);
+  host.innerHTML=`
+    <div class="brief-between"><b>画布成片</b><button class="button secondary small" type="button" data-sync>回收画布视频</button></div>
+    <div data-clips class="clip-row"></div>
+    <p class="board-meta" data-sync-status role="status"></p>
+    <details data-editor><summary>从商品图裁出单包</summary>
+      <div class="pack-picker"><canvas width="360" height="360" aria-label="拖动框选商品"></canvas>
+        <div><label>商品原图<select data-source></select></label>
+        <p>在左图拖动，框住完整挂孔和包装，避开价签。可重复框选。</p>
+        <canvas width="140" height="208" data-preview></canvas>
+        <button type="button" class="button secondary small" data-crop>保存单包图</button></div></div>
+    </details>
+    <div class="libtv-settings">
+      <label>单包图<select data-pack></select></label>
+      <label>衔接场景<select data-frame></select></label>
+    </div>
+    <div data-picks class="clip-row"></div>
+    <p class="board-meta">选用单包图后将替代下方原图。末帧只用作构图参考，打开画布后再检查场景衔接。</p>
+    <details data-hybrid hidden>
+      <summary>合成 30 秒审片稿 · 本地配音和字幕</summary>
+      <div class="libtv-settings">
+        <label>开场<select data-slot="0"></select></label>
+        <label>抽纸<select data-slot="1"></select></label>
+        <label>挂位<select data-slot="2"></select></label>
+        <label>收尾商品图<select data-hero></select></label>
+      </div>
+      <div data-lines></div>
+      <p>使用上方单包图。第 3 段可用抽纸末帧，后 15 秒用商品图。只在本机合成，不消耗积分。</p>
+      <button class="button primary" type="button" data-mix>制作 30 秒审片稿</button>
+      <p role="status" data-mix-status></p>
+    </details>`;
+  const get=k=>host.querySelector('[data-'+k+']');
+  const slots=[...host.querySelectorAll('[data-slot]')];
+  const post=async payload=>{
+    const r=await fetch(base+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const result=await r.json();
+    if(!r.ok)throw new Error(result.error||'操作未完成。');
+    return result;
+  };
+  function fill(select,items,placeholder,prefer,format){
+    const current=select.value;
+    select.replaceChildren(new Option(placeholder,''),...items.map((a,i)=>new Option(format(a,i),a.id)));
+    select.value=items.some(a=>a.id===current)?current:prefer?.id||'';
+  }
+  const photoName=(a,i)=>'图 '+(i+1)+' · '+(a.category||'待核对');
+  const hero=photos.find(a=>a.category==='商品全貌')||photos[0];
+  for(const name of ['source','hero'])fill(get(name),photos,'选择商品图',hero,photoName);
+  const root=host.closest('[data-libtv]');
+  let syncing=false,working=false,timer,attempts=0;
+  const imageId=()=>get('pack').value;
+  const frameId=()=>get('frame').value;
+  const clips=()=>media.filter(a=>a.kind==='video'&&!a.conflict).sort((a,b)=>(a.slot??99)-(b.slot??99));
+  const link=(id,label)=>{
+    const a=document.createElement('a');a.href=url(id);a.target='_blank';a.rel='noopener';
+    const img=document.createElement('img');img.src=a.href;img.alt=label;
+    a.append(img,document.createTextNode(label));return a;
+  };
+  function picks(){
+    get('picks').replaceChildren(...[imageId()&&link(imageId(),'单包正面'),frameId()&&link(frameId(),'场景末帧')].filter(Boolean));
+    onChange();
+  }
+  function redraw(){
+    const list=clips();
+    get('clips').replaceChildren(...list.map((a,i)=>{
+      const card=document.createElement('div'),video=document.createElement('video');
+      video.src=url(a.id);video.preload='metadata';video.controls=true;video.playsInline=true;
+      const still=media.find(s=>s.parent===a.id);
+      if(still)video.poster=url(still.id);
+      const label=document.createElement('a');
+      label.href=video.src;label.download=a.category+'.mp4';label.textContent=(i+1)+' · '+a.category+' ↓';
+      card.append(video,label);return card;
+    }));
+    const available=media.filter(a=>!a.conflict);
+    const packs=available.filter(a=>a.category==='单包正面');
+    fill(get('pack'),packs,'使用下方原图',packs[0],(a,i)=>'单包 '+(i+1)+' · '+a.width+'×'+a.height);
+    fill(get('frame'),available.filter(a=>a.category==='场景末帧'),'不使用末帧',null,a=>{
+      const i=list.findIndex(c=>c.id===a.parent);
+      return '片段 '+(i+1)+' · '+(list[i]?.category||'末帧');
+    });
+    slots.forEach((el,i)=>fill(el,list.filter(a=>a.duration>=4.9&&a.duration<=5.3&&a.height>a.width),
+      i===2?'抽纸末帧示意':'选择 5 秒片段',list.find(a=>a.slot===i),(a)=>'片段 '+(list.indexOf(a)+1)+' · '+a.category));
+    get('sync').disabled=syncing||!history.some(d=>d.ready);
+    if(!get('sync-status').textContent)get('sync-status').textContent=list.length?'已保存在本机。画布重新生成后可再次回收。':'在 LibTV 生成后，展开此栏可自动回收视频和末帧。';
+    picks();
+  }
+  function merge(entries){
+    for(const item of entries)if(!media.some(a=>a.id===item.id))media.unshift(item);
+  }
+  async function sync(manual=false){
+    if(syncing||working||!root.isConnected)return;
+    clearTimeout(timer);
+    const pending=history.filter(d=>d.ready&&(manual||!clips().some(a=>a.project===d.uuid)));
+    if(!pending.length)return;
+    if(manual)attempts=0;
+    syncing=true;get('sync').disabled=true;
+    const status=get('sync-status');
+    status.textContent='正在检查画布成片…';
+    let waiting=0,issue='',received=0;
+    for(const project of pending){
+      try{
+        const result=await post({action:'sync',uuid:project.uuid});
+        if(result.waiting)waiting++;
+        else {merge(result.entries);received++;}
+      }catch(e){issue=e.message;break;}
+    }
+    syncing=false;
+    if(received)redraw();
+    get('sync').disabled=false;
+    const poll=waiting&&++attempts<10&&!issue;
+    status.textContent=issue||('本机已有 '+clips().length+' 段视频。'+(waiting?waiting+' 张画布待完成。'+(poll?'稍后自动检查。':'生成后可再次回收。'):''));
+    if(poll)timer=setTimeout(()=>{if(root.open&&root.isConnected)sync();},20000);
+  }
+  get('sync').onclick=()=>sync(true);
+  root.addEventListener('toggle',()=>{if(root.open){attempts=0;sync();}else clearTimeout(timer);});
+  get('pack').onchange=get('frame').onchange=picks;
+  get('mix').onclick=async()=>{
+    const btn=get('mix'),status=get('mix-status');
+    btn.disabled=true;status.textContent='正在准备混剪…';
+    try{
+      const payload={action:'mix',previewToken:token,concept,pack:imageId(),hero:get('hero').value,
+        clips:slots.map(el=>el.value||null),lines:[...get('lines').querySelectorAll('input')].map(el=>el.value)};
+      const result=await post(payload);
+      status.textContent='已开始制作，请到制作版本查看。';
+      host.dispatchEvent(new CustomEvent('hybrid-started',{bubbles:true,detail:result.version}));
+    }catch(e){status.textContent=e.message;}
+    finally{btn.disabled=false;onChange();}
+  };
+  const canvas=host.querySelector('canvas'),preview=get('preview');
+  let img,rect,start;
+  const draw=()=>{
+    const ctx=canvas.getContext('2d'),p=preview.getContext('2d');
+    const {x,y,w,h}=rect;
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const pixels=ctx.getImageData(x,y,w,h);
+    ctx.fillStyle='#05183599';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.putImageData(pixels,x,y);
+    p.clearRect(0,0,140,208);
+    const k=Math.min(140/w,208/h);
+    p.drawImage(canvas,x,y,w,h,(140-w*k)/2,(208-h*k)/2,w*k,h*k);
+    ctx.lineWidth=2;ctx.strokeStyle='#40fada';ctx.strokeRect(x,y,w,h);
+
+  };
+  get('source').onchange=()=>{
+    img=new Image();rect=null;
+    const current=img;
+    get('crop').disabled=true;
+    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+    preview.getContext('2d').clearRect(0,0,140,208);
+    if(!get('source').value)return;
+    img.onload=()=>{
+      if(current!==img)return;
+      canvas.height=Math.round(360*img.height/img.width);
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(img,0,0,360,canvas.height);
+      rect=suggestPack(ctx.getImageData(0,0,360,canvas.height));
+      draw();get('crop').disabled=false;
+    };
+    img.src=url(get('source').value);
+  };
+  const point=e=>{
+    const b=canvas.getBoundingClientRect();
+    return {x:Math.max(0,Math.min(canvas.width,Math.round((e.clientX-b.left)/b.width*canvas.width))),
+      y:Math.max(0,Math.min(canvas.height,Math.round((e.clientY-b.top)/b.height*canvas.height)))};
+  };
+  canvas.onpointerdown=e=>{
+    if(!rect)return;
+    start=point(e);canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove=e=>{
+    if(!start||!rect)return;
+    const {x,y}=point(e),w=Math.abs(x-start.x),h=Math.abs(y-start.y);
+    if(w<4||h<4)return;
+    rect={x:Math.min(x,start.x),y:Math.min(y,start.y),w,h};draw();
+  };
+  canvas.onpointerup=canvas.onpointercancel=()=>{start=null;};
+  get('source').onchange();
+  get('crop').onclick=async()=>{
+    if(!rect||working)return;
+    working=true;get('crop').disabled=true;
+    const crop={x:rect.x/360,y:rect.y/canvas.height,w:rect.w/360,h:rect.h/canvas.height};
+    try{
+      const {entries}=await post({action:'crop',id:get('source').value,crop});
+      merge(entries);redraw();get('pack').value=entries[0].id;picks();
+      get('editor').open=false;get('sync-status').textContent='已保存单包图，原图保留。';
+    }catch(e){get('sync-status').textContent=e.message;}
+    finally{working=false;get('crop').disabled=false;}
+  };
+  redraw();
+  return {imageId,frameId,afterDraft(){
+    get('sync').disabled=false;attempts=0;clearTimeout(timer);
+    timer=setTimeout(()=>{if(root.open)sync();},20000);
+  },select(plan,index){
+    const hybrid=!!plan[0]?.parts;
+    get('hybrid').hidden=!hybrid;
+    if(hybrid&&!get('lines').children.length)plan.forEach(p=>{
+      const label=document.createElement('label'),input=document.createElement('input');
+      input.value=p.voice;input.maxLength=30;
+      label.append(p.from+'–'+p.end+' 秒',input);get('lines').append(label);
+    });
+    const part=hybrid&&index<=-2?-index-2:null;
+    const prev=part>0?clips().find(c=>c.slot===part-1):null;
+    get('frame').value=prev?media.find(a=>a.parent===prev.id)?.id||'':'';
+    picks();
+  }};
+}
+
+// Find a raised, light hanging tab above a dark blue pack. The box is always editable.
+export function suggestPack({data,width,height}){
+  const pixel=(x,y)=>4*(y*width+x);
+  const pale=i=>data[i]>212&&data[i+1]>215&&data[i+2]>215;
+  for(let y=Math.floor(height*.045);y<height*.24;y++){
+    for(let x=Math.floor(width*.22);x<width*.75;x++){
+      if(!pale(pixel(x,y)))continue;
+      const left=x;
+      while(x<width&&pale(pixel(x,y)))x++;
+      const w=x-left;
+      if(w<width*.12||w>width*.26||left+w*.5<width*.35||x>width*.7)continue;
+      let blue=0;
+      for(let j=left;j<x;j++){
+        const i=pixel(j,y+Math.round(w*.51));
+        if(data[i+2]>data[i]+60&&data[i+1]<150)blue++;
+      }
+      if(blue>w*.47)return {x:left-1,y:y-1,w:w+2,h:Math.min(height-y,Math.round(w*2.87))};
+    }
+  }
+  return {x:Math.round(width*.33),y:Math.round(height*.12),w:Math.round(width*.34),h:Math.round(height*.72)};
+}

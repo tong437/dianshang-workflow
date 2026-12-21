@@ -121,12 +121,14 @@ export function mergeBuyinResult(products, result) {
     if (!current) continue;
     const updated = { ...previous };
     for (const key of ['title', 'price', 'regularPrice', 'monthly', 'shop', 'shopScore', 'pageCommission', 'leaderCommission',
-      'adCommission', 'estimatedCommission', 'favorableRate', 'promoterCount', 'canAdd', 'promotionId', 'productId', 'url']) {
+      'adCommission', 'estimatedCommission', 'favorableRate', 'promoterCount', 'canAdd', 'commodityId', 'promotionId', 'productId', 'url']) {
       if (current[key] != null && current[key] !== '') updated[key] = current[key];
     }
     if (current.imageUrl) {
       updated.imageKey = current.imageKey || '';
       updated.imageUrl = current.imageUrl;
+      const images=[...new Set([...(current.imageUrls||[]),previous.imageUrl,...(previous.imageUrls||[])].filter(url=>url&&url!==current.imageUrl))].slice(0,11);
+      if(images.length)updated.imageUrls=images;
     }
     const recommendation = result.candidates.find(item => item.productId === current.productId &&
       item.url === current.url && item.title === current.title && item.shop === current.shop);
@@ -143,16 +145,6 @@ export function mergeBuyinResult(products, result) {
   const selected = addSelected(products, result.candidates, true, result.scope);
   counts.added = selected.added;
   return { products: selected.products, counts };
-}
-
-export function estimateBudget({ budget, orders, commission, refund, cost }) {
-  const settlement = orders * (1 - refund / 100) * commission;
-  return {
-    settlement,
-    net: settlement - budget - cost,
-    acquisition: orders ? budget / orders : null,
-    breakEven: orders ? (settlement - cost) / orders : null
-  };
 }
 
 function platformWorkId(work) {

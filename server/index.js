@@ -1,10 +1,27 @@
+import { buyinTarget } from '../dist/product-source.js';
+import { productSource,cardGallery } from './product-material.js';
+import { referenceCues } from './video-director.js';
+import { createBreakdowns } from './reference-breakdown.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { DiscoveryError } from './request-error.js';
 import { createBuyinService } from './buyin.js';
 import { planBuyinSearch } from './buyin-ranking.js';
+import { readSheet } from 'read-excel-file/node';
+import { parseCandidateRows } from '../dist/reference-intake.js';
+import { createVideoProduction, maxVideoUpload, streamVideoFile } from './video-production.js';
+import { createReferenceMedia } from './video-reference-media.js';
 
+import { creatorHub } from './reference-search.js';
+const hub=creatorHub();
 const staticFiles = new Map([
+  ['/product-source.js', ['product-source.js', 'text/javascript; charset=utf-8']],
+  ['/video-style.js', ['video-style.js', 'text/javascript; charset=utf-8']],
+  ['/ai-board.js', ['ai-board.js', 'text/javascript; charset=utf-8']],
+  ['/libtv.js', ['libtv.js', 'text/javascript; charset=utf-8']],
+  ['/script-editor.js', ['script-editor.js', 'text/javascript; charset=utf-8']],
+  ['/breakdown.js', ['breakdown.js', 'text/javascript; charset=utf-8']],
+  ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -16,6 +33,11 @@ const staticFiles = new Map([
   ['/traffic-pool.js', ['traffic-pool.js', 'text/javascript; charset=utf-8']],
   ['/echarts.js', ['../node_modules/echarts/dist/echarts.esm.min.js', 'text/javascript; charset=utf-8']],
   ['/traffic-charts.js', ['traffic-charts.js', 'text/javascript; charset=utf-8']],
+  ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
+  ['/pilot-page.js', ['pilot-page.js', 'text/javascript; charset=utf-8']],
+  ['/reference-intake.js', ['reference-intake.js', 'text/javascript; charset=utf-8']],
+  ['/video-plan.js', ['video-plan.js', 'text/javascript; charset=utf-8']],
+  ['/video-production-page.js', ['video-production-page.js', 'text/javascript; charset=utf-8']],
   ['/source-options.js', ['../browser-extension/source-options.js', 'text/javascript; charset=utf-8']],
   ['/products-template.csv', ['products-template.csv', 'text/csv; charset=utf-8']],
   ['/assets/demo-products.jpg', ['assets/demo-products.jpg', 'image/jpeg']]
@@ -26,10 +48,7 @@ function json(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function readJson(request, limit = 24_576) {
-  if (request.headers['content-type']?.split(';', 1)[0].trim() !== 'application/json') {
-    throw new DiscoveryError(415, '请求需要使用 JSON。');
-  }
+async function readBody(request, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -40,14 +59,23 @@ async function readJson(request, limit = 24_576) {
     }
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(request, limit = 24_576) {
+  if (request.headers['content-type']?.split(';', 1)[0].trim() !== 'application/json') {
+    throw new DiscoveryError(415, '请求需要使用 JSON。');
+  }
+  const body = await readBody(request, limit);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(body.toString('utf8'));
   } catch {
     throw new DiscoveryError(400, '无法读取搜索条件。');
   }
 }
 
-export function createWorkbenchServer({ buyin = createBuyinService() } = {}) {
+export function createWorkbenchServer({ buyin = createBuyinService(), production = createVideoProduction(),
+  breakdowns = createBreakdowns(), readReferenceMedia = createReferenceMedia() } = {}) {
   const server = createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -60,6 +88,136 @@ export function createWorkbenchServer({ buyin = createBuyinService() } = {}) {
     try {
       const url = new URL(request.url, 'http://' + host);
       const path = url.pathname;
+      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(libtv|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
+      if (video) {
+        const [, id, section, fileId, name] = video;
+        const method = request.method;
+        if (request.headers.origin && request.headers.origin !== `http://${host}` && !['GET', 'HEAD'].includes(method)) {
+          throw new DiscoveryError(403, '请从本地工作台操作制作任务。');
+        }
+        const state = buyin.workspace().state;
+        const task = state?.tasks.find(item => item.id === id);
+        const record = task && state.products.find(item => item.id === task.productId && item.platform === '抖音');
+        const product=record&&{...record};
+        if (!task || !product) {
+          throw new DiscoveryError(404, '抖音商品任务不存在，请先保存商品任务。');
+        }
+        if(section==='libtv'&&!fileId&&method==='POST'){
+          return json(response,200,await production.libtvAction(id,product,await readJson(request)));
+        }
+        const source=productSource(product);
+        if(source&&buyin.productHistory&&(!section||section==='materials')){
+          const history=buyin.productHistory(source.id).filter(card=>String(card.productId)===source.id&&card.platform==='抖音');
+          const imageUrls=[...new Set([...source.urls,...history.flatMap(card=>[card.imageUrl,...cardGallery(card)])].filter(Boolean))];
+          const latest=history.find(row=>row.commodityId||row.promotionId);
+          const old=product.buyinEvidence||{};
+          product.buyinEvidence={...old,imageUrls};
+          if(latest&&!old.commodityId&&!old.promotionId)Object.assign(product.buyinEvidence,
+            {commodityId:latest.commodityId,promotionId:latest.promotionId});
+        }
+        const savedRefs = (state.references || []).filter(ref => ref.taskId === id);
+        if (!section && method === 'GET') {
+          const summary=await production.summary(id, task.brief, product);
+          const draft=summary.storyboard;
+          if(draft?.structure?.source==='analysis'&&!draft.structure.beats&&draft.references?.[0]?.url){
+            const media=await breakdowns.forPlan(draft.references[0].url).catch(()=>null);
+            if(media)draft.structure.beats=referenceCues(media);
+          }
+          return json(response, 200, { ...summary, buyinTarget:buyinTarget(product),
+            referenceChoices: savedRefs.map(({ id, title, selected }) => ({ id, title, selected })) });
+        }
+        if (!section && method === 'PUT') return json(response, 200, await production.save(id, await readJson(request)));
+        if(section==='materials'&&!fileId&&method==='POST'){
+          const input=request.headers['content-type']?await readJson(request,65536):{};
+          if(typeof input?.extension==='string'&&/^(未连接|旧版|已连接|[0-9.]{1,20})$/.test(input.extension))
+            product.detailExtension=input.extension;
+          if(typeof input?.detailError==='string'&&!input.gallery)
+            product.detailError=input.detailError.replace(/[\r\n]/g,' ').slice(0,160);
+          if(input?.gallery){
+            const g=input.gallery,target=buyinTarget(product);
+            if(!target||target.productId!==g.productId||!/^\d{8,24}$/.test(g.commodityId)||
+              target.commodityId&&target.commodityId!==g.commodityId)throw new DiscoveryError(400,'详情与任务商品不一致。');
+            product.detailImages=cardGallery({imageUrls:g.imageUrls});
+          }
+          const materialScan=await production.collectPictures(id,product);
+          const {assets}=await production.summary(id,task.brief,product);
+          return json(response,200,{materialScan,assets});
+        }
+        if(section==='product-image'&&!fileId&&method==='POST'){
+          return json(response,200,await production.sourcePicture(id,product));
+        }
+        if (section === 'assets' && !fileId && method === 'POST') {
+          if (request.headers['content-type'] !== 'application/octet-stream') throw new DiscoveryError(415, '请选择本地素材文件。');
+          return json(response, 201, await production.upload(id, url.searchParams, await readBody(request, maxVideoUpload)));
+        }
+        if (section === 'assets' && fileId && !name && method === 'DELETE') {
+          await production.removeAsset(id, fileId);
+          return json(response, 200, { removed: true });
+        }
+        if (['drafts', 'storyboard'].includes(section) && !fileId && method === 'POST') {
+          const input = await readJson(request);
+          const preferred = savedRefs.filter(ref => ref.selected);
+          if (input.referenceId && !savedRefs.some(r => r.id === input.referenceId)) {
+            throw new DiscoveryError(400, '这条参考不在当前任务中。');
+          }
+          if (input.referenceId === undefined && preferred.length > 1 && !input.draftId) {
+            throw new DiscoveryError(400, '请只选择一条主对标。');
+          }
+          const ref = input.referenceId === undefined ? (preferred[0] || (savedRefs.length === 1 ? savedRefs[0] : null))
+            : savedRefs.find(r => r.id === input.referenceId);
+          const refs = ref ? [{ id: ref.id, title: ref.title, url: ref.url, purpose: ref.purpose, notes: ref.notes, transcript: ref.transcript }] : [];
+          if (section === 'storyboard') {
+            if (refs.length && !String(input.referenceTranscript || '').trim() && !ref.transcript?.trim()) {
+              refs[0].mediaAnalysis = await breakdowns.forPlan(ref.url) || await readReferenceMedia(ref);
+            }
+            return json(response, 200, await production.previewQuick(id, input, product, refs, task.profile));
+          }
+          return json(response, 202, await production.startQuick(id, input, product, refs));
+        }
+        if (section === 'renders' && !fileId && method === 'POST') {
+          const { selection } = await readJson(request);
+          const refs = task.brief?.referenceSnapshot || [];
+          return json(response, 202, await production.start(id, selection, task.brief, refs));
+        }
+        if (fileId && ['assets', 'versions'].includes(section) && ['GET', 'HEAD'].includes(method)) {
+          if (section === 'versions' && name === 'final.mp4' && url.searchParams.has('download')) {
+            response.setHeader('Content-Disposition', 'attachment; filename="video-' + fileId + '.mp4"');
+          }
+          return streamVideoFile(request, response, await production.getFile(id, section, fileId, name));
+        }
+        throw new DiscoveryError(404, '未找到制作功能。');
+      }
+      if (path === '/api/references/analysis' && request.method === 'POST') {
+        if(request.headers.origin!=='http://'+host) throw new DiscoveryError(403,'请从本机工作台拆解。');
+        return json(response,200,await breakdowns.analyze(await readJson(request)));
+      }
+      if (path === '/api/references/search' && request.method === 'POST') {
+        if (request.headers.origin !== 'http://' + host) throw new DiscoveryError(403,'请从本机工作台搜索。');
+        const input=await readJson(request);
+        const result=input.action==='status'?await hub.status():
+          input.action==='read'?await hub.read(input.job,input.importNow===true):await hub.start(input);
+        return json(response,200,result);
+      }
+      if (path === '/api/references/import' && request.method === 'POST') {
+        if (request.headers.origin && request.headers.origin !== `http://${host}`) {
+          throw new DiscoveryError(403, '请从本地工作台导入作品表。');
+        }
+        if (request.headers['content-type'] !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+          throw new DiscoveryError(415, '请选择 .xlsx 作品表。');
+        }
+        const body = await readBody(request, 2 * 1024 * 1024);
+        let rows;
+        try {
+          rows = await readSheet(body, '作品');
+        } catch {
+          throw new DiscoveryError(400, '无法读取文件，请确认 .xlsx 内含名为「作品」的工作表。');
+        }
+        let preview;
+        try { preview = parseCandidateRows(rows); }
+        catch (error) { throw new DiscoveryError(400, error.message); }
+        json(response, 200, preview);
+        return;
+      }
       if (path === '/api/buyin/status' && request.method === 'GET') {
         json(response, 200, await buyin.status());
         return;
