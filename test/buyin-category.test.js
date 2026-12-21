@@ -16,10 +16,15 @@ test('category search isolates snapshots by keyword and rejects unconfirmed exte
   const directory = await mkdtemp(join(tmpdir(), 'buyin-category-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const service = createBuyinService({ directory });
+  t.after(() => service.close());
   const plan = keyword => service.sourcePlan({ query: { ...query, keyword } });
   assert.equal(plan('  ').query.keyword, undefined);
   assert.throws(() => plan('a'.repeat(61)), /关键词/);
   assert.match(plan(query.keyword).label, /个护家清.*厨房油污清洁剂/);
+  const wrong = { ...query, keyword: '露营灯', category: '运动户外' };
+  const stale = { cards: [{ ...product, title: '苹果手机壳防摔保护套' }], appliedKeyword: wrong.keyword };
+  await assert.rejects(service.importDiscovery({ query: wrong, batch: stale }), /停止入库/);
+  assert.equal(service.sourcePlan({ query: wrong }).fresh, false);
   const batch = { cards: [product], hasMore: true };
   await assert.rejects(service.importDiscovery({ query, batch }), /未确认/);
   assert.equal(plan(query.keyword).fresh, false);
@@ -54,10 +59,16 @@ test('Buyin page fixture combines search and menu, ignores stale batches and rej
         const tag = document.createElement('span');
         tag.textContent = '搜索： ' + document.querySelector('input').value;
         tags.append(tag);
-        add();
+        document.querySelector('#products').textContent = '手机壳';
+        const sequence = ++observer.sequence;
+        setTimeout(() => {
+          document.querySelector('#products').textContent = product.title;
+          observer.batches.push({ sequence, cards: [product] });
+        }, 350);
       };
       document.querySelector('#category').onclick = () => { menu.hidden = false; };
       menu.onclick = event => {
+        if (document.querySelector('#products').textContent !== product.title) return;
         menu.hidden = true;
         if (window.dropSearch) tags.textContent = '';
         const tag = document.createElement('span');
@@ -76,7 +87,7 @@ test('Buyin page fixture combines search and menu, ignores stale batches and rej
       window.dropSearch = true;
       const now = Date.now;
       let offset = 0;
-      Date.now = () => now() + (offset += 1000);
+      Date.now = () => now() + (offset += 500);
     });
     assert.match((await page.evaluate(readSource, query)).error, /未同时显示/);
     assert.match((await page.evaluate(readSource, { ...query, keyword: '', subcategory: query.keyword })).error, /类目内关键词/);

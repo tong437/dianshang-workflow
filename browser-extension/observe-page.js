@@ -78,10 +78,11 @@
     }
 
     function observeFetch(...args) {
-      const request = ++sequence;
+      const url = args[0]?.url ?? args[0];
+      const request = isProductList(url) ? ++sequence : 0;
       const response = Reflect.apply(originalFetch, this, args);
       response.then(value => {
-        if (stopped || !value.ok || !isProductList(value.url)) return;
+        if (!request || stopped || !value.ok || !isProductList(value.url)) return;
         const copy = value.clone();
         if (Number(copy.headers.get('content-length')) > 5_000_000) return;
         const read = copy.json().then(payload => collect(payload, request)).catch(() => {});

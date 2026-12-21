@@ -14,6 +14,18 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const date = () => new Date().toISOString();
 const validRunId = id => typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
 
+// Reject an entire unrelated batch without requiring exact product-title matches.
+function unrelatedCategoryBatch(query, cards) {
+  if (!query.keyword || !cards?.length) return false;
+  const normalize = text => text.normalize('NFKC').toLowerCase();
+  const terms = normalize(query.keyword).match(/[\p{Script=Han}]|[a-z0-9]+/gu);
+  if (!terms) return false;
+  return !cards.some(card => {
+    const title = normalize(card.title);
+    return terms.some(term => title.includes(term));
+  });
+}
+
 function summarizeResult(result) {
   return {
     id: result.id, direction: result.scope, state: 'done', finishedAt: result.finishedAt,
@@ -230,7 +242,7 @@ export function createBuyinService({
       const query = sourceQuery(input?.query);
       const cached = catalog.latest(JSON.stringify(query));
       return { query, label: sourceLabel(query), updatedAt: cached?.captured_at,
-        fresh: Boolean(cached && Date.now() - Date.parse(cached.captured_at) < buyinSources[query.kind].maxAge) };
+        fresh: Boolean(cached && !unrelatedCategoryBatch(query, cached.cards) && Date.now() - Date.parse(cached.captured_at) < buyinSources[query.kind].maxAge) };
     },
     async importDiscovery(input) {
       if (active) throw new DiscoveryError(409, '请等待正在运行的百应任务完成。');
@@ -249,6 +261,9 @@ export function createBuyinService({
         snapshot = { observations: previous.cards, searches: previous.searches };
       } else snapshot = readBuyinBrowserBatches([{ ...input.batch, keyword: label }], [label], source.url, '百应' + source.label, 100);
       const { observations, searches } = snapshot;
+      if (unrelatedCategoryBatch(query, observations)) {
+        throw new DiscoveryError(409, `百应返回的商品标题均与「${query.keyword}」不匹配，可能仍是上一轮列表。已停止入库和入池，请重新搜索。`);
+      }
       const result = {
         id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: label,
         observations, searches, sourceQuery: query, reusedSource: Boolean(previous), strategyPlan: plan,

@@ -42,6 +42,17 @@ export async function readSource(query) {
     });
   }
 
+  function listMatches(result, pageText) {
+    const sample = result.cards.slice(0, 4);
+    if (!sample.length) return /暂无|未找到|没有符合/.test(pageText);
+    if (query.kind === 'rank') {
+      const titles = sample.slice(0, 2).map(card => compact(card.title).slice(0, 15));
+      const positions = titles.map(title => pageText.indexOf(title));
+      return positions.every((position, index) => position >= 0 && (index === 0 || position > positions[index - 1]));
+    }
+    return sample.filter(card => pageText.includes(compact(card.title).slice(0, 22))).length >= Math.min(sample.length, 2);
+  }
+
   async function searchCategory(keyword) {
     const end = Date.now() + 4500;
     let input, submit;
@@ -61,11 +72,18 @@ export async function readSource(query) {
     await wait(300);
     const before = observer.sequence;
     submit.click();
-    const deadline = Date.now() + 5000;
-    while (!hasFilter('搜索', keyword) || observer.sequence === before) {
-      if (gate() || Date.now() >= deadline) throw new Error('未确认百应已应用搜索词，请检查已筛选区域。');
-      await wait(200);
+    // The filter chip can update before the previous list has been replaced.
+    const deadline = Date.now() + 7000;
+    let stable;
+    while (!gate() && Date.now() < deadline) {
+      const batch = observer.batches.find(item => item.sequence > before && item.sequence === observer.sequence);
+      if (batch && hasFilter('搜索', keyword) && listMatches(batch, compact(text(document.body)))) {
+        if (stable === batch) return;
+        stable = batch;
+      } else stable = null;
+      await wait(250);
     }
+    throw new Error('未等到百应搜索后的新商品列表，请重新搜索。');
   }
 
   const until = Date.now() + 12000;
@@ -101,6 +119,7 @@ export async function readSource(query) {
         await activate(query.subcategory || '不限', true);
       }
       const deadline = Date.now() + 9500;
+      let stable;
       const filtersApplied = () => !query.keyword || (hasFilter('搜索', query.keyword) &&
         (hasFilter('商品类目', query.category) || (query.subcategory && hasFilter('商品类目', query.subcategory))));
       while (Date.now() < deadline && !gate()) {
@@ -108,18 +127,15 @@ export async function readSource(query) {
           await wait(250);
           continue;
         }
-        const pageText = text(document.body).replace(/\s+/g, '');
-        const match = observer.batches.filter(result => result.sequence > requestStart).sort((a, b) => b.sequence - a.sequence)
-          .find(result => {
-            const sample = result.cards.slice(0, 4);
-            if (!sample.length) return /暂无|未找到|没有符合/.test(pageText);
-            if (query.kind === 'rank') {
-              const titles = sample.slice(0, 2).map(card => card.title.replace(/\s+/g, '').slice(0, 15));
-              const positions = titles.map(title => pageText.indexOf(title));
-              return positions.every((position, index) => position >= 0 && (index === 0 || position > positions[index - 1]));
-            }
-            return sample.filter(card => pageText.includes(card.title.replace(/\s+/g, '').slice(0, 22))).length >= Math.min(sample.length, 2);
-          });
+        const pageText = compact(text(document.body));
+        const match = observer.batches.filter(result => result.sequence > requestStart &&
+          (!query.keyword || result.sequence === observer.sequence)).sort((a, b) => b.sequence - a.sequence)
+          .find(result => listMatches(result, pageText));
+        if (match && query.keyword && stable !== match) {
+          stable = match;
+          await wait(300);
+          continue;
+        }
         if (match) return query.keyword ? { ...match, appliedKeyword: query.keyword } : match;
         await wait(300);
       }
