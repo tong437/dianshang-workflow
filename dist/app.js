@@ -32,9 +32,9 @@ const glyphs = {
 };
 
 const pages = {
+  buyin: { label: '选品', icon: 'target' },
   products: { label: '选品池', icon: 'box' },
   catalog: { label: '商品库', icon: 'inbox' },
-  buyin: { label: '选品', icon: 'target' },
   tasks: { label: '商品任务', icon: 'grid' },
   references: { label: '对标素材', icon: 'film' },
   briefs: { label: '内容简报', icon: 'file' },
@@ -248,7 +248,7 @@ async function loadWorkspace() {
 
 function currentPage() {
   const key = location.hash.slice(1);
-  return Object.hasOwn(pages, key) ? key : 'products';
+  return Object.hasOwn(pages, key) ? key : 'buyin';
 }
 
 function go(page, task) {
@@ -267,9 +267,9 @@ function render() {
   releaseTrends = null;
   root.innerHTML = `
     <aside class="sidebar ${mobileNav ? 'open' : ''}" aria-label="主导航">
-      <a class="brand" href="#products"><span class="brand-icon">${icon('rocket', 23)}</span><span>带货工作台</span></a>
+      <a class="brand" href="#buyin"><span class="brand-icon">${icon('rocket', 23)}</span><span>带货工作台</span></a>
       <div class="nav-caption">工作区</div>
-      <nav>${Object.entries(pages).filter(([key]) => key !== 'sources').map(([key, item]) => navLink(key, item, page)).join('')}</nav>
+      <nav>${Object.entries(pages).filter(([key]) => key !== 'sources' && key !== 'catalog').map(([key, item]) => navLink(key, item, page === 'catalog' ? 'buyin' : page)).join('')}</nav>
       <div class="nav-caption tools-caption">设置</div>
       <nav>${navLink('sources', pages.sources, page)}</nav>
       <div class="sidebar-bottom"><span class="workspace-mark">工</span><div><strong>本地工作区</strong><small>第一阶段</small></div></div>
@@ -1137,9 +1137,9 @@ function marketFacts(card) {
 }
 
 function renderBuyin() {
-  const tabs = '<div class="tabs" aria-label="选品平台">' + platforms.map(name =>
+  const tabs = '<div class="selection-nav"><div class="tabs" aria-label="选品平台">' + platforms.map(name =>
     `<button class="tab ${selectionPlatform === name ? 'active' : ''}" data-action="selection-platform"
-      data-value="${name}" aria-pressed="${selectionPlatform === name}">${name}</button>`).join('') + '</div>';
+      data-value="${name}" aria-pressed="${selectionPlatform === name}">${name}</button>`).join('') + '</div><a class="button secondary small" href="#catalog">查看商品库</a></div>';
   if (selectionPlatform === '抖音') return tabs + renderDouyin();
   if (selectionPlatform === '小红书') return tabs + sectionTitle('小红书选品', '在小红书选品中心核验后录入候选商品。') +
     '<div class="form-actions"><button class="button primary" data-action="redbook-product">手动录入</button><button class="button secondary" data-action="csv">导入 CSV</button></div>';
@@ -1152,7 +1152,7 @@ function renderBuyin() {
       ${selectionFields(plan, true)}
       <div class="form-actions"><button class="button primary" type="submit" ${wechatBusy ? 'disabled' : ''}>采集并筛选</button>
       <button class="button secondary" type="submit" value="refresh" ${wechatBusy ? 'disabled' : ''}>仅刷新商品库</button>
-      <a class="button secondary" href="#catalog">查看商品库</a></div>
+      </div>
       <p class="form-error" role="alert" ${wechatError ? '' : 'hidden'}>${html(wechatError)}</p>
     </form></section><div>${renderWechatProgress()}</div></div>${renderBuyinResults(wechatBatch, true)}`;
 }
@@ -1285,7 +1285,7 @@ function renderSourceForm() {
     `<select name="${key}"${disabled}>${options(values, sourceForm[key] || preset)}</select>`);
   return `<section class="panel">
     <div class="panel-head"><div><h2>百应发现入口</h2><p>沿用下方选品条件。运行策略前会刷新过期来源。</p></div>
-    <a class="button secondary small" href="#catalog">查看商品库</a></div>
+    </div>
     <form data-form="buyin-source" class="buyin-form fields">
       <div class="buyin-query-list">${availableStrategies().map(item =>
         `<button type="button" class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}"
@@ -1327,7 +1327,7 @@ function renderCatalog() {
         `<button class="button secondary small" data-action="catalog-add" data-id="${html(product)}">${existing ? '重新入池' : '加入选品池'}</button>`}</td>
   </tr>`;
   }).join('');
-  return sectionTitle('商品库', '按综合分从高到低排列，缺月销或佣金的商品排在末尾。可直接入池，无需通过自动筛选。') + `
+  return sectionTitle('商品库', '按综合分从高到低排列，缺月销或佣金的商品排在末尾。可直接入池，无需通过自动筛选。', '<a class="button secondary small" href="#buyin">返回选品</a>') + `
     ${removed.length ? `<details class="panel removed-products"><summary>已移出选品池 · ${removed.length} 件</summary>
       ${removed.map(item => `<div class="selection-rank"><span>${html(item.platform)} · ${html(item.name)}</span>
         <button class="button secondary small" data-action="pool-restore" data-id="${html(item.id)}">重新入池</button></div>`).join('')}</details>` : ''}

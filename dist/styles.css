@@ -483,3 +483,5 @@ img.product-photo { object-fit: cover; }
 }
 .review-switch { scroll-margin-top: 85px; }
 .allocation-list .pool-price > button { margin-top: 6px; }
+
+.selection-nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
