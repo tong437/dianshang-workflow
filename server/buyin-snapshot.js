@@ -1,3 +1,4 @@
+import { cardGallery } from './product-material.js';
 import { DiscoveryError } from './request-error.js';
 
 function number(value, max = Number.MAX_SAFE_INTEGER) {
@@ -39,9 +40,10 @@ export function readBuyinSnapshot(payload, source = '百应响应导入') {
       ? image.url_list.map(url => httpsUrl(url, ['ecombdimg.com', 'douyinpic.com'])).find(Boolean) || '' : '';
     cards.push({
       productId, title, retrievedAt, source,
+      commodityId: typeof row.commodity_id==='string'&&/^\d{8,24}$/.test(row.commodity_id)?row.commodity_id:'',
       promotionId: typeof row.promotion_id === 'string' && /^\d+$/.test(row.promotion_id) ? row.promotion_id : '',
       url: httpsUrl(product.detail_url, ['jinritemai.com', 'douyin.com']),
-      imageUrl, imageKey: typeof image?.uri === 'string' ? image.uri.slice(0, 300) : '',
+      imageUrl, imageUrls: cardGallery(product), imageKey: typeof image?.uri === 'string' ? image.uri.slice(0, 300) : '',
       price: price === null ? null : price / 100,
       regularPrice: regularPrice === null ? null : regularPrice / 100,
       monthly: monthly === null ? '' : String(monthly),
@@ -77,6 +79,8 @@ export function readBuyinBrowserBatches(batches, queries, sourceUrl, source = '�
     const cards = batch.cards.map(row => ({
       source, keyword, retrievedAt, sourceUrl,
       productId: typeof row?.productId === 'string' && /^\d{1,30}$/.test(row.productId) ? row.productId : '',
+      commodityId: typeof row?.commodityId==='string'&&/^\d{8,24}$/.test(row.commodityId)?row.commodityId:'',
+      promotionId: typeof row?.promotionId==='string'&&/^\d{8,24}$/.test(row.promotionId)?row.promotionId:'',
       title: typeof row?.title === 'string' ? row.title.trim().slice(0, 300) : '',
       shop: typeof row?.shop === 'string' ? row.shop.trim().slice(0, 120) : '',
       monthly: typeof row?.monthly === 'string' ? row.monthly.trim().slice(0, 32) : '',
@@ -90,6 +94,7 @@ export function readBuyinBrowserBatches(batches, queries, sourceUrl, source = '�
       canAdd: typeof row?.canAdd === 'boolean' ? row.canAdd : null,
       url: httpsUrl(row?.url, ['jinritemai.com', 'douyin.com']),
       imageUrl: httpsUrl(row?.imageUrl, ['ecombdimg.com', 'douyinpic.com']),
+      imageUrls: cardGallery({imageUrls:row?.imageUrls}),
       imageSource: row?.imageSource === 'response' ? 'response' : undefined,
       rank: Number.isSafeInteger(row?.rank) && row.rank > 0 ? row.rank : undefined,
       topic: typeof row?.topic === 'string' ? row.topic.slice(0, 120) : undefined,
@@ -129,14 +134,14 @@ export function applyBuyinImages(result, keyword, cards) {
         other.title === item.title && other.shop === item.shop).length > 1) return item;
     added++;
     const imageUrl = images.values().next().value;
-    return { ...item, imageUrl, imageSource: matches.some(card => card.imageSource === 'response') ? 'response' : undefined };
+    return { ...item, imageUrl, imageUrls: cardGallery({imageUrls:matches.filter(c=>c.productId===item.productId).flatMap(c=>c.imageUrls||[])}), imageSource: matches.some(card => card.imageSource === 'response') ? 'response' : undefined };
   });
   if (!added) return { result, added };
   const candidates = result.candidates.map(item => {
     if (item.imageUrl || item.keyword !== keyword) return item;
     const observed = observations.find(other => other.keyword === item.keyword && other.title === item.title &&
       other.shop === item.shop && other.productId === item.productId && other.url === item.url);
-    return observed?.imageUrl ? { ...item, imageUrl: observed.imageUrl, imageSource: observed.imageSource } : item;
+    return observed?.imageUrl ? { ...item, imageUrl: observed.imageUrl, imageUrls:observed.imageUrls, imageSource: observed.imageSource } : item;
   });
   return { result: { ...result, observations, candidates, imageRevision: (result.imageRevision || 0) + 1 }, added };
 }

@@ -16,6 +16,11 @@ test('retired discovery routes are unavailable while Buyin remains accessible', 
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
   assert.equal((await fetch(base + '/api/buyin/status')).status, 200);
+  for (const path of ['/pilot.js', '/pilot-page.js']) {
+    const script = await fetch(base + path);
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get('content-type'), /javascript/);
+  }
   assert.equal((await fetch(base + '/api/discovery/status')).status, 404);
   for (const endpoint of ['search', 'lookup', 'products']) {
     assert.equal((await fetch(base + '/api/discovery/' + endpoint, { method: 'POST' })).status, 404);

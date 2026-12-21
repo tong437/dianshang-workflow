@@ -209,6 +209,7 @@ export function createBuyinService({
       return catalog.view(filters);
     },
     importWechat: input => captureWechat(catalog, input),
+    productHistory: id => catalog.view({product:'douyin:'+id}).history.map(h=>h.card),
     workspace: () => catalog.workspace(),
     saveWorkspace: input => catalog.saveWorkspace(input),
     saveStrategy(input) {

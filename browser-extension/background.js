@@ -1,3 +1,4 @@
+import { handleDetail } from './product-detail.js';
 import { searchLibrary } from './search-library.js';
 import { searchWechat } from './wechat-details.js';
 import { finishImageObservation, mergeObservedImages, startImageObservation } from './observe-images.js';
@@ -86,8 +87,8 @@ async function discover(query) {
   }
 }
 
-async function search(keyword, imagesOnly) {
-  const target = await sourceTab(library);
+async function search(keyword, imagesOnly, supplied) {
+  const target = supplied || await sourceTab(library);
   const token = crypto.randomUUID();
   const observer = { target, world: 'MAIN', args: [token] };
   const installed = await chrome.scripting.executeScript({ ...observer, func: startImageObservation })
@@ -110,6 +111,7 @@ async function search(keyword, imagesOnly) {
     }
   }
   if (!result) return { stop: true, error: '百应标签页没有返回搜索结果，请重新打开选品广场。' };
+  if(supplied&&batches.length&&!result.stop)return {cards:batches.flat()};
   if (result.error) return result;
   const cards = mergeObservedImages(result.cards, batches);
   if (!imagesOnly || cards.every(card => card.imageUrl)) return { ...result, cards };
@@ -131,8 +133,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (message?.action === 'ping') {
-    reply({ ready: true });
+    reply({ ready: true, detailGallery:true, version:chrome.runtime.getManifest().version });
     return;
+  }
+  if(message?.action==='buyin-detail'){
+    handleDetail(message.query,search).then(reply,error=>{
+      console.warn('百应详情读取失败',error.message);
+      reply({error:/No tab|closed|Frame/.test(error.message)?'百应详情标签页已关闭或正在跳转，请稍后重试。':'无法读取百应详情，请确认百应已登录，且扩展可访问百应页面。'});
+    });
+    return true;
   }
   const keyword = message?.keyword;
   const query = message?.query;

@@ -1,0 +1,428 @@
+import {assembleHybrid,renderHybrid} from './libtv-mix.js';
+import {collectLibTV} from './libtv-media.js';
+import { createLibTV } from './libtv.js';
+import { scan } from './material-scan.js';
+import { productSource,obtainProductImage,reviewProductImage } from './product-material.js';
+import { sceneConfigured,prepareScenes } from './scene-generation.js';
+import { imageReview } from './asset-review.js';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { extname, join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { DiscoveryError } from './request-error.js';
+import { createVideoPlan, normalizeVideoPlan, videoBlockers, videoTimeline } from '../dist/video-plan.js';
+import { inspectClip, renderVideoVersion } from './video-render.js';
+import { createScripts } from './video-director.js';
+import { deepseekConfigured } from './video-deepseek.js';
+import { prepareDraftMedia, reviseQuickOpening } from './video-quick-draft.js';
+
+export const maxVideoUpload = 80 * 1024 * 1024;
+const validId = value => /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+const date = () => new Date().toISOString();
+const allowed = {
+  image: { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' },
+  video: { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' },
+  voice: { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.webm': 'audio/webm' }
+};
+const initial = () => ({ assets: [], plan: null, versions: [] });
+const invalid = message => new DiscoveryError(400, message);
+
+export function createVideoProduction({
+  directory = join(homedir(), '.config', 'affiliate-workbench', 'video-production'),
+  libtv = createLibTV(), render = renderVideoVersion, speech, generate, pictures, vision, fetchPicture=obtainProductImage, reviewPicture=reviewProductImage
+} = {}) {
+  const active = new Set();
+  const locks = new Map();
+  const planning = new Set();
+  const review = imageReview();
+  async function load(taskId) {
+    try {
+      return JSON.parse(await readFile(join(directory, taskId, 'production.json'), 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return initial();
+      throw error;
+    }
+  }
+  function modify(taskId, change) {
+    const next = (locks.get(taskId) || Promise.resolve()).then(async () => {
+      const p = await load(taskId);
+      const result = await change(p);
+      const folder = join(directory, taskId);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const staging = join(folder, randomUUID() + '.tmp');
+      try {
+        await writeFile(staging, JSON.stringify(p, null, 2), { mode: 0o600 });
+        await rename(staging, join(folder, 'production.json'));
+      } finally { await rm(staging, { force: true }); }
+      return result;
+    });
+    locks.set(taskId, next.catch(() => {}));
+    return next;
+  }
+  function assetPath(taskId, asset) {
+    return join(directory, taskId, 'assets', asset.id + asset.ext);
+  }
+  async function summary(taskId, brief, product) {
+    const p = await load(taskId);
+    p.assets=await review(product,p.assets,a=>assetPath(taskId,a));
+    p.libtvMedia=(p.libtvMedia||[]).map(a=>({...a,conflict:a.productId&&a.productId!==String(product?.sourceProductId||product?.buyinEvidence?.productId||'')?'关联商品已更换':''}));
+    const quick = p.quickDraft;
+    return { ...p, galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
+      quickDraft: quick ? { id: quick.id, referenceId:quick.references?.[0]?.id, facts: quick.facts,
+        motion:quick.plan.motion, openingA: quick.plan.shots.hookA.narration, openingB: quick.plan.shots.hookB.narration } : null,
+      versions: p.versions.map(({ plan, assets, references, ...version }) => ({
+        ...version, status: version.status === 'running' && !active.has(taskId) ? 'interrupted' : version.status
+      })) };
+  }
+  const importing=new Map();
+  function sourcePicture(taskId,product){
+    if(!importing.has(taskId)) importing.set(taskId,importPicture(taskId,product).finally(()=>importing.delete(taskId)));
+    return importing.get(taskId);
+  }
+  const scanning=new Map();
+  function collectPictures(taskId,product){
+    const source=productSource(product);
+    if(!source)throw invalid('没有匹配的商品 ID。');
+    const key=taskId+'/'+source.id;
+    if(!scanning.has(key))scanning.set(key,(async()=>{
+      const {report,categories}=await scan({product,assets:(await load(taskId)).assets,
+        path:a=>assetPath(taskId,a),upload:(...args)=>upload(taskId,...args),read:readFile,pictures,vision});
+      await modify(taskId,p=>{
+        for(const asset of p.assets)if(categories.has(asset.id))asset.category=categories.get(asset.id);
+        report.revision=source.revision;
+        p.materialScan=report;
+      });
+      return report;
+    })().finally(()=>scanning.delete(key)));
+    return scanning.get(key);
+  }
+  async function importPicture(taskId,product){
+    try{
+      const source=productSource(product);
+      if(!source)throw Error('未找到匹配的商品 ID。');
+      const existing=(await load(taskId)).assets.find(a=>a.productId===source.id && a.rights==='preview');
+      if(existing)return existing;
+      const {bytes,ext,origin,host,productId}=await fetchPicture(product);
+      const query=new URLSearchParams({kind:'image',name:origin+'-'+productId+ext,source:origin+' · '+productId+' · '+host});
+      return await upload(taskId,query,bytes,{product,productId});
+    }catch(e){throw invalid(e.message);}
+  }
+  async function upload(taskId, query, bytes, imported) {
+    const kind = query.get('kind');
+    const name = (query.get('name') || '').trim().slice(0, 180);
+    const rights = imported?'preview':query.get('rights');
+    const source = (query.get('source') || '').trim().slice(0, 280);
+    const ext = extname(name).toLowerCase();
+    const mime = Object.hasOwn(allowed, kind) && Object.hasOwn(allowed[kind], ext) && allowed[kind][ext];
+    if (!name || !mime || !bytes.length) throw invalid('请选择该素材类型支持的本地文件。');
+    if (!imported && (!['owned','licensed'].includes(rights) || (rights==='licensed'&&!source))) {
+      throw invalid('请标记素材是自拍视频/照片/录音，或填写可核对的商用授权来源。');
+    }
+    const id = randomUUID();
+    const asset = { id, kind, name, ext, mime, rights, source, bytes: bytes.length, addedAt: date() };
+    const file = assetPath(taskId, asset);
+    await mkdir(join(directory, taskId, 'assets'), { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+      const info = await inspectClip(file);
+      if (kind === 'image' && (!info.video || !['mjpeg', 'png', 'webp'].includes(info.codec)) ||
+          kind === 'video' && (!info.video || !info.duration || ['mjpeg', 'png', 'webp'].includes(info.codec)) ||
+          kind === 'voice' && (!info.audio || !info.duration)) {
+        throw invalid('文件不含可读取的目标画面或音轨，请检查文件类型。');
+      }
+      if (info.width > 4096 || info.height > 4096 || info.duration > 180) {
+        throw invalid('请上传最长 3 分钟、画面长边不超过 4096 像素的素材。');
+      }
+      if(imported){
+        if(Math.min(info.width,info.height)<320||info.duration>0.05)throw invalid('商品主图过小或不是静态图。');
+        if(await imported.duplicate?.(file)){
+          await rm(file,{force:true});
+          return null;
+        }
+        Object.assign(asset,{width:info.width,height:info.height,productId:imported.productId},await reviewPicture(imported.product,file));
+      }
+      asset.duration = info.duration || null;
+      return await modify(taskId, p => {
+        if (p.assets.length >= 30) throw invalid('此任务的素材库已满，请移除不再使用的素材。');
+        p.assets.unshift(asset);
+        return asset;
+      });
+    } catch (error) {
+      await rm(file, { force: true });
+      throw error;
+    }
+  }
+  async function removeAsset(taskId, id) {
+    const asset = await modify(taskId, p => {
+      const file = p.assets.find(item => item.id === id);
+      if (!file) throw new DiscoveryError(404, '素材不存在。');
+      if (active.has(taskId) || Object.values(p.plan?.shots || {}).some(shot => shot.pictureId === id || shot.voiceId === id)) {
+        throw new DiscoveryError(409, '该素材正在渲染或仍绑定在分镜，请先解除绑定并保存。');
+      }
+      // Completed versions keep independent media copies in their project folder.
+      p.assets = p.assets.filter(item => item.id !== id);
+      return file;
+    });
+    await rm(assetPath(taskId, asset), { force: true });
+  }
+  async function save(taskId, input) {
+    return modify(taskId, p => {
+      try { p.plan = normalizeVideoPlan(input, p.assets.filter(a=>a.rights!=='preview')); }
+      catch (error) { throw invalid(error.message); }
+      return p.plan;
+    });
+  }
+  async function start(taskId, selection, brief, referenceSnapshot = []) {
+    const variants = selection === 'both' ? ['A', 'B'] : ['A', 'B'].includes(selection) ? [selection] : [];
+    if (!variants.length) throw invalid('请选择 A、B 或 A/B。');
+    if (active.size) throw new DiscoveryError(409, '已有视频在渲染，请等当前任务结束。');
+    active.add(taskId);
+    let versions;
+    try {
+      versions = await modify(taskId, p => {
+        if (!p.plan) throw invalid('请先保存制作准备。');
+        const blockers = videoBlockers(p.plan, p.assets.filter(a=>a.rights!=='preview'), variants);
+        if (blockers.length) throw invalid(blockers.join(' '));
+        const entries = variants.map(variant => {
+          const ids = videoTimeline(variant).flatMap(({ key }) => [p.plan.shots[key].pictureId, p.plan.shots[key].voiceId]);
+          return { id: randomUUID(), variant, status: 'running', createdAt: date(), title: p.plan.title,
+            plan: structuredClone(p.plan), assets: Object.fromEntries(p.assets.filter(asset => ids.includes(asset.id)).map(a => [a.id, a])),
+            briefTitle: brief?.title || '', references: referenceSnapshot };
+        });
+        p.versions.unshift(...entries);
+        return entries;
+      });
+    } catch (error) { active.delete(taskId); throw error; }
+    void (async () => {
+      for (const version of versions) {
+        const path = join(directory, taskId, 'versions', version.id);
+        let status, error = '';
+        try {
+          await mkdir(path, { recursive: true, mode: 0o700 });
+          await render({ version, directory: path, assetPath: asset => assetPath(taskId, asset) });
+          await writeFile(join(path, 'manifest.json'), JSON.stringify(version, null, 2));
+          status = 'ready';
+        } catch (e) {
+          error = e?.message || '渲染未完成。';
+          status = 'failed';
+        }
+        await modify(taskId, p => {
+          const entry = p.versions.find(x => x.id === version.id);
+          Object.assign(entry, { status, error, finishedAt: date() });
+        });
+      }
+    })().catch(error => console.error('video production:', error.message)).finally(() => active.delete(taskId));
+    return versions.map(({ id, variant }) => ({ id, variant }));
+  }
+  async function previewQuick(taskId,input,product,references,profile) {
+    if(planning.has(taskId)) throw new DiscoveryError(409,'该项目正在生成脚本，请稍候。');
+    planning.add(taskId);
+    try {
+      const assets=await review(product,(await load(taskId)).assets,a=>assetPath(taskId,a));
+      const scripts=await createScripts(product,assets,input,references,profile,generate);
+      const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
+        input:{videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+          useDeepSeek:!!input.useDeepSeek,seconds:Number(input.seconds)||0,assetId:input.assetId||'',
+          focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
+        references:references.map(({id,title,url})=>({id,title,url}))};
+      await modify(taskId,p=>{p.storyboard=draft;});
+      return draft;
+    } catch(error){throw invalid(error.message);}
+    finally{planning.delete(taskId);}
+  }
+  async function startQuick(taskId, input, product, references = []) {
+    if (active.size) throw new DiscoveryError(409, '已有视频在渲染，请等当前任务结束。');
+    active.add(taskId);
+    let queued;
+    try {
+      queued = await modify(taskId, async p => {
+        let draft, variants;
+        try {
+          if (input?.draftId) {
+            if (p.quickDraft?.id !== input.draftId) throw new Error('此草稿已更换，请刷新后再改开头。');
+            if(p.quickDraft.plan.motion==='seedance')throw Error('请在脚本与分镜中修改 AI 场景版本。');
+            variants = [input.variant];
+            draft = { ...p.quickDraft, plan: reviseQuickOpening(p.quickDraft.plan, input.variant, input.opening) };
+          } else {
+            const saved=p.storyboard;
+            if(!saved||saved.previewToken!==input.previewToken) throw new Error('方案已更新，请刷新后选择当前方案。');
+            if(saved.input.referenceId!==(input.referenceId||'')) throw new Error('对标已更换，请重新生成脚本。');
+            const concept=saved.concepts.find((_,i)=>i===input.concept);
+            if(!concept||!input.shots) throw new Error('请选择方案并核对分镜。');
+            const generated=structuredClone({...concept,structure:saved.structure,director:saved.director,facts:saved.facts});
+            const {plan}=generated;
+            if(!Array.isArray(input.order)||input.order.length!==plan.order.length||
+              new Set(input.order).size!==plan.order.length||!input.order.every(k=>plan.order.includes(k))) throw new Error('镜头顺序不完整。');
+            plan.order=input.order;
+            for(const [key,shot] of Object.entries(plan.shots)){
+              const duration=Number(input.shots[key]?.duration);
+              if(!Number.isFinite(duration)||duration<1.5||duration>20) throw new Error('每镜时长应为 1.5 到 20 秒。');
+              shot.duration=Math.round(duration*10)/10;
+            }
+            if(plan.shots.hookA.duration!==plan.shots.hookB.duration) throw new Error('两个开头需保持相同时长。');
+            plan.total=Math.round(videoTimeline('A',plan).reduce((n,s)=>n+s.duration,0)*10)/10;
+            if(plan.total>90) throw new Error('草稿最长 90 秒，请缩短镜头。');
+            const assets=await review(product,p.assets,a=>assetPath(taskId,a));
+            const pictures = {};
+            if(input.textOnly!==true && input.motion){
+              const names={photo:'商品图动效',illustration:'原创场景动画',seedance:'AI 场景'};
+              if(!Object.hasOwn(names,input.motion))throw Error('未知画面模式。');
+              if(input.motion==='seedance'&&(!sceneConfigured()||input.confirmScenes!==plan.order.length-1))
+                throw Error('请先配置 Seedance 并确认本次生成的镜头数。');
+              plan.motion=input.motion;
+              plan.title+=' · '+names[input.motion];
+            }
+            if(input.textOnly===true) {
+              plan.textOnly=true;
+              plan.title+=' · 文字预演';
+            }
+            for (const slot of [...videoTimeline('A', generated.plan), videoTimeline('B', generated.plan)[0]]) {
+              const edit = input.shots[slot.key];
+              const shot = generated.plan.shots[slot.key];
+              const voice = typeof edit.narration === 'string' ? edit.narration.trim() : '';
+              if (!voice || [...voice].length > (slot.key.startsWith('hook') ? 18 : 36)) throw new Error(slot.label + '口播为空或过长。');
+              const evidence = typeof edit.evidence === 'string' ? edit.evidence.trim() : '';
+              if (voice !== shot.narration && (!evidence || shot.fact && evidence===shot.evidence)) throw new Error(slot.label + '改过商品事实，请更新依据。');
+              if (voice !== shot.narration) shot.fact=false;
+              const file = plan.textOnly ? {id:'',name:'文字预演'} : assets.find(a => !a.conflict && a.id === edit.pictureId && (a.kind === 'image' || a.kind === 'video' && a.duration >= slot.duration));
+              if(plan.motion&&file?.kind==='video')throw Error('动效模式需要静态图，请切换为原素材合成。');
+              if(file?.rights==='preview'){
+                if(!plan.motion||file.productId!==productSource(product)?.id)throw Error('自动获取的主图仅供同商品的动效审片。');
+                plan.previewOnly=true;
+              }
+              if (!file) throw new Error(slot.label + '素材不可用，视频时长需覆盖当前镜头。');
+              Object.assign(shot,{ narration:voice, caption:voice, evidence:evidence.slice(0,280) || shot.evidence, pictureId:file.id, pictureName:file.name });
+              if(typeof edit.direction==='string') shot.direction=edit.direction.trim().slice(0,100);
+              shot.visual=plan.textOnly?'文字预演':file.kind==='video'?'任务视频 · 需核对画面':'商品图 · '+shot.label;
+              if(!plan.textOnly) pictures[file.id]=file;
+            }
+            draft = { id: randomUUID(), references:saved.references, ...generated, pictures };
+            saved.renderedIndex=input.concept;
+            variants = ['A', 'B'];
+          }
+        } catch (error) { throw invalid(error.message); }
+        if(input?.draftId && !draft.plan.textOnly) {
+          const visuals=await review(product,Object.values(draft.pictures||{}),a=>assetPath(taskId,a));
+          if(visuals.some(a=>a.conflict)) throw invalid('旧草稿含疑似不同品类图片，请重新生成分镜。');
+        }
+        p.quickDraft = draft;
+        const versions = variants.map(variant => ({ id: randomUUID(), variant, status: 'running', createdAt: date(),
+          title: draft.plan.title, kind: 'quick-draft', draftId: draft.id }));
+        p.versions.unshift(...versions);
+        return { draft, variants, versions };
+      });
+    } catch (error) { active.delete(taskId); throw error; }
+    void (async () => {
+      const { draft, variants, versions } = queued;
+      const cache = join(directory, taskId, 'drafts', draft.id);
+      const mark = (id, status, error = '') => modify(taskId, p => {
+        const entry = p.versions.find(x => x.id === id);
+        Object.assign(entry, { status, error, finishedAt: date() });
+      });
+      let media;
+      try {
+        media = await prepareDraftMedia({ directory: cache, plan: draft.plan, picture: draft.picture,
+          pictures: draft.pictures, original: asset => assetPath(taskId, asset), variants, speech });
+        if(media.plan.motion==='seedance') await prepareScenes(cache,media.plan,inspectClip);
+      } catch (error) {
+        for (const version of versions) await mark(version.id, 'failed', error.message || '草稿配音未完成。');
+        return;
+      }
+      for (const version of versions) {
+        const path = join(directory, taskId, 'versions', version.id);
+        try {
+          await mkdir(path, { recursive: true, mode: 0o700 });
+          const keys = videoTimeline(version.variant, media.plan).flatMap(({ key }) =>
+            [media.plan.shots[key].pictureId, media.plan.shots[key].voiceId]).filter(Boolean);
+          const snapshot = { ...version, plan: media.plan, facts: draft.facts, references: draft.references, structure: draft.structure, director: draft.director,
+            audioSource: 'macOS 本地合成配音', assets: Object.fromEntries(keys.map(id => [id, media.assets[id]])) };
+          await render({ version: snapshot, directory: path, draftCache: cache,
+            assetPath: asset => join(cache, asset.id + asset.ext) });
+          await writeFile(join(path, 'manifest.json'), JSON.stringify(snapshot, null, 2));
+          await mark(version.id, 'ready');
+        } catch (error) { await mark(version.id, 'failed', error.message || '草稿渲染未完成。'); }
+      }
+    })().catch(error => console.error('quick video draft:', error.message)).finally(() => active.delete(taskId));
+    return { draftId: queued.draft.id, versions: queued.versions };
+  }
+  async function getFile(taskId, section, id, name) {
+    if (!validId(id)) throw new DiscoveryError(404, '文件不存在。');
+    const p = await load(taskId);
+    if (section === 'assets') {
+      const asset = [...p.assets,...(p.libtvMedia||[])].find(file => file.id === id);
+      if (asset) return { path: assetPath(taskId, asset), mime: asset.mime };
+    }
+    if (section === 'versions' && p.versions.some(item => item.id === id && item.status === 'ready')) {
+      const mime = { 'final.mp4': 'video/mp4', 'captions.srt': 'text/plain; charset=utf-8',
+        'manifest.json': 'application/json; charset=utf-8' };
+      if (Object.hasOwn(mime, name)) return { path: join(directory, taskId, section, id, name), mime: mime[name] };
+    }
+    throw new DiscoveryError(404, '文件不存在或尚未完成。');
+  }
+  const retrieving=new Set();
+  async function libtvAction(taskId,product,input){
+    if(input?.action==='mix'){
+      if(active.size)throw new DiscoveryError(409,'已有视频在制作中。');
+      active.add(taskId);
+      try{
+        const selection=assembleHybrid(await summary(taskId,null,product),input);
+        const version={id:randomUUID(),variant:'A',kind:'libtv',status:'running',createdAt:date(),title:selection.plan.title};
+        await modify(taskId,p=>{p.versions.unshift(version);});
+        const mark=(status,error='')=>modify(taskId,p=>{
+          Object.assign(p.versions.find(v=>v.id===version.id),{status,error,finishedAt:date()});
+        });
+        void renderHybrid({selection,version,speech,directory:join(directory,taskId,'versions',version.id),path:a=>assetPath(taskId,a)})
+          .then(()=>mark('ready'),error=>{
+            console.error('LibTV hybrid render:',error.message?.slice(-650));
+            return mark('failed',error.message?.startsWith('Command failed')?'混剪编码失败，请检查素材格式。':error.message?.slice(0,180));
+          }).catch(e=>console.error('版本记录未更新',e.message)).finally(()=>active.delete(taskId));
+        return {version};
+      }catch(error){active.delete(taskId);throw error;}
+    }
+    if(['sync','crop'].includes(input?.action)){
+      if(retrieving.has(taskId))throw new DiscoveryError(409,'请等待当前素材处理完成。');
+      retrieving.add(taskId);
+      try{
+        await mkdir(join(directory,taskId,'assets'),{recursive:true,mode:0o700});
+        return await collectLibTV({state:await summary(taskId,null,product),input,
+          productId:String(product.sourceProductId||product.buyinEvidence?.productId||''),
+          path:a=>assetPath(taskId,a),commit:entries=>modify(taskId,p=>{
+            p.libtvMedia=[...entries,...(p.libtvMedia||[])];
+          })});
+      }finally{retrieving.delete(taskId);}
+    }
+    return libtv(taskId,input,{
+      load:()=>summary(taskId,null,product),
+      path:asset=>assetPath(taskId,asset),
+      remember:project=>modify(taskId,p=>{
+        p.libtvDrafts=[project,...(p.libtvDrafts||[]).filter(d=>d.uuid!==project.uuid)].slice(0,30);
+      })
+    });
+  }
+  return { libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
+}
+
+export async function streamVideoFile(request, response, file) {
+  const { size } = await stat(file.path);
+  const headers = { 'Content-Type': file.mime, 'Cache-Control': 'private, no-cache', 'Accept-Ranges': 'bytes' };
+  let start = 0, end = size - 1;
+  const range = request.headers.range;
+  if (range) {
+    const match = range.match(/^bytes=(\d*)-(\d*)$/);
+    if (match?.[1]) { start = Number(match[1]); end = match[2] ? Math.min(Number(match[2]), end) : end; }
+    else if (match?.[2]) start = Math.max(0, size - Number(match[2]));
+    else start = size;
+    if (start >= size || end < start) {
+      response.writeHead(416, { 'Content-Range': 'bytes */' + size });
+      response.end();
+      return;
+    }
+    headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+  }
+  headers['Content-Length'] = end + 1 - start;
+  response.writeHead(range ? 206 : 200, headers);
+  if (request.method === 'HEAD') response.end();
+  else await pipeline(createReadStream(file.path, { start, end }), response).catch(() => response.destroy());
+}

@@ -142,13 +142,16 @@ export async function searchLibrary(keyword, imagesOnly = false) {
         /^\d{6,}$/.test(url.searchParams.get('product_id') || url.searchParams.get('id') || ''));
       const productId = link?.searchParams.get('product_id') || link?.searchParams.get('id') ||
         card.querySelector('[data-product-id]')?.dataset.productId || card.dataset.productId || '';
+      const promoting=[...card.querySelectorAll('a[href]')].map(a=>new URL(a.href)).find(u=>
+        u.origin===location.origin&&u.pathname==='/dashboard/merch-picking-library/merch-promoting');
+      const commodityId=promoting?.searchParams.get('commodity_id')||card.dataset.commodityId||'';
       if (link) {
         const key = link.searchParams.has('product_id') ? 'product_id' : 'id';
         link.search = new URLSearchParams({ [key]: productId });
         link.hash = '';
       }
       cards.push({ imageRoot, data: {
-        productId, title, shop, shopScore: score ? Number(score[2]) : null,
+        productId, commodityId, title, shop, shopScore: score ? Number(score[2]) : null,
         price: numeric(/到手价\s*[¥￥]?\s*(\d+(?:\.\d+)?)/),
         monthly: details.match(/月销\s*([\d,，]+(?:\s*\.\s*\d+)?\s*[万千亿]?\+?)/)?.[1]?.replace(/\s+/g, '') || '',
         pageCommission: numeric(/(?:^|\s)(?:双)?佣金\s*(\d+(?:\.\d+)?)\s*%/),
