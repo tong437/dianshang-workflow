@@ -78,6 +78,8 @@ let buyinActiveRunId = '';
 let buyinTimer;
 let buyinRefreshing = false;
 let buyinRequestError = '';
+let buyinSelectionError = '';
+let buyinSelecting = false;
 let buyinImageNote = '';
 let buyinResultVersion = 0;
 let workspaceRevision = null;
@@ -106,7 +108,10 @@ let wechatBusy = false;
 let wechatError = '';
 let catalogError = '';
 let catalogHistory = null;
-const sourceForm = {};
+let sourceForm = { kind: 'rank' };
+let pickerConditions = {};
+const isWechat = () => selectionPlatform === '视频号';
+const pickerBusy = () => isWechat() ? wechatBusy : buyinActive();
 const buyinLocalLogKey = 'affiliate-workbench.buyin-unsynced';
 const discoveryByTask = new Map();
 const trafficSelection = new Map();
@@ -925,9 +930,65 @@ document.addEventListener('click', event => {
       else void executeSource(query, {}, { force: true, preview: true });
       break;
     }
+    case 'picker-source':
+      savePickerDraft(button.form);
+      if (isWechat()) wechatPlan.mode = value;
+      else sourceForm.kind = value;
+      render();
+      break;
+    case 'picker-reset':
+      document.querySelector('#picker-conditions').innerHTML = selectionFields({}, isWechat());
+      savePickerDraft(document.querySelector('[data-form="picker"]'));
+      break;
     case 'catalog-saved': {
       const saved = availableStrategies().find(item => item.name === id);
-      if (saved && !buyinActive()) void executeSource(saved.input.query, saved.input.conditions);
+      if (!saved) break;
+      const { query, conditions } = saved.input;
+      if (isWechat()) {
+        Object.assign(wechatPlan, conditions, query, { mode: query.category ? 'category' : 'keyword' });
+      } else {
+        sourceForm = { ...query };
+        pickerConditions = conditions;
+      }
+      render();
+      notify('已填入策略，确认条件后点击开始选品');
+      break;
+    }
+    case 'picker-log':
+      showDialog('任务日志', '<div class="picker-log">'+(isWechat() ? renderWechatLog() : renderBuyinLog())+'</div>');
+      break;
+    case 'picker-manage': manageStrategies(); break;
+    case 'picker-rename': strategyDialog(id); break;
+    case 'picker-delete':
+      showDialog('删除策略', `<form data-form="strategy-change" data-id="${html(id)}"><p class="dialog-body">确认删除「${html(id)}」？商品和任务将保留。</p>
+        <div class="dialog-actions"><button class="button secondary" type="button" data-action="picker-manage">取消</button><button class="button primary" value="delete">确认删除</button></div><p class="form-error" hidden></p></form>`);
+      break;
+    case 'picker-import':
+      button.closest('details').open = false;
+      showDialog('导入百应商品', `<form class="dialog-body fields" data-form="picker-json">
+        <label class="field">百应商品响应 JSON<input type="file" name="snapshot" accept=".json,application/json" required></label>
+        <p>使用当前筛选条件，前三名自动入池。</p><p class="form-error" hidden></p><button class="button primary">导入并筛选</button></form>`);
+      break;
+    case 'pick-detail': {
+      const item = currentRanking()?.candidates[Number(value)];
+      if (item) showDialog('商品与评分明细', `<div class="dialog-body fields"><strong>${html(item.title)} · ${item.score} 分</strong>
+        ${buyinCardEvidence(item)}<p>${html(item.base.join(' · '))}</p>
+        ${item.breakdown ? `<p>${html(Object.entries(item.breakdown).map(([k,v]) => k+' '+Number(v.toFixed(2))).join(' · '))}</p>` : ''}
+        ${item.strategy ? renderBuyinStrategy(item.strategy) : ''}${href(item.url,'查看原商品')}</div>`);
+      break;
+    }
+    case 'picker-single': {
+      const item = currentRanking()?.candidates[Number(value)];
+      if (item) {
+        manualAdd([item]);
+        const cell = button.closest('td');
+        cell.parentElement.querySelector('input')?.remove();
+        cell.innerHTML = badge('已入池','green');
+        const results = document.querySelector('#buyin-recommendations');
+        const count = results.querySelector('.pick-stats span:last-child b');
+        count.textContent = Number(count.textContent) + 1;
+        if (!results.querySelector('[name=selected]')) results.querySelector('button[type=submit]')?.remove();
+      }
       break;
     }
     case 'buyin-images': {
@@ -1050,13 +1111,6 @@ document.addEventListener('click', event => {
 
 document.addEventListener('change', event => {
   const sourceFormElement = event.target.form;
-  if (event.target.name === 'kind' && sourceFormElement?.dataset.form === 'buyin-source') {
-    for (const field of sourceFormElement.querySelectorAll('[data-source-kinds]')) {
-      const applicable = field.dataset.sourceKinds.split(' ').includes(event.target.value);
-      field.hidden = !applicable;
-      field.querySelector('select, input').disabled = !applicable;
-    }
-  }
   if (event.target.name === 'assetStage' && sourceFormElement?.dataset.form === 'traffic-plan') {
     const stage = event.target.value;
     for (const field of sourceFormElement.querySelectorAll('[data-traffic-stage]')) {
@@ -1064,11 +1118,6 @@ document.addEventListener('change', event => {
     }
     sourceFormElement.querySelector('[data-traffic-pending]').hidden = stage !== 'pending';
     if (stage !== 'pending') sourceFormElement.querySelector('[data-traffic-pending]').closest('details').open = true;
-  }
-  if (event.target.form?.dataset.form === 'wechat' && event.target.name === 'mode') {
-    Object.assign(wechatPlan, Object.fromEntries(new FormData(event.target.form)));
-    render();
-    return;
   }
   if (event.target.matches('[data-review-select]')) {
     reviewId = event.target.value;
@@ -1115,8 +1164,9 @@ document.addEventListener('input', event => {
     if (add) add.disabled = true;
     return;
   }
-  if (event.target.name && event.target.form?.dataset.form === 'buyin-source') {
-    sourceForm[event.target.name] = event.target.value;
+  if (event.target.form?.dataset.form === 'picker') {
+    savePickerDraft(event.target.form);
+    return;
   }
   if (event.target.name !== 'search') return;
   filters.query = event.target.value;
@@ -1265,19 +1315,29 @@ document.addEventListener('submit', async event => {
     }
     if (kind === 'product') submitProduct(data, id);
     if (kind === 'csv') await submitCsv(data);
-    if (kind === 'buyin') await startBuyin(data, submit?.value === 'import');
-    if (kind === 'buyin-source') await submitSource(data, submit?.value);
-    if (kind === 'wechat') {
-      const plan = Object.fromEntries(data);
-      if (plan.priceMax && Number(plan.priceMin) > Number(plan.priceMax)) throw new Error('最低价不能高于最高价。');
-      const query = plan.mode === 'category' ? { category: plan.category } : { keyword: plan.keyword.trim() };
-      if (!query.keyword && !query.category) throw new Error('请输入关键词。');
-      Object.assign(wechatPlan, plan);
-      try { localStorage.setItem('wechat-selection-plan', JSON.stringify(wechatPlan)); } catch {}
-      await collectWechat(query, plan, submit?.value === 'refresh');
+    if (kind === 'picker') await runPicker(form, submit?.value);
+    if (kind === 'picker-json') {
+      const target = document.querySelector('[data-form="picker"]');
+      if (!target.reportValidity()) { dialog.close(); return; }
+      for (const [key, val] of new FormData(target)) data.set(key, val);
+      if (!data.has('direction')) data.set('direction', '');
+      await startBuyin(data, true);
+      dialog.close();
+    }
+    if (kind === 'strategy-change') {
+      const name = data.get('name')?.trim();
+      if (submit?.value !== 'delete' && !name) throw new Error('请填写策略名称');
+      if (sourcePresets.some(item => item.name === name)) throw new Error('请使用其他名称，内置策略已占用此名称。');
+      const input = id ? { operation: submit?.value, previous: id, name } :
+        { ...savePickerDraft(document.querySelector('[data-form="picker"]')), name };
+      await localPost('/api/catalog/strategy', input);
+      await refreshCatalog();
+      if (id) manageStrategies();
+      else dialog.close();
+      notify('策略已更新');
     }
     if (kind === 'selection-add') {
-      const batch = form.dataset.platform === '视频号' ? wechatBatch : buyinState?.lastResult;
+      const batch = currentRanking();
       const indexes = new Set(data.getAll('selected'));
       if (!indexes.size) throw new Error('请勾选需要入池的商品。');
       manualAdd(batch.candidates.filter((_, i) => indexes.has(String(i))));
@@ -1485,38 +1545,47 @@ function renderBuyin() {
   const tabs = '<div class="selection-nav"><div class="tabs" aria-label="选品平台">' + platforms.map(name =>
     `<button class="tab ${selectionPlatform === name ? 'active' : ''}" data-action="selection-platform"
       data-value="${name}" aria-pressed="${selectionPlatform === name}">${name}</button>`).join('') + '</div><a class="button secondary small" href="#catalog">查看商品库</a></div>';
-  if (selectionPlatform === '抖音') return tabs + renderDouyin();
   if (selectionPlatform === '小红书') return tabs + sectionTitle('小红书选品', '在小红书选品中心核验后录入候选商品。') +
     '<div class="form-actions"><button class="button primary" data-action="redbook-product">手动录入</button><button class="button secondary" data-action="csv">导入 CSV</button></div>';
-  const plan = wechatPlan;
-  return tabs + sectionTitle('视频号选品', '通过 Edge 已登录的微信小店选品广场读取当前列表，每次最多 48 件。有 ID 的商品自动入库，筛选后前三名自动入池，其余可勾选。') +
-    `<div class="editor-layout buyin-layout"><section class="panel"><div class="panel-head"><div><h2>选品策略</h2><p>按关键词或微信小店类目选品</p></div></div><form data-form="wechat" class="fields buyin-form">
-      <div class="field-grid"><label class="field">选品来源<select name="mode">${options([['keyword','关键词'],['category','选品广场类目']], plan.mode)}</select></label>
-      ${plan.mode === 'category' ? `<label class="field">微信小店类目<select name="category">${options(wechatCategories, plan.category)}</select></label>`
-        : `<label class="field">搜索关键词<input name="keyword" required maxlength="120" placeholder="例如 收纳盒" value="${html(plan.keyword)}"></label>`}</div>
-      ${selectionFields(plan, true)}
-      <div class="form-actions"><button class="button primary" type="submit" ${wechatBusy ? 'disabled' : ''}>采集并筛选</button>
-      <button class="button secondary" type="submit" value="refresh" ${wechatBusy ? 'disabled' : ''}>仅刷新商品库</button>
-      </div>
-      <p class="form-error" role="alert" ${wechatError ? '' : 'hidden'}>${html(wechatError)}</p>
-    </form></section><div>${renderWechatProgress()}</div></div>${renderBuyinResults(wechatBatch, true)}`;
+  const wx = isWechat();
+  const plan = wx ? wechatPlan : pickerConditions;
+  const disabled = pickerBusy() ? 'disabled' : '';
+  return tabs + `<div class="picker">
+    <div class="pick-line"><h1>${selectionPlatform}选品</h1><div id="shortcuts">${shortcuts()}</div></div>
+    <form class="fields" data-form="picker">
+      <section class="panel pick-box"><h2>① 选择商品来源</h2>${pickerSources(wx)}</section>
+      <section class="panel pick-box">
+        <div class="pick-line"><h2>② 设置筛选条件</h2><button class="name-button" data-action="picker-reset" type="button">恢复默认条件</button></div>
+        <div id="picker-conditions" class="fields">${selectionFields(plan, wx)}</div>
+      </section>
+      <div class="pick-line"><span class="muted-text">前三名自动入池，其余可手动选择</span>
+        <div class="form-actions pick-actions">
+          <button class="button primary" type="submit" value="run" ${disabled}>开始选品</button>
+          ${wx ? '' : '<details class="pick-more"><summary class="button secondary">更多操作 ▾</summary><button type="button" class="button secondary" data-action="picker-import" '+disabled+'>导入百应 JSON</button></details>'}
+          <button class="button secondary" type="submit" value="save" ${disabled}>保存策略</button>
+          <button class="button secondary" type="submit" value="refresh" ${disabled}>仅刷新商品库</button>
+        </div>
+      </div><p class="form-error" role="alert" hidden></p>
+    </form>
+    <div id="buyin-progress">${renderBuyinProgress()}</div>
+    <div id="buyin-recommendations">${renderBuyinResults()}</div></div>`;
 }
 
 function selectionFields(plan, wechat = false) {
-  return `          <label class="field">账号粉丝兴趣或常见场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如：宿舍 通勤 租房"></label>
-          <details class="buyin-thresholds"><summary>基础筛选条件</summary><div class="field-grid">
+  return `<div class="pick-grid">
             ${numberField('priceMin', '最低到手价（元）', plan.priceMin ?? 5, { min: 0, step: '0.01' })}
             ${numberField('priceMax', '最高到手价（元）', plan.priceMax ?? 100, { min: 0, step: '0.01' })}
             ${numberField('minMonthly', '最低月销', plan.minMonthly ?? 100, { min: 0, step: '1' })}
             ${numberField('minCommission', '最低页面佣金（%）', plan.minCommission ?? 5, { min: 0, max: 100, step: '0.01' })}
             ${numberField('minShopScore', wechat ? '最低店铺分（5 分制）' : '最低店铺分（100 分制）', plan.minShopScore ?? (wechat ? 4.25 : 85), { min: 0, max: wechat ? 5 : 100, step: wechat ? '0.01' : '1' })}
-          </div></details>
+          </div><div class="field-grid">
+          <label class="field">目标受众或场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如 宿舍 通勤 租房"></label>
           <label class="field">AI 视频制作可行性<select name="productionFilter">
             <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
             <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
             <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
-          </select></label>
-          <details class="buyin-thresholds"><summary>综合评分权重</summary><div class="field-grid">
+          </select></label></div>
+          <details class="buyin-thresholds"><summary>高级设置 · 综合评分权重</summary><div class="field-grid">
             ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
@@ -1531,11 +1600,8 @@ function manualAdd(cards) {
   persist(`已加入选品池 ${result.added} 件`);
 }
 
-function renderWechatProgress() {
-  return `<div class="buyin-progress-stack"><section class="panel">
-    <div class="panel-head"><div><h2>任务进度</h2><p role="status">${html(wechatProgress)}</p></div></div></section>
-    <section class="panel"><div class="panel-head"><div><h2>任务日志</h2><p>${wechatLog.length} 条记录</p></div></div>
-    ${wechatLog.length ? '' : '<p class="panel-note">还没有任务记录。</p>'}
+function renderWechatLog() {
+  return `<div><section>${wechatLog.length ? '' : '<p class="panel-note">还没有任务记录。</p>'}
     <ol class="buyin-log">${wechatLog.map(item => `<li><div class="buyin-log-head"><strong>${html(item.name)}</strong>
       ${badge(item.status, item.status === '任务完成' ? 'green' : 'amber')}</div>
       <time>${runDate.format(new Date(item.date))}</time><p>${html(item.detail)}</p></li>`).join('')}</ol></section></div>`;
@@ -1583,30 +1649,6 @@ async function collectWechat(query, conditions, preview = false) {
   }
 }
 
-function renderDouyin() {
-  const plan = buyinState?.job?.plan || {};
-  return sectionTitle('百应自动选品', '使用 Edge 中已登录的百应选品广场，保留榜单、类目和关键词搜索。筛选后前三名自动入池，其余可勾选。') + `
-    ${renderSourceForm()}
-    <div class="editor-layout buyin-layout">
-      <section class="panel">
-        <div class="panel-head"><div><h2>选品策略</h2><p>后台搜索或导入后应用同一套筛选条件</p></div></div>
-        <form data-form="buyin" class="buyin-form fields">
-          <label class="field">选品方向<input name="direction" list="buyin-directions" maxlength="120" value="${html(plan.direction || '')}" placeholder="后台搜索填关键词，导入混合批次可留空"></label>
-          <datalist id="buyin-directions">${options(['家居日用', '个护家清', '食品饮料', '宠物用品', '户外用品'])}</datalist>
-          ${selectionFields(plan)}
-          <label class="field">百应商品响应 JSON（可选）<input type="file" name="snapshot" accept=".json,application/json"></label>
-          <p class="form-error" role="alert" hidden></p>
-          <div class="form-actions">
-            <button class="button primary" type="submit" value="start" ${buyinActive() ? 'disabled' : ''}>开始后台选品</button>
-            <button class="button secondary" type="submit" value="import" ${buyinActive() ? 'disabled' : ''}>导入并筛选</button>
-          </div>
-        </form>
-      </section>
-      <div id="buyin-progress">${renderBuyinProgress()}</div>
-    </div>
-    <div id="buyin-recommendations">${renderBuyinResults()}</div>`;
-}
-
 const sourceLabels = [['rank', '联盟榜单'], ['category', '选品广场类目'], ['hot', '热点趋势'], ['peer', '同行跟选']];
 const sourcePresets = [
   { name: '爆款跟进', input: { query: { kind: 'rank', board: '爆款榜', category: '全部', subcategory: '', period: '近7日', genre: '短视频' },
@@ -1615,44 +1657,90 @@ const sourcePresets = [
     conditions: { productionFilter: 'ready_or_material', minShopScore: 85, minMonthly: 100 } } }
 ];
 
-function availableStrategies() {
-  return [...new Map([...sourcePresets, ...(catalogState.strategies || [])].map(item => [item.name, item])).values()];
+function currentRanking() {
+  return isWechat() ? wechatBatch : (buyinSelecting || buyinSelectionError) ? null : buyinState?.lastResult;
 }
 
-function renderSourceForm() {
-  const kind = sourceForm.kind || 'rank';
-  function field(name, label, kinds, control) {
-    const hidden = kinds.length > 0 && !kinds.includes(kind);
-    return `<label class="field"${kinds.length ? ` data-source-kinds="${kinds.join(' ')}"` : ''}${hidden ? ' hidden' : ''}>
-      ${label}${control(name, hidden ? ' disabled' : '')}</label>`;
+function customStrategies() {
+  return (catalogState.strategies || []).filter(item => (item.input.query.kind === 'wechat') === isWechat());
+}
+
+function availableStrategies() {
+  return [...new Map([...(isWechat() ? [] : sourcePresets), ...customStrategies()].map(item => [item.name, item])).values()];
+}
+
+function shortcuts() {
+  return `<span>快捷策略</span>${availableStrategies().map(item =>
+    `<button class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}">${html(item.name)}</button>`).join('')}
+    <button class="name-button" data-action="picker-manage">管理策略</button>`;
+}
+
+function strategyDialog(previous = '') {
+  showDialog(previous ? '重命名策略' : '保存策略', `<form data-form="strategy-change" data-id="${html(previous)}" class="dialog-body fields">
+    <label class="field">策略名称<input name="name" value="${html(previous)}" required maxlength="45"></label>
+    <p class="form-error" hidden></p><button class="button primary" value="${previous ? 'rename' : 'save'}">保存</button></form>`);
+}
+
+function manageStrategies() {
+  showDialog('管理自定义策略', `<div class="dialog-body fields">${customStrategies().map(item =>
+    `<div class="pick-line"><strong>${html(item.name)}</strong><div>
+      <button class="button secondary small" data-action="picker-rename" data-id="${html(item.name)}">重命名</button>
+      <button class="button secondary small" data-action="picker-delete" data-id="${html(item.name)}">删除</button></div></div>`).join('') || '暂无自定义策略。选择商品来源并设置条件后，可点击「保存策略」。'}</div>`);
+}
+
+function pickerSources(wx) {
+  const draft = wx ? wechatPlan : sourceForm;
+  const kind = wx ? draft.mode : draft.kind;
+  const entries = wx ? [['category','选品广场类目'],['keyword','关键词搜索']] : [...sourceLabels,['keyword','关键词搜索']];
+  function select(key, label, values, fallback) {
+    return `<label class="field">${label}<select name="${key}">${options(values, draft[key] || fallback)}</select></label>`;
   }
-  const select = (name, label, values, preset, kinds = []) => field(name, label, kinds, (key, disabled) =>
-    `<select name="${key}"${disabled}>${options(values, sourceForm[key] || preset)}</select>`);
-  return `<section class="panel">
-    <div class="panel-head"><div><h2>百应发现入口</h2><p>沿用下方选品条件。运行策略前会刷新过期来源。</p></div>
-    </div>
-    <form data-form="buyin-source" class="buyin-form fields">
-      <div class="buyin-query-list">${availableStrategies().map(item =>
-        `<button type="button" class="button secondary small" data-action="catalog-saved" data-id="${html(item.name)}"
-        ${buyinActive() ? 'disabled' : ''}>${html(item.name)}</button>`).join('')}</div>
-      <div class="field-grid">
-        ${select('kind', '发现入口', sourceLabels, 'rank')}
-        ${select('category', '百应主类目', sourceCategories, '全部', ['rank', 'category', 'hot'])}
-        ${select('board', '榜单类型', sourceBoards, '爆款榜', ['rank'])}
-        ${select('period', '榜单时间', sourcePeriods, '近7日', ['rank'])}
-        ${select('genre', '带货体裁', sourceGenres, '短视频', ['rank'])}
-        ${field('subcategory', '下级类目（选填）', ['category'], (name, disabled) =>
-          `<input name="${name}" maxlength="24" value="${html(sourceForm[name])}"${disabled}>`)}
-      </div>
-      <label class="field">策略名称（保存时填写）<input name="name" maxlength="45" value="${html(sourceForm.name)}"></label>
-      <p class="form-error" role="alert" hidden></p>
-      <div class="form-actions">
-        <button type="submit" class="button primary" value="run" ${buyinActive() ? 'disabled' : ''}>运行当前策略</button>
-        <button type="submit" class="button secondary" value="refresh" ${buyinActive() ? 'disabled' : ''}>仅刷新商品库</button>
-        <button type="submit" class="button secondary" value="save">保存策略</button>
-      </div>
-    </form>
-  </section>`;
+  let fields = '';
+  if (kind === 'keyword') {
+    const key = wx ? 'keyword' : 'direction';
+    fields = `<label class="field">搜索关键词<input name="${key}" maxlength="120" value="${html(draft[key])}" list="buyin-directions" placeholder="例如 收纳盒"></label>
+      <datalist id="buyin-directions">${options(['家居日用','个护家清','食品饮料','宠物用品','户外用品'])}</datalist>`;
+  } else if (kind === 'peer') fields = '<span class="muted-text">从百应已关注的同行中发现商品。</span>';
+  else {
+    fields = select('category', wx ? '微信小店类目' : '百应主类目', wx ? wechatCategories : kind === 'category' ? sourceCategories.filter(name => name !== '全部') : sourceCategories, '全部');
+    if (kind === 'rank') fields += select('board','榜单类型',sourceBoards,'爆款榜') +
+      select('period','榜单时间',sourcePeriods,'近7日') + select('genre','带货体裁',sourceGenres,'短视频');
+    if (!wx && kind === 'category') fields += `<label class="field">类目内关键词（选填）<input name="keyword" maxlength="60" value="${html(draft.keyword)}" placeholder="例如 厨房油污清洁剂"></label>
+      <details ${draft.subcategory ? 'open' : ''}><summary>限定百应下级类目（可选）</summary>
+        <label class="field">下级类目<input name="subcategory" maxlength="24" value="${html(draft.subcategory)}" placeholder="填写百应菜单中的完整类目名"></label></details>`;
+  }
+  return `<div class="pick-tabs">${entries.map(([key,label]) => `<button type="button" class="tab" aria-pressed="${key === kind}" data-action="picker-source" data-value="${key}">${label}</button>`).join('')}</div>
+    <div class="pick-grid" data-query>${fields}</div>`;
+}
+
+function savePickerDraft(form) {
+  const wx = isWechat();
+  const conditions = Object.fromEntries(new FormData(form));
+  const query = { kind: wx ? 'wechat' : sourceForm.kind };
+  for (const field of form.querySelectorAll('[data-query] [name]')) {
+    query[field.name] = field.value.trim();
+    delete conditions[field.name];
+  }
+  if (wx) Object.assign(wechatPlan, conditions, query);
+  else {
+    Object.assign(sourceForm, query);
+    pickerConditions = conditions;
+  }
+  return { query, conditions };
+}
+
+async function runPicker(form, operation) {
+  const { query, conditions } = savePickerDraft(form);
+  if (pickerBusy()) throw new Error('请等待当前任务完成。');
+  if (conditions.priceMax && Number(conditions.priceMin) > Number(conditions.priceMax)) throw new Error('最低价不能高于最高价。');
+  if (query.direction === '' || (isWechat() && query.keyword === '')) throw new Error('请输入搜索关键词。');
+  if (operation === 'save') return strategyDialog();
+  const preview = operation === 'refresh';
+  if (isWechat()) {
+    try { localStorage.setItem('wechat-selection-plan', JSON.stringify(wechatPlan)); } catch {}
+    await collectWechat(query, conditions, preview);
+  } else if (query.kind === 'keyword') await startBuyin(new FormData(form), false, preview);
+  else await executeSource(query, conditions, { force: preview, preview });
 }
 
 function renderCatalog() {
@@ -1710,13 +1798,8 @@ async function refreshCatalog() {
     catalogState = await response.json();
     if (currentPage() === 'catalog') render();
     if (currentPage() === 'buyin') {
-      const form = document.querySelector('[data-form="buyin-source"]');
-      const list = form?.querySelector('.buyin-query-list');
-      if (list) {
-        const htmlForm = document.createElement('template');
-        htmlForm.innerHTML = renderSourceForm();
-        list.innerHTML = htmlForm.content.querySelector('.buyin-query-list').innerHTML;
-      }
+      const list = document.querySelector('#shortcuts');
+      if (list) list.innerHTML = shortcuts();
     }
   } catch (error) {
     catalogError = error.message;
@@ -1733,30 +1816,20 @@ async function showCatalogHistory(product) {
   } catch (error) { notify(error.message); }
 }
 
-async function submitSource(data, operation) {
-  const { name, ...query } = Object.fromEntries(data);
-  Object.assign(sourceForm, { ...query, name });
-  const conditions = Object.fromEntries(new FormData(document.querySelector('[data-form="buyin"]')));
-  delete conditions.snapshot;
-  if (operation === 'save') {
-    await localPost('/api/catalog/strategy', { name, query, conditions });
-    await refreshCatalog();
-    notify('策略已保存');
-    return;
-  }
-  await executeSource(query, conditions, { force: operation === 'refresh', preview: operation === 'refresh' });
-}
-
 async function executeSource(query, conditions, { force = false, preview = false } = {}) {
   if (buyinActive()) return;
   buyinBrowserProgress = '正在核对来源数据';
   catalogError = '';
+  buyinRequestError = '';
+  buyinSelectionError = '';
+  buyinSelecting = !preview;
   buyinImageNote = '';
-  updateBuyinPanels(false);
+  updateBuyinPanels(true);
   const id = crypto.randomUUID();
   let label = '';
   try {
     const source = await localPost('/api/catalog/plan', { query });
+    if (query.keyword && source.query.keyword !== query.keyword) throw new Error('请重启工作台服务以启用类目内搜索。');
     label = source.label;
     const direction = preview ? '刷新商品库 · ' + label : label;
     buyinActiveRunId = id;
@@ -1779,18 +1852,20 @@ async function executeSource(query, conditions, { force = false, preview = false
       notify(`筛选完成 · 推荐 ${accepted.lastResult.candidates.length} 件 · 新入池 ${counts?.added || 0} 件`);
     } else {
       buyinState = { ...buyinState, history: accepted.history };
-      notify(`商品库已刷新 · ${accepted.sourceResult.total} 件`);
+      buyinImageNote = `商品库已刷新 · ${accepted.sourceResult.total} 件`;
+      notify(buyinImageNote);
     }
   } catch (error) {
     if (label) await recordBuyinAttempt({
       id, direction: preview ? '刷新商品库 · ' + label : label, state: 'failed', error: error.message
     });
     catalogError = error.message;
-    buyinImageNote = error.message;
+    buyinSelectionError = error.message;
     notify(error.message);
   } finally {
     buyinBrowserProgress = '';
     buyinActiveRunId = '';
+    buyinSelecting = false;
     updateBuyinPanels(true);
     await refreshCatalog();
   }
@@ -1801,19 +1876,26 @@ function buyinActive() {
 }
 
 function renderBuyinProgress() {
-  const markup = renderBuyinCurrentRun();
+  const wx = isWechat();
+  const busy = pickerBusy();
+  const job = buyinState?.job;
+  const message = wx ? wechatProgress : buyinBrowserProgress || buyinSelectionError || buyinRequestError || buyinImageNote ||
+    job?.error || (job?.state === 'running' ? '后台搜索中' : currentRanking() ? '任务完成' : '等待启动任务');
+  const failed = wx ? wechatError : buyinSelectionError || buyinRequestError || job?.state === 'failed';
+  return `<section class="panel pick-line pick-progress">
+    <strong>任务进度</strong><progress aria-label="任务进度" max="1" ${busy ? '' : 'value="'+(failed || !currentRanking() ? 0 : 1)+'"'}></progress>
+    <span role="status">${html(message)}</span><button class="name-button" data-action="picker-log">任务日志</button>
+    ${!wx && job?.state === 'awaiting_login' ? renderBuyinCurrentRun() : ''}</section>`;
+}
+
+function renderBuyinLog() {
   const log = new Map(readBuyinLocalLog().map(item => [item.id, item]));
   for (const item of buyinState?.history || []) {
     if (item.state !== 'started' || !log.has(item.id)) log.set(item.id, item);
   }
   const timestamp = item => item.startedAt || item.finishedAt || '';
   const items = [...log.values()].sort((a, b) => timestamp(b).localeCompare(timestamp(a)));
-  return `<div class="buyin-progress-stack">
-    ${buyinRequestError ? `<p class="panel-note" role="status">${html(buyinRequestError)}</p>` : ''}
-    ${buyinImageNote ? `<p class="panel-note" role="status">${html(buyinImageNote)}</p>` : ''}
-    ${markup}
-    <section class="panel">
-      <div class="panel-head"><div><h2>任务日志</h2><p>${items.length} 条记录</p></div></div>
+  return `<div><section>
       ${items.length ? `<ol class="buyin-log">${items.map(item => {
         const dateLabel = timestamp(item) ? runDate.format(new Date(timestamp(item))) : '';
         const status = item.state === 'started'
@@ -1876,39 +1958,36 @@ function buyinCardEvidence(item) {
   return `<dl class="buyin-facts">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)}</dd></div>`).join('')}</dl>`;
 }
 
-function renderBuyinResults(batch, wechat = false) {
-  const result = wechat ? batch : buyinState?.lastResult;
+function renderBuyinResults() {
+  const result = currentRanking();
   if (!result) return '';
-  const { summary, candidates, searches = [] } = result;
-  const images = result.observations.filter(item => item.imageUrl).length;
-  const canSupplement = !wechat && result.observations.some(item => item.keyword && !item.imageUrl);
-  return `<section class="panel buyin-results">
-    <div class="panel-head"><div><h2>最近一次推荐</h2><p>${html(result.scope || result.source)} · 读取 ${result.total ?? summary.unique} 件 · 基础通过 ${summary.passed + summary.productionExcluded} 件 · 推荐 ${result.candidates.length} 件 · 主图 ${images}/${result.observations.length} 张</p></div>
-      <div class="form-actions">${canSupplement ? `<button class="button secondary small" data-action="buyin-images" ${buyinActive() ? 'disabled' : ''}>补主图</button>` : ''}
-      <a class="button secondary small" href="#products">查看选品池</a></div></div>
-    <div class="buyin-query-list">${searches.map(item => badge(`${item.keyword} · ${item.state === 'failed' ? '读取未确认' : `${item.count} 件${item.scope ? `（${item.scope}）` : item.hasMore ? '（首批）' : ''}`}`, item.state === 'failed' ? 'amber' : 'muted')).join('')}</div>
-    ${searches.filter(item => item.error).map(item => `<p class="panel-note">${html(item.keyword)} · ${html(item.error)}</p>`).join('')}
-    ${summary.productionExcluded ? `<p class="panel-note">${summary.productionExcluded} 件通过基础筛选，但未达到所选 AI 视频制作条件。</p>` : ''}
-    ${!candidates.length ? '<p class="panel-note">本轮没有通过全部选品条件的商品。</p>' : ''}
-    <p class="panel-note">默认优先推荐现有素材可做的商品，同档按综合分排序。前三名自动入池，已移出的商品可手动加回。</p>
-    <form data-form="selection-add" data-platform="${wechat ? '视频号' : '抖音'}">
-    ${candidates.map((item, index) => {
-      const existing = findPoolProduct(state.products, item);
-      return `<article class="buyin-recommendation">
-      <div class="selection-rank"><strong>第 ${index + 1} 名</strong>
-      ${existing && !existing.outOfPool ? badge('已入池', 'green') :
-        `<label><input type="checkbox" name="selected" value="${index}"> ${existing ? '重新入池' : '选择入池'}</label>`}</div>
-      <div class="buyin-result-title">${item.imageUrl ? productPhoto({ buyinEvidence: item }) : ''}<h3>${html(item.title)}</h3>${badge(`推荐分 ${item.score}`,'blue')}</div>
-      ${buyinCardEvidence(item)}
-      <p>${html(item.base.join(' · '))}</p>
-      ${item.strategy ? renderBuyinStrategy(item.strategy) :
-        item.extras.length ? `<p class="muted-text">附加判断 · ${html(item.extras.join(' · '))}</p>` : ''}
-      ${productLink(item)}
-    </article>`;
-    }).join('')}
-    ${candidates.length ? '<div class="selection-submit"><p class="form-error" role="alert" hidden></p><button class="button primary" type="submit">勾选加入选品池</button></div>' : ''}
-    </form>
-  </section>`;
+  const { candidates, summary, searches = [] } = result;
+  const canSupplement = !isWechat() && result.observations.some(item => item.keyword && !item.imageUrl);
+  const inPool = candidates.map(item => findPoolProduct(state.products, item)).map(product => product && !product.outOfPool);
+  const stats = [['采集',result.total ?? result.observations.length],['基础通过',summary.passed + (summary.productionExcluded || 0)],
+    ['制作通过',candidates.length],['当前在池',inPool.filter(Boolean).length]];
+  return `<section class="panel pick-box">
+    <div class="pick-line"><h2>③ 选品结果</h2><span class="muted-text">最近一次筛选 · ${html(result.scope || result.source)}</span>
+      <a href="#products" class="name-button">查看选品池</a></div>
+    <div class="pick-stats">${stats.map(([label,n]) => `<span>${label} <b>${n}</b> 件</span>`).join('')}</div>
+    ${searches.filter(row => row.error).map(row => `<p>${html(row.keyword)} · ${html(row.error)}</p>`).join('')}
+    <form data-form="selection-add">
+      <div class="pick-line"><small>默认优先按制作可行性分档，同档按综合分排序。点击商品查看评分和视频方案。</small>
+      <div class="form-actions">${canSupplement ? '<button type="button" class="button secondary small" data-action="buyin-images">补主图</button>' : ''}
+      ${inPool.some(value => !value) ? '<button class="button primary small" type="submit">批量加入选品池</button>' : ''}</div></div>
+      <p class="form-error" hidden></p>
+      ${candidates.length ? `<div class="table-scroll"><table class="pick-table">
+        <thead><tr><th>排名</th><th>商品</th><th>到手价</th><th>月销</th><th>佣金率</th><th>预计佣金</th><th>综合分</th><th>操作</th></tr></thead>
+        <tbody>${candidates.map((item,i) => {
+          const rate = item.pageCommission ?? item.leaderCommission;
+          return `<tr><td>${inPool[i] ? '' : `<input type="checkbox" aria-label="选择第${i+1}名" name="selected" value="${i}">`} ${i+1}</td>
+            <td><button type="button" class="name-button table-product" data-action="pick-detail" data-value="${i}">
+            ${productPhoto({buyinEvidence:item})}<span>${html(item.title)}<small>${html(item.shop)}</small></span></button></td>
+            <td>${money(item.price)}</td><td>${html(item.monthly)}</td><td>${rate == null ? '—' : rate+'%'}</td>
+            <td>${item.estimatedCommission == null ? '—' : money(item.estimatedCommission)}</td><td>${badge(item.score+' 分','blue')}</td>
+            <td>${inPool[i] ? badge('已入池','green') : `<button type="button" class="button secondary small" data-action="picker-single" data-value="${i}">入池</button>`}</td></tr>`;
+        }).join('')}</tbody></table></div>` : '<p>本轮没有通过全部筛选条件的商品。</p>'}
+    </form></section>`;
 }
 
 function renderBuyinStrategy({ production, appeal, replenishment, audience }) {
@@ -1999,7 +2078,7 @@ function buyinBrowserRequest(action, keyword, timeout, query) {
   });
 }
 
-async function startBuyin(data, importing) {
+async function startBuyin(data, importing, preview = false) {
   if (buyinActive()) throw new Error('请等待当前选品任务完成。');
   buyinRequestError = '';
   buyinImageNote = '';
@@ -2010,9 +2089,11 @@ async function startBuyin(data, importing) {
   input.videoEvidence = buyinVideoEvidence();
   input.runId = crypto.randomUUID();
   buyinActiveRunId = input.runId;
-  const attempt = { id: input.runId, direction: input.direction || '混合商品批次', startedAt: new Date().toISOString(), state: 'started' };
+  const attempt = { id: input.runId, direction: preview ? '刷新商品库 · ' + input.direction : input.direction || '混合商品批次', startedAt: new Date().toISOString(), state: 'started' };
   buyinBrowserProgress = importing ? '正在导入商品' : '正在连接 Edge 的百应选品广场';
-  updateBuyinPanels(false);
+  buyinSelecting = !preview;
+  buyinSelectionError = '';
+  updateBuyinPanels(true);
   let resultsChanged = false;
   try {
     await recordBuyinAttempt(attempt);
@@ -2041,7 +2122,13 @@ async function startBuyin(data, importing) {
         stopped = stop;
       }
     }
-    const accepted = await buyinPost('import', input);
+    const accepted = await buyinPost('import', { ...input, preview });
+    if (preview) {
+      saveBuyinLocalLog(attempt, true);
+      buyinState = { ...buyinState, history: accepted.history };
+      buyinImageNote = '商品库已刷新 · ' + accepted.sourceResult.total + ' 件';
+      return;
+    }
     buyinResultVersion++;
     buyinState = { ...buyinState, ...accepted };
     saveBuyinLocalLog(attempt, true);
@@ -2049,12 +2136,14 @@ async function startBuyin(data, importing) {
     resultsChanged = true;
     if (counts) notify(`新增 ${counts.added} 件，更新 ${counts.updated} 件，跳过 ${counts.unchanged} 件`);
   } catch (error) {
+    buyinSelectionError = error.message;
     await recordBuyinAttempt({ ...attempt, state: 'failed', finishedAt: new Date().toISOString(), error: error.message });
     throw error;
   } finally {
     buyinBrowserProgress = '';
     buyinActiveRunId = '';
-    updateBuyinPanels(resultsChanged);
+    buyinSelecting = false;
+    updateBuyinPanels(true);
   }
   if (resultsChanged && !importing) await replenishBuyinImages(buyinState.lastResult);
 }
@@ -2104,11 +2193,12 @@ function applyBuyinResult(result) {
 function updateBuyinPanels(resultsChanged) {
   if (currentPage() === 'catalog') { render(); return; }
   if (currentPage() !== 'buyin') return;
+  if (selectionPlatform !== '抖音') return;
   const progress = document.querySelector('#buyin-progress');
   if (progress) progress.innerHTML = renderBuyinProgress();
   const results = document.querySelector('#buyin-recommendations');
   if (resultsChanged && results) results.innerHTML = renderBuyinResults();
-  for (const button of document.querySelectorAll('[data-form="buyin"] button[type="submit"], [data-form="buyin-source"] button:not([value="save"])')) {
+  for (const button of document.querySelectorAll('[data-form="picker"] button[type="submit"], [data-action="picker-import"]')) {
     button.disabled = buyinActive();
   }
 }

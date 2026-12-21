@@ -214,9 +214,15 @@ export function createBuyinService({
     saveWorkspace: input => catalog.saveWorkspace(input),
     saveStrategy(input) {
       const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 45) : '';
+      if (input?.operation === 'delete') return catalog.changeStrategy(input.previous, '');
       if (!name) throw new DiscoveryError(400, '请为策略填写名称。');
-      const query = sourceQuery(input.query);
-      const { videoEvidence, queries, ...conditions } = planBuyinSearch({ ...input.conditions, direction: sourceLabel(query) });
+      if (input.operation === 'rename') return catalog.changeStrategy(input.previous, name);
+      const kind = input.query?.kind;
+      const query = kind === 'wechat' ? { kind, keyword: input.query.keyword || '', category: input.query.category || '' }
+        : kind === 'keyword' ? { kind, direction: input.query.direction } : sourceQuery(input.query);
+      const direction = kind === 'wechat' ? query.keyword || query.category :
+        kind === 'keyword' ? query.direction : sourceLabel(query);
+      const { videoEvidence, queries, ...conditions } = planBuyinSearch({ ...input.conditions, direction });
       catalog.saveStrategy(name, { query, conditions });
       return { name };
     },
@@ -232,6 +238,9 @@ export function createBuyinService({
       const source = buyinSources[query.kind];
       const label = sourceLabel(query);
       const plan = planBuyinSearch({ ...input.conditions, direction: label });
+      if (!input.reuse && query.keyword && input.batch?.appliedKeyword !== query.keyword) {
+        throw new DiscoveryError(409, '未确认百应类目内搜索词，请重新加载 Edge 扩展后重试。');
+      }
       const previous = input.reuse && catalog.latest(JSON.stringify(query));
       if (input.reuse && !previous) throw new DiscoveryError(409, '请先刷新这个来源。');
       let snapshot;
@@ -304,6 +313,12 @@ export function createBuyinService({
         observations, searches, strategyPlan: plan,
         ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
       };
+      if (input.preview === true) {
+        catalog.capture(result);
+        await record({ ...summarizeResult({ ...result, candidates: [] }),
+          direction: '刷新商品库 · ' + plan.direction, catalogOnly: true });
+        return { sourceResult: { total: observations.length }, history: (await status()).history };
+      }
       active = saveResult(result);
       try {
         await active;

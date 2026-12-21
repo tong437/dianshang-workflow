@@ -86,8 +86,8 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
       ? `页面佣金 ${card.pageCommission}%` : `团长佣金 ${card.leaderCommission}%`,
     card.platform === '视频号' ? card.showcaseStatus : card.canAdd ? '显示可加选品车' : '推广资格待核验'];
     if (card.shopScore != null) base.push(`店铺 ${card.shopScore} 分`);
-    const { score, extras } = scoreProduct(card, plan, strategy, monthly, commission);
-    candidates.push({ ...card, score, base, extras, strategy });
+    const { score, extras, breakdown } = scoreProduct(card, plan, strategy, monthly, commission);
+    candidates.push({ ...card, score, breakdown, base, extras, strategy });
     summary.passed++;
   }
   candidates.sort((a, b) => (plan.demonstrationWeight
@@ -99,26 +99,29 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
 function scoreProduct(card, plan, strategy, monthly, commission) {
   const productionRank = productionOrder[strategy.production.status];
   const extras = [];
-  let bonus = 0;
+  const breakdown = {
+    月销: Math.min(30, Math.log10(monthly + 1) * 7),
+    佣金: Math.min(25, commission * 1.25),
+    店铺: (card.shopScore ?? 0) * (card.platform === '视频号' ? 3 : 0.15)
+  };
   if (plan.demonstrationWeight) {
     extras.push(strategy.production.label);
-    bonus += plan.demonstrationWeight * productionRank / 2;
+    breakdown.制作 = plan.demonstrationWeight * productionRank / 2;
   }
   if (plan.appealWeight && strategy.appeal.score !== null) {
     extras.push(strategy.appeal.label);
-    bonus += plan.appealWeight * strategy.appeal.score;
+    breakdown.吸引力 = plan.appealWeight * strategy.appeal.score;
   }
   if (plan.replenishmentWeight && strategy.replenishment.level === 'high') {
     extras.push(strategy.replenishment.label);
-    bonus += plan.replenishmentWeight;
+    breakdown.复购 = plan.replenishmentWeight;
   }
   if (plan.audienceWeight && strategy.audience.matched) {
     extras.push(strategy.audience.label);
-    bonus += plan.audienceWeight;
+    breakdown.受众 = plan.audienceWeight;
   }
-  const score = Math.round(Math.min(30, Math.log10(monthly + 1) * 7) +
-    Math.min(25, commission * 1.25) + (card.shopScore ?? 0) * (card.platform === '视频号' ? 3 : 0.15) + bonus);
-  return { score, extras };
+  const score = Math.round(Object.values(breakdown).reduce((sum, n) => sum + n, 0));
+  return { score, extras, breakdown };
 }
 
 const defaultPlan = planBuyinSearch({ direction: '商品库' });

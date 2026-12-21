@@ -134,9 +134,16 @@ export function createBuyinCatalog(directory) {
         cards: store.prepare('SELECT payload FROM observation WHERE run = ? ORDER BY rowid').all(row.run)
           .map(item => JSON.parse(item.payload)) };
     },
+    changeStrategy(previous, name) {
+      const store = database();
+      const result = name ? store.prepare('UPDATE OR IGNORE strategy SET name = ? WHERE name = ?').run(name, previous)
+        : store.prepare('DELETE FROM strategy WHERE name = ?').run(previous);
+      if (!result.changes) throw new DiscoveryError(409, '策略不存在或名称已使用。');
+      return { changed: true };
+    },
     saveStrategy(name, input) {
-      database().prepare('INSERT INTO strategy VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET input = excluded.input')
-        .run(name, JSON.stringify(input));
+      const result = database().prepare('INSERT OR IGNORE INTO strategy VALUES (?, ?)').run(name, JSON.stringify(input));
+      if (!result.changes) throw new DiscoveryError(409, '已有同名策略，请换一个名称。');
     },
     workspace() {
       const row = database().prepare('SELECT revision, state FROM workspace WHERE id = 1').get();
