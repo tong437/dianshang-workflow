@@ -1,7 +1,9 @@
+import {inspectProfiles} from './material-profile.js';
+import {compatible} from '../dist/material-choice.js';
 import {assembleHybrid,renderHybrid} from './libtv-mix.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
-import { scan } from './material-scan.js';
+import { scan, previewGroups } from './material-scan.js';
 import { productSource,obtainProductImage,reviewProductImage } from './product-material.js';
 import { sceneConfigured,prepareScenes } from './scene-generation.js';
 import { imageReview } from './asset-review.js';
@@ -64,7 +66,46 @@ export function createVideoProduction({
   function assetPath(taskId, asset) {
     return join(directory, taskId, 'assets', asset.id + asset.ext);
   }
+  const profiling=new Map();
+  async function enrich(taskId){
+    if(vision||process.platform!=='darwin')return;
+    if(profiling.has(taskId))return profiling.get(taskId);
+    const job=(async()=>{
+      const assets=(await load(taskId)).assets;
+      const preview=assets.filter(a=>a.name?.startsWith('百应预览主图')&&a.rights==='preview');
+      const revision=assets.filter(a=>a.kind==='image'&&a.rights==='preview').map(a=>a.id).sort().join(',');
+      const regroup=preview.some(a=>a.groupRevision!==revision||!a.profile?.version);
+      const pending=assets.filter(a=>a.kind==='image'&&a.profile?.version!==1);
+      if(!pending.length&&!regroup)return;
+      const groups=regroup?await previewGroups(assets,a=>assetPath(taskId,a)):new Map();
+      const results=!pending.length?[]:await inspectProfiles(pending.map(a=>assetPath(taskId,a))).catch(()=>[]);
+      await modify(taskId,p=>{
+        for(const a of p.assets){
+          const i=pending.findIndex(row=>row.id===a.id);
+          const group=groups.get(a.id);
+          if(group){
+            a.groupRevision=revision;
+            a.previewDetail=group.detail;
+            a.alternate=group.alternate;
+            if(i<0&&a.originalProfile)a.profile=a.originalProfile;
+          }
+          if(i<0&&!group)continue;
+          if(i>=0)
+          a.profile=results[i]||{version:0,category:'待识别',flags:['识别失败'],words:[],usable:false,model:false};
+          if(a.height>a.width*2.2||a.name?.startsWith('百应图文详情'))Object.assign(a.profile,{usable:false,model:false});
+          if(group){
+            a.originalProfile={...a.profile};
+            if(a.alternate||a.previewDetail)a.profile={...a.profile,usable:false,model:false};
+          }
+          a.category=a.profile.category;
+        }
+      });
+    })().finally(()=>profiling.delete(taskId));
+    profiling.set(taskId,job);
+    return job;
+  }
   async function summary(taskId, brief, product) {
+    await enrich(taskId);
     const p = await load(taskId);
     p.assets=await review(product,p.assets,a=>assetPath(taskId,a));
     p.libtvMedia=(p.libtvMedia||[]).map(a=>({...a,conflict:a.productId&&a.productId!==String(product?.sourceProductId||product?.buyinEvidence?.productId||'')?'关联商品已更换':''}));
@@ -88,7 +129,7 @@ export function createVideoProduction({
     const key=taskId+'/'+source.id;
     if(!scanning.has(key))scanning.set(key,(async()=>{
       const {report,categories}=await scan({product,assets:(await load(taskId)).assets,
-        path:a=>assetPath(taskId,a),upload:(...args)=>upload(taskId,...args),read:readFile,pictures,vision});
+        path:a=>assetPath(taskId,a),upload:(...args)=>upload(taskId,...args),read:readFile,pictures,vision:vision||(process.platform==='darwin'?async()=>[]:undefined)});
       await modify(taskId,p=>{
         for(const asset of p.assets)if(categories.has(asset.id))asset.category=categories.get(asset.id);
         report.revision=source.revision;
@@ -220,6 +261,7 @@ export function createVideoProduction({
     if(planning.has(taskId)) throw new DiscoveryError(409,'该项目正在生成脚本，请稍候。');
     planning.add(taskId);
     try {
+      await enrich(taskId);
       const assets=await review(product,(await load(taskId)).assets,a=>assetPath(taskId,a));
       const scripts=await createScripts(product,assets,input,references,profile,generate);
       const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
@@ -287,6 +329,8 @@ export function createVideoProduction({
               if (voice !== shot.narration && (!evidence || shot.fact && evidence===shot.evidence)) throw new Error(slot.label + '改过商品事实，请更新依据。');
               if (voice !== shot.narration) shot.fact=false;
               const file = plan.textOnly ? {id:'',name:'文字预演'} : assets.find(a => !a.conflict && a.id === edit.pictureId && (a.kind === 'image' || a.kind === 'video' && a.duration >= slot.duration));
+              if(file?.profile&&!file.profile.usable)throw Error('请替换仅供理解或款式未核对的素材。');
+              if(file?.profile&&Object.values(pictures).some(a=>!compatible(a,file)))throw Error('分镜中的颜色或规格不一致，请使用同款图。');
               if(plan.motion&&file?.kind==='video')throw Error('动效模式需要静态图，请切换为原素材合成。');
               if(file?.rights==='preview'){
                 if(!plan.motion||file.productId!==productSource(product)?.id)throw Error('自动获取的主图仅供同商品的动效审片。');

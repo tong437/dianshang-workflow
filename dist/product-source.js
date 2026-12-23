@@ -38,3 +38,24 @@ export async function fetchBuyinDetail(request,target,open=false,onStatus=()=>{}
     throw Error('百应返回的商品标识不一致。');
   return result;
 }
+
+// An inactive Edge tab can finish navigation before the gallery mounts.
+export function galleryPending(message){
+  return /未定位到商品轮播区|未加载出内容|未就绪|尚未读到/.test(message||'')&&
+    !/验证|登录|频繁|下架|不一致/.test(message);
+}
+
+export async function collectBuyinGallery(request,target,onStatus,foreground=false){
+  let resolved=target;
+  if(foreground){
+    const opened=await fetchBuyinDetail(request,target,true,onStatus);
+    resolved={...target,commodityId:opened.commodityId};
+    await new Promise(resolve=>setTimeout(resolve,2500));
+  }
+  const read=()=>fetchBuyinDetail(request,resolved,false,onStatus);
+  try{return await read();}
+  catch(error){
+    if(foreground||!galleryPending(error.message))throw error;
+    return read();
+  }
+}

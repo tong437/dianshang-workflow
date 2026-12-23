@@ -1,3 +1,4 @@
+import {canReference,compatible} from '../dist/material-choice.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { access, mkdtemp, rm } from 'node:fs/promises';
@@ -68,9 +69,10 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
           fail(400,'请确认图片授权、提示词和 4–15 秒的单段设置。');
         const state=await load();
         if(!previewToken || state.storyboard?.previewToken!==previewToken)fail(409,'分镜已更新，请刷新后再试。');
-        selected=ids.map(id=>[...state.assets,...(state.libtvMedia||[])].find(a=>a.id===id&&a.kind==='image'&&!a.conflict&&a.category!=='营销海报'&&
+        selected=ids.map(id=>[...state.assets,...(state.libtvMedia||[])].find(a=>a.id===id&&a.kind==='image'&&!a.conflict&&canReference(a)&&
           ['owned','licensed','preview'].includes(a.rights)&&/^[a-zA-Z0-9_-]{1,80}$/.test(id)&&/^\.(jpg|jpeg|webp|png)$/.test(a.ext)));
         if(selected.some(a=>!a))fail(400,'所选图片已失效或不符合条件，请重新选图。');
+        if(selected.some(a=>selected.some(b=>!compatible(a,b))))fail(400,'参考图颜色或规格不同，请选择同款。');
         hash=createHash('sha256').update(JSON.stringify([previewToken,prompt,seconds,resolution,selected.map(a=>[a.id,a.crop])])).digest('hex');
         const prev=state.libtvDrafts?.find(d=>d.hash===hash&&d.ready);
         if(prev)return {project:prev};
