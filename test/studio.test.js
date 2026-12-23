@@ -44,3 +44,25 @@ test('CreatorHub rejects publish accounts and empty searches',async()=>{
   await assert.rejects(hub.start({account:2,keyword:'测试'}),/采集/);
   await assert.rejects(hub.start({keyword:'  '}),/关键词/);
 });
+
+import {createScripts} from '../server/video-director.js';
+test('six product briefs retain key terms and get distinct local shots without invented claims',async()=>{
+  const hooks=new Set();
+  for(const [name,term,style] of [
+    ['微笑鲨5003强光手电筒','手电筒','B'],['御冬针织帽子触屏手套','针织帽','A'],
+    ['【官方正品】润养手甲香氛护手油','护手油','A'],['驯鹿7号适用于多型号手机壳','手机壳','A'],
+    ['锅底黑垢清洁剂','锅底','B'],['【活动中*拍一发二】老面猫耳朵零食','猫耳朵','A']
+  ]){
+    const p={name},info=ideas(p);
+    assert.ok(info.label.includes(term));
+    assert.doesNotMatch(info.label,/官方正品|拍一发二/);
+    const {concepts}=await createScripts(p,[],{videoStyle:style,seconds:20,productLabel:info.label},[]);
+    const {plan}=concepts[0];
+    hooks.add(plan.shots.hookA.narration);
+    assert.equal(plan.total,20);
+    assert.ok(!Object.values(plan.shots).some(s=>s.fact));
+    assert.doesNotMatch(plan.shots.hookA.narration,/放哪儿合适|整组都包含/);
+  }
+  assert.equal(hooks.size,6);
+  assert.equal(ideas({name:'手机壳'},{label:'自定义'}).label,'自定义');
+});

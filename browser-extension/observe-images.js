@@ -42,7 +42,15 @@ export function mergeObservedImages(cards, batches) {
     const result={...card};
     if(row.imageUrl)Object.assign(result,{imageUrl:row.imageUrl,imageSource:'response'});
     if(same){
-      for(const key of ['commodityId','promotionId','imageUrls'])if(row[key]?.length&&!result[key]?.length)result[key]=row[key];
+      const images=new Set(card.imageUrls||[]);
+      for(const batch of batches){
+        for(const item of batch){
+          if(item.productId!==card.productId)continue;
+          for(const url of item.imageUrls||[])if(images.size<12)images.add(url);
+        }
+      }
+      if(images.size)result.imageUrls=[...images];
+      for(const key of ['commodityId','promotionId'])if(row[key]?.length&&!result[key]?.length)result[key]=row[key];
     }
     return result;
   });

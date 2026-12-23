@@ -1,3 +1,4 @@
+import {chooseBase,compatible,canReference} from './material-choice.js';
 import { thumbnail } from './ai-board.js';
 
 function windowFor(board,index){
@@ -20,7 +21,7 @@ export function libtvPrompt(board,index) {
 }
 
 export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0}) {
-  const photos=assets.filter(a=>a.kind==='image'&&!a.conflict&&a.category!=='营销海报'&&['owned','licensed','preview'].includes(a.rights));
+  const photos=assets.filter(a=>a.kind==='image'&&!a.conflict&&canReference(a)&&['owned','licensed','preview'].includes(a.rights));
   const history=projects||[];
   root.innerHTML=`<summary>LibTV · Seedance 2.0 Mini <span>单段试片与费用预估</span></summary>
     <div class="brief-between"><div class="script-actions">
@@ -87,8 +88,9 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
     prompt.value=referencePrompt();
     get('consent').checked=false;
     const bound=board.rows.filter(r=>r.start<group().end&&r.end>group().from).map(r=>r.asset?.id);
-    const rank=a=>group().ai&&a.category===group().role?20:(bound.includes(a.id)?10:0)+(a.category==='商品全貌'?5:a.category==='包装细节'?2:0);
-    const best=photos.slice().sort((a,b)=>rank(b)-rank(a)).slice(0,board.type==='A'?2:1);
+    const rank=a=>a.id===base?.id?50:group().ai&&a.category===group().role?20:(bound.includes(a.id)?10:0)+(a.category==='商品全貌'?5:a.category==='包装细节'?2:0);
+    const base=chooseBase(photos);
+    const best=photos.filter(a=>compatible(base,a)).sort((a,b)=>rank(b)-rank(a)).slice(0,board.type==='A'?2:1);
     boxes.forEach((box,i)=>box.checked=best.includes(photos[i]));
     update();
   }

@@ -693,7 +693,10 @@ body:has(.brief-workspace) #notice{bottom:auto;top:12px;pointer-events:none}
 .ai-board p,.material-report p{margin:6px 0}
 .board-row summary{cursor:pointer;color:#1b599a;font-size:.84rem}
 .material-strip{display:flex;gap:14px;flex-wrap:wrap}
-.material-strip figure{margin:0;font-size:.8rem}
+.material-strip figure{margin:0;font-size:.8rem;width:162px;overflow-wrap:anywhere;line-height:1.6}
+.material-strip figure img{width:100%;height:144px}
+.material-strip figure span{color:#97501a}
+.material-strip figure summary{cursor:pointer;color:#00665c}
 @media(max-width:580px){
  .ai-board>summary span{display:block;margin:4px 0 0}
  .board-row{grid-template-columns:72px minmax(0,1fr);gap:8px;font-size:.82rem}

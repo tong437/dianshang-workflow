@@ -1,4 +1,4 @@
-import { buyinTarget,detailLink,fetchBuyinDetail,plaza } from './product-source.js';
+import { buyinTarget,detailLink,fetchBuyinDetail,collectBuyinGallery,plaza } from './product-source.js';
 import { analyzeButton, openBreakdown } from './breakdown.js';
 import { ideas, rank, mainWork } from './studio.js';
 import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
@@ -341,7 +341,11 @@ function render() {
     if(linkedTask===owner.id&&location.search)history.replaceState(null,'',location.pathname+location.hash);
     openLibraryFor=undefined;
     return mountVideoProduction(production,owner,{
-      openLibrary,readBuyin:(target,onStatus)=>fetchBuyinDetail(buyinBrowserRequest,target,false,onStatus),sourceLink:productLink(productOf(owner)),
+      openLibrary,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
+        const {version}=await buyinBrowserRequest('ping','',4000);
+        const [major,minor,patch]=String(version).split('.').map(Number);
+        return major>0||minor>2||minor===2&&patch>=5;
+      },readBuyin:(target,onStatus,foreground)=>collectBuyinGallery(buyinBrowserRequest,target,onStatus,foreground),sourceLink:productLink(productOf(owner)),
       productLabel:ideas(productOf(owner),owner.profile).label.replace(/超韧plus/i,''),
       referenceTools:id=>{
         const ref=state.references.find(r=>r.taskId===owner.id&&r.id===id);

@@ -17,6 +17,7 @@ const hub=creatorHub();
 const staticFiles = new Map([
   ['/product-source.js', ['product-source.js', 'text/javascript; charset=utf-8']],
   ['/video-style.js', ['video-style.js', 'text/javascript; charset=utf-8']],
+  ['/material-choice.js', ['material-choice.js', 'text/javascript; charset=utf-8']],
   ['/ai-board.js', ['ai-board.js', 'text/javascript; charset=utf-8']],
   ['/libtv.js', ['libtv.js', 'text/javascript; charset=utf-8']],
   ['/script-editor.js', ['script-editor.js', 'text/javascript; charset=utf-8']],
@@ -128,7 +129,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         if (!section && method === 'PUT') return json(response, 200, await production.save(id, await readJson(request)));
         if(section==='materials'&&!fileId&&method==='POST'){
-          const input=request.headers['content-type']?await readJson(request,65536):{};
+          const input=request.headers['content-type']?await readJson(request,262144):{};
           if(typeof input?.extension==='string'&&/^(未连接|旧版|已连接|[0-9.]{1,20})$/.test(input.extension))
             product.detailExtension=input.extension;
           if(typeof input?.detailError==='string'&&!input.gallery)
@@ -138,6 +139,23 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             if(!target||target.productId!==g.productId||!/^\d{8,24}$/.test(g.commodityId)||
               target.commodityId&&target.commodityId!==g.commodityId)throw new DiscoveryError(400,'详情与任务商品不一致。');
             product.detailImages=cardGallery({imageUrls:g.imageUrls});
+            product.extraChecked=Array.isArray(g.skuImages)&&Array.isArray(g.detailImages);
+            product.specImages=cardGallery({imageUrls:g.skuImages}).slice(0,8);
+            product.descriptionImages=cardGallery({imageUrls:g.detailImages}).slice(0,8);
+          }
+          if(input?.preview){
+            const v=input.preview;
+            if(v.error)product.previewReport={error:String(v.error).slice(0,150)};
+            else{
+              if(!source||v.productId!==source.id)throw new DiscoveryError(400,'预览商品 ID 与任务不一致。');
+              product.previewReport={};
+              product.previewGroups={};
+              for(const key of ['gallery','sku','description']){
+                const urls=cardGallery({imageUrls:v[key]}).slice(0,10);
+                product.previewGroups[key]=urls;
+                product.previewReport[key]=urls.length;
+              }
+            }
           }
           const materialScan=await production.collectPictures(id,product);
           const {assets}=await production.summary(id,task.brief,product);

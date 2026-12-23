@@ -39,7 +39,7 @@ export function extractReferenceStructure(reference = {}) {
       else if(/省地|不占地|方便|厚实|够用|省时|划算|好价|好处/.test(text)) role='reason';
       else if(role==='other' && /挂抽|包装|纸巾|到手|一提|开箱|标签|详情/.test(text)) role='product';
       if(role==='other' && /拆箱|商品|标签|包装/.test(visual)) role='product';
-      const evidenceLines=[voice&&'原声转写：'+voice,subtitle&&'字幕：'+subtitle,lines[0]&&'画面文字：'+lines[0],
+      const evidenceLines=[voice&&'原声转写：'+voice,subtitle&&'字幕：'+subtitle,lines[0]&&'画面文字：'+lines.join(' ').slice(0,220),
         visual&&visual!=='未确定'&&'画面推测：'+visual].filter(Boolean);
       return {role,start,end,weight:end-start,voice,subtitle,visual,lines:evidenceLines,evidenceLines};
     });

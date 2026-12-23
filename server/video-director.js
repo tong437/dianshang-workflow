@@ -1,7 +1,8 @@
+import {chooseBase,compatible} from '../dist/material-choice.js';
 import { styleOf,styles,medianDuration } from '../dist/video-style.js';
 import { matchPicture } from '../dist/ai-board.js';
 import { extractReferenceStructure, roleName } from './video-reference-structure.js';
-import { ideas } from '../dist/studio.js';
+import { ideas,productFormat } from '../dist/studio.js';
 
 const clean=(s,n=120)=>typeof s==='string'?s.replace(/[<>\p{Cc}]/gu,' ').trim().slice(0,n):'';
 const length=s=>[...s].length;
@@ -9,6 +10,7 @@ const modes={
   scenario:'商品全貌＋场景提问',detail:'商品局部放大',reason:'商品图与要点卡',check:'购买提醒卡'
 };
 const topics=[
+  [/亮度|有这么亮|远射|照明/,'照明质疑'],[/搭配|配色|同色|帽子手套/,'穿搭配色'],[/指甲|指缘|美甲|推开/,'手部护理'],
   [/一提|两提|几提|整整|满满一箱/,'数量悬念'],[/质量好吗|假[的货]|真不真|质疑/,'质疑验证'],
   [/湿水|揉搓|吸水|撕扯|韧性/,'材质测试'],[/挂位|悬挂|上墙|占地|收纳/,'摆放空间'],
   [/抽取|单手|随用随抽/,'使用动作'],[/价格|好价|便宜|划算/,'价格疑问'],
@@ -48,7 +50,8 @@ export function creativeContext(product,assets,input,refs,profile={}){
   const start=beats[0];
   const lead=start?.hints.includes('质疑验证')?'质疑验证':start?.hints.includes('数量悬念')?'数量悬念':
     start?.hints[0]||start?.role||'自由创作';
-  const stock=assets.filter(a=>!a.conflict&&['image','video'].includes(a.kind)&&(!input.assetId||input.assetId===a.id));
+  const baseImage=chooseBase(input.assetId?assets.filter(a=>a.id===input.assetId):assets);
+  const stock=assets.filter(a=>(!a.profile||a.profile.usable&&compatible(baseImage,a))&&!a.conflict&&['image','video'].includes(a.kind)&&(!input.assetId||input.assetId===a.id));
   if(input.assetId&&!assets.some(a=>a.id===input.assetId)) throw Error('指定素材已移除，请重新选择。');
   const focus=clean(input.focus,160);
   const target=[15,20,30,45].includes(+input.seconds)?+input.seconds:0;
@@ -68,7 +71,7 @@ const instruction=`你是中文短视频带货编导，给用户自己的商品�
 openings 与两个开头一一对应。openings 和 body 逐镜给出 framing（全景、中景、近景、特写）和 camera（固定、缓推、拉远、横移、跟随、上摇、下摇）。同一套环境、同一人和同一套道具，不要跳轴。用 reference 的 action、framing、pace 作粗略拍法提示，不能照搬实测。available.category 仅为推测，preview 图片只参考外观，不把商品海报放进场景，缺少实拍时用无品牌道具演示位置。不要虚构意外或夸大效果。
 每案两个开头从不同角度引到同一个明确问题。开头各 8-16 字。正文第一句就接住两种开头，给出操作、判断或答案。不能假设包装背面印有具体说明。若谈用量，给出能照做的算法，如记录几天换一包，按补货间隔估算；若判断位置，写清站在哪、比划什么和什么情况应放弃。禁止同义复述，删掉“确认是否合适、根据需求选择”之类空话。整条口播自然连贯，不要每句重复商品名。最迟正文首句明确商品是什么。结尾给明确决策条件，不用万能催单。不说镜头术语。避免假设拥有、体验、具体性能、促销、绝对化或金额数量承诺。不复用原作内容。
 body 按故事需要写 2 到 5 镜（含收尾），每句 8-22 字，按每秒约 4 字，目标时长含一个开头。每个镜头 purpose 只表达叙事作用，不写虚构画面。layout 只能是 scenario 全貌、detail 局部、reason 信息卡、check 核对卡。beat 仅填写最相关的参考片段 i，尽量不重复，无对应填 null。asset 填素材索引或 null。不知道照片内容，严禁假设素材上有某个细节或展示了动作。每镜 direction 写一句可执行的补拍建议，明确景别、动作及画面重点，不假设现有素材拍了这个动作。additional 汇总道具或场地。口播必须仅凭现有资料成立。素材为空仍写可拍脚本。
-verified 是唯一事实来源。有事实时每案至少用一条，引用时该镜仅填 fact 为从0开始的整数索引，省略 line，程序将读原文；其余 line 不得转述或扩写事实。无事实时也要有用，讲具体的选择依据和使用前怎么判断；禁止虚构卖点、数字和检测结论。situation、focus 是方向，不是事实。`;
+verified 是唯一事实来源。先写生活里有意思的瞬间、动作和观众疑问，再考虑事实。每案可以完全不用事实，只有能回答开头问题、推动动作或改变选择时才引用，正文中间至多一条，前后用生活化动作承接。开头和结尾都不报参数，不列规格表，不照读商品详情。引用时该镜仅填 fact 为从0开始的整数索引，省略 line，程序将读原文；其余 line 不得转述或扩写事实。无事实时也要有用，讲具体的选择依据和使用前怎么判断；禁止虚构卖点、数字和检测结论。situation、focus 是方向，不是事实。`;
 
 export async function brainstorm(context,transport=fetch){
   const key=process.env.DEEPSEEK_API_KEY?.trim();
@@ -138,7 +141,58 @@ function localIdeas(ctx){
   const prioritizeScene=ctx.preferScene;
   if(!prioritizeScene&&ctx.context.style!=='A'&&hanging&&lead==='价格疑问') choices.unshift(choices.pop());
   else if(!prioritizeScene&&ctx.context.style!=='A'&&/数量|包装|商品展示/.test(lead)) choices.push(choices.shift());
-  for(const choice of choices) choice.body.splice(1,0,...verified.map((_,fact)=>({purpose:'已核实信息',fact,layout:'reason'})));
+  const format=productFormat(product);
+  if(format){
+    const idea=make(format.scene+' · '+format.type,format.question,format.hooks,format.rows,format.extra);
+    idea.openings=format.hooks.map(()=>({direction:format.rows[0][2]}));
+    idea.body.forEach((row,i)=>row.direction=format.rows[i][2]);
+    if(ctx.context.style==='C'){
+      const beats=ctx.context.reference.beats;
+      const routes={
+        '手电筒':['照明质疑','门口的两种距离',['手电筒够亮，就够用吗？','找钥匙和看路，差别在哪？'],
+          ['先看脚边，钥匙落在哪一级台阶？','再抬高一点，能看清门上的锁孔吗？','挑手电，找同一曝光下的远近实拍。'],
+          ['俯拍台阶上的钥匙，不合成照明效果。','平移到门锁，保留相同曝光，实测需实拍。','定格商品正面，标注核对同型号实拍。']],
+        '针织帽和手套':['穿搭配色','一件外套搭一顶帽子',['冬天出门，帽子怎么配？','帽子手套一定要同色吗？'],
+          ['先拿出常穿的外套，选一顶针织帽。','想让帽子抢眼，手套就跟外套同色。','搭好再看清，你选的是单件还是组合。'],
+          ['俯拍外套领口，把帽子放在旁边。','平移到袖口，放入同色系手套。','分开展示帽子和手套，不承诺套装。']],
+        '护手油':['手部护理','涂完护手油就碰键盘？',['涂完护手油，敢敲键盘吗？','做完美甲，你怕油腻吗？'],
+          ['我会先看指缘的近景，别只看瓶子。','再看油推开后，手指碰到的地方。','到底留不留油印，得看连续实拍。'],
+          ['近景，手停在键盘前，焦点移到指缘。','特写，实拍推开过程，不模拟吸收。','固定拍手指触碰键帽，保留真实结果。']]
+      };
+      const route=routes[format.type];
+      if(route&&beats.some(b=>b.hints.includes(route[0]))){
+        const [tag,title,hooks,lines,directions]=route;
+        idea.title=title;
+        idea.promise=hooks[0];
+        idea.hooks=hooks;
+        idea.transfer='借鉴原片的'+tag+'，改用自己的场景，不沿用原片结论。';
+        idea.openings=hooks.map((_,i)=>({direction:i?directions[0]:format.setting}));
+        let last=0;
+        idea.body=lines.map((line,i)=>{
+          const patterns={'手电筒':[/黑地|关灯/,/换个场景|地库|远射/,/远射|距离/],
+            '针织帽和手套':[/帽子|戴/,/搭配|手套/,/组合|套装/],
+            '护手油':[/指甲|指缘/,/推开/,/涂完|吸收/]};
+          const beat=ctx.structure.beats.slice(0,beats.length).findIndex((b,k)=>k>last&&patterns[format.type][i].test([b.text,...(b.lines||[])].join(' ')));
+          if(beat>0)last=beat;
+          return {purpose:['提出问题','观察细节','选购判断'][i],line,direction:directions[i],layout:['scenario','detail','check'][i],beat:beat>0?beat:null};
+        });
+      }
+    }
+    choices[0]=idea;
+  }
+  // Optional supporting detail only when a scene already calls for it.
+  const first=choices[0];
+  const scene=[...first.hooks,...first.body.map(r=>r.line)].join(' ');
+  const bridges=[
+    [/手电筒/,/远近|远处/,/^机械伸缩变焦$/, '想从脚边照到远处，可以试试机械伸缩变焦。'],
+    [/针织帽/,/搭配|配色|外套|怎么配/,/^双面双色$/, '双面双色，翻过来再跟外套比一比。']
+  ];
+  for(const [kind,topic,exact,line] of bridges){
+    const fact=verified.findIndex(v=>exact.test(v));
+    if(fact<0||!kind.test(product)||!topic.test(scene)||first.body.length>=5)continue;
+    first.body.splice(1,0,{purpose:'回应开头',fact,bridge:line,layout:'reason'});
+    break;
+  }
   return choices;
 }
 
@@ -182,13 +236,15 @@ export function compileConcept(raw,ctx,local=false){
     !Array.isArray(raw.body)||raw.body.length<2||raw.body.length>5) throw Error('镜头数量或开头格式不合适');
   const body=raw.body.map((row,i)=>{
     const fact=Number.isInteger(row.fact)?facts[row.fact]:null;
-    const text=fact?.text||clean(row.line);
+    if(row.fact!=null&&!fact)throw Error('引用了未核实的信息');
+    const text=local&&fact&&row.bridge?row.bridge:fact?.text||clean(row.line);
     if(!text||length(text)>36||(!fact&&!local&&!original(text,ctx))) throw Error('口播未通过原创或事实检查');
     return {...row,text,fact,layout:Object.hasOwn(modes,row.layout)?row.layout:i===raw.body.length-1?'check':'detail'};
   });
   if(!local&&body.some(r=>!r.fact&&/把包装翻到背面|包装背面写|找到.*那行字|正面写着|包装上写着/.test(r.text))) throw Error('未经核实的包装细节');
   if(!local&&hooks.some(h=>!original(h,ctx))) throw Error('开头未通过检查');
-  if(facts.length&&!body.some(r=>r.fact)) throw Error('遗漏已核对事实');
+  if(body.filter(r=>r.fact).length>1||body[0]?.fact||body.at(-1)?.fact)throw Error('商品事实只能在正文中间选用一条');
+  if(body.some(r=>r.fact&&/[,，、；;|]/.test(r.fact.text)&&r.fact.text.match(/\d+(?:\.\d+)?/g)?.length>1))throw Error('避免逐项播报规格');
   if(new Set(body.map(r=>r.text)).size!==body.length) throw Error('正文重复');
   const hook={text:hooks.slice().sort((a,b)=>length(b)-length(a))[0],seconds:3};
   const times=durations([hook,...body],target);
@@ -196,7 +252,7 @@ export function compileConcept(raw,ctx,local=false){
   const shots={},order=[],used=new Set(),assigned=new Set(),needs=new Set();
   const extra=(Array.isArray(raw.additional)?raw.additional:[]).map(x=>clean(x,70)).filter(Boolean).slice(0,4);
   function add(key,row,duration,idx){
-    if(context.style==='C'&&local&&idx>0&&context.reference.beats.length>1){
+    if(context.style==='C'&&local&&idx>0&&row.beat===undefined&&context.reference.beats.length>1){
       const beats=context.reference.beats;
       const pos=Math.round(idx*(beats.length-1)/body.length);
       row.beat=pos;
@@ -207,9 +263,9 @@ export function compileConcept(raw,ctx,local=false){
     const label=clean(row.purpose,32)||'商品介绍';
     const possible=stock.filter(a=>a.kind==='image'||a.duration>=duration);
     const requested=Number.isInteger(row.asset)?stock[row.asset]:null;
-    const automatic=possible.filter(a=>a.kind==='image'&&a.rights==='preview');
+    const automatic=possible.filter(a=>a.kind==='image'&&(a.profile||a.rights==='preview'));
     const matched=automatic.length>1&&automatic.length===possible.length?
-      matchPicture({narration:row.text,direction:row.direction,fact:!!row.fact,layout:row.layout},automatic):null;
+      matchPicture({framing:row.framing,purpose:row.purpose,narration:row.text,direction:row.direction,fact:!!row.fact,layout:row.layout},automatic):null;
     const picture=matched||possible.find(a=>a===requested&&!used.has(a.id))||possible.find(a=>!used.has(a.id))||
       possible.find(a=>a===requested)||possible.find(a=>a.kind==='image')||possible[0];
     if(picture && key!=='hookB') used.add(picture.id);
@@ -217,7 +273,7 @@ export function compileConcept(raw,ctx,local=false){
     const signals=context.reference.beats;
     const prefer=idx===0?0:row.beat;
     const beat=Number.isInteger(prefer)&&signals[prefer]&&!assigned.has(prefer)?signals[prefer]:
-      idx>0?signals.find(s=>!assigned.has(s.i)&&s.role===({detail:'商品展示',scenario:'使用问题',reason:'购买理由',check:'买前提醒'}[row.layout])):null;
+      idx>0&&row.beat!==null?signals.find(s=>!assigned.has(s.i)&&s.role===({detail:'商品展示',scenario:'使用问题',reason:'购买理由',check:'买前提醒'}[row.layout])):null;
     if(beat&&key!=='hookA') assigned.add(beat.i);
     const notes=beat?[Number.isFinite(beat.start)?beat.start+'–'+beat.end+' 秒':'第 '+(beat.i+1)+' 段',beat.role,...beat.hints].join(' · '):'独立编排，未指定原片段落';
     const visual=picture?(picture.kind==='video'?'自有或授权视频 · 核对实际画面':modes[row.layout]):'待补商品画面';

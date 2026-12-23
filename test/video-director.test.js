@@ -111,3 +111,22 @@ test('fill empty shots with a chosen product photo without replacing existing bi
   assert.equal(plan.shots.hookB.pictureName,'商品正面.png');
   assert.equal(fillEmptyPictures(plan,assets,'safe'),0);
 });
+
+test('verified details are optional, never a checklist or a mandatory opening',async()=>{
+  const facts=[{text:'30ml',source:'外盒'},{text:'香型',source:'标签'}];
+  const ctx=creativeContext(product,[],{facts},[ref]);
+  assert.doesNotThrow(()=>compileConcept(idea,ctx));
+  for(const body of [[{fact:0},...idea.body],[...idea.body,{fact:1}],[idea.body[0],{fact:0},{fact:1},idea.body[1]]])
+    assert.throws(()=>compileConcept({...idea,body},ctx),/正文中间/);
+  const d=await createScripts({name:'润养手甲护手油'},[],{facts},[]);
+  for(const c of d.concepts)assert.ok(Object.values(c.plan.shots).every(s=>!s.fact));
+});
+
+test('clues are traceable, skip discounts and stay out of unconfirmed model input',async()=>{
+  const {productClues}=await import('../dist/material-choice.js');
+  const asset={id:'pic',kind:'image',name:'原包装.jpg',profile:{words:['30ml','原价99元','赠送50ml','不支持USB充电','水润嫩白']}};
+  assert.deepEqual(productClues([asset]).map(x=>[x.text,x.id]),[['30ml','pic']]);
+  assert.deepEqual(productClues([{...asset,conflict:'错品'}]),[]);
+  const ctx=creativeContext(product,[asset],{},[ref]);
+  assert.doesNotMatch(JSON.stringify(ctx.context),/30ml|原包装|水润嫩白/);
+});

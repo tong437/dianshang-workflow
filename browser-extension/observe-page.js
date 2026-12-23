@@ -38,11 +38,11 @@
         const safe = value => {
           if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return false;
           const url = new URL(value);
-          return url.protocol === 'https:' && !url.username && !url.password &&
+          return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
             /(?:^|\.)(?:ecombdimg\.com|douyinpic\.com)$/.test(url.hostname);
         };
         const imageUrl = Array.isArray(urls) && urls.find(safe);
-        const imageUrls = ['main_imgs','images','img_list','image_list','detail_images']
+        const imageUrls = ['main_imgs','images','img_list','image_list','detail_images','sku_images','spec_images','detail_imgs']
           .flatMap(k=>Array.isArray(product[k])?product[k].slice(0,12):[])
           .map(img=>Array.isArray(img?.url_list)?img.url_list.find(safe):img?.url||img).filter(safe).slice(0,12);
         const shop = item.base_model.shop_info?.shop_name;

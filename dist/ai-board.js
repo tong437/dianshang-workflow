@@ -1,3 +1,5 @@
+import {selectShot} from './material-choice.js';
+import { productFormat } from './studio.js';
 import { styles,styleOf,editPlan,materialAdvice,cutText } from './video-style.js';
 import { videoTimeline } from './video-plan.js';
 
@@ -7,13 +9,14 @@ const round=n=>Math.round(n*10)/10;
 function intent(shot){
   const text=shot.narration+' '+shot.direction;
   if(shot.fact||/规格|抽数|清单|核对标签|包装背面/.test(text))return '核对资料';
-  if(/材质|纹理|纸面|压花|触感/.test(text))return '材质细节';
-  if(/站在|伸手|抬手|弯腰|比划|比画|挂点|挂钩|挂哪|墙|杯子|桌沿|抽屉|柜门|储物柜|柜子|空位|抽口|取用|试穿|穿搭|演示|抽取/.test(text))return '使用场景';
+  if(/材质|质地|指缘|推开|灯头|纹理|纸面|压花|触感/.test(text))return '材质细节';
+  if(/搭配|佩戴|戴上|锁孔|台阶|照明|光束|手持|站在|伸手|抬手|弯腰|比划|比画|挂点|挂钩|挂哪|墙|杯子|桌沿|抽屉|柜门|储物柜|柜子|空位|抽口|取用|试穿|穿搭|演示|抽取/.test(text))return '使用场景';
   if(/包装|标签/.test(text)&&shot.layout==='detail')return '包装细节';
   return '商品全貌';
 }
 
 export function matchPicture(shot,assets){
+  if(assets.some(a=>a.profile))return selectShot(shot,assets);
   const role=intent(shot);
   const types={
     使用场景:['使用场景','环境陈列','商品全貌'],核对资料:['包装细节','商品全貌'],
@@ -32,7 +35,7 @@ function setting(plan){
     if(/台面|挂点|挂钩|墙面/.test(text))return look+'窄台面靠浅色墙，抽屉在正下方。'+(/杯子/.test(text)?'白杯固定在台面右侧。':'');
     if(/柜子|囤货|储物柜/.test(text))return look+'浅色储物柜平视视角，备用纸品放在左边，右边留空。';
   }
-  return look;
+  return look+(productFormat(plan.productLabel)?.setting||'');
 }
 
 function movement(s,key,role){
@@ -70,7 +73,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
     const end=round(start+duration);
     const cropped=asset?.crop&&(asset.crop.w<1||asset.crop.h<1);
     const detail=role.includes('细节'),check=role==='核对资料';
-    const unsuitable=detail&&asset?.category!==role;
+    const unsuitable=detail&&asset?.category!==role&&asset?.category!=='商品特写';
     const mode=check?'后期信息卡':video?'实拍剪辑':unsuitable?'补拍细节':role==='使用场景'?
       (asset?.category==='使用场景'?'场景图参考':'动作示意'):asset?'商品图参考':'待补商品图';
     const issues=[];
@@ -78,6 +81,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
     if(video&&asset.duration<duration)issues.push('片段时长不足');
     if(check)issues.push('核对事实来源，文字留给后期');
     if(unsuitable&&!video)issues.push('缺少对应细节图，禁止推测纹理或标签');
+    if(asset?.profile?.flags.length)issues.push(...asset.profile.flags);
     if(asset?.category==='营销海报'||cropped)issues.push('避开促销区');
     if(preview&&!asset.screened)issues.push('待核对图片文字');
     if(role==='使用场景'&&!video&&asset?.category!=='使用场景')issues.push('缺少实际动作画面');

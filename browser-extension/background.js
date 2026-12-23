@@ -1,3 +1,4 @@
+import {tradePreview} from './trade-preview.js';
 import { handleDetail } from './product-detail.js';
 import { searchLibrary } from './search-library.js';
 import { searchWechat } from './wechat-details.js';
@@ -135,8 +136,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (message?.action === 'ping') {
-    reply({ ready: true, detailGallery:true, version:chrome.runtime.getManifest().version });
+    reply({ ready: true, detailGallery:true,tradePreview:true, version:chrome.runtime.getManifest().version });
     return;
+  }
+  if(message?.action==='trade-preview'){
+    tradePreview(message.query?.productId).then(reply,()=>reply({error:'商品预览不可读，请检查扩展对好货页面的访问权限'}));
+    return true;
   }
   if(message?.action==='buyin-detail'){
     handleDetail(message.query,search).then(reply,error=>{
