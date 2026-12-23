@@ -19,6 +19,12 @@ export function sourceQuery(input) {
   }
   const query = { kind, category: kind === 'peer' ? '全部' : category || '全部',
     subcategory: kind === 'category' ? subcategory : '' };
+  if (kind === 'category' && input.keyword != null) {
+    if (typeof input.keyword !== 'string' || input.keyword.trim().length > 60 || /[\r\n]/.test(input.keyword)) {
+      throw new DiscoveryError(400, '类目内关键词需为单行，最多 60 个字符。');
+    }
+    if (input.keyword.trim()) query.keyword = input.keyword.trim();
+  }
   if (kind === 'rank') {
     const { board, period, genre } = input;
     if (!sourceBoards.includes(board) || !sourcePeriods.includes(period) || !sourceGenres.includes(genre)) {
@@ -30,6 +36,6 @@ export function sourceQuery(input) {
 }
 
 export function sourceLabel(query) {
-  return [buyinSources[query.kind].label, query.board, query.category, query.subcategory, query.period, query.genre]
+  return [buyinSources[query.kind].label, query.board, query.category, query.subcategory, query.keyword && `搜索「${query.keyword}」`, query.period, query.genre]
     .filter(Boolean).join(' · ');
 }

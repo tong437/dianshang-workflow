@@ -52,7 +52,9 @@ async function sourceTab(path, reset = false) {
 }
 
 async function discover(query) {
-  if (!sourceCategories.includes(query.category) || !validSubcategory(query.subcategory) ||
+  if ((query.keyword != null && (query.kind !== 'category' || typeof query.keyword !== 'string' ||
+      !query.keyword.trim() || query.keyword.length > 60 || /[\r\n]/.test(query.keyword))) ||
+      !sourceCategories.includes(query.category) || !validSubcategory(query.subcategory) ||
       query.kind === 'rank' && (!sourceBoards.includes(query.board) ||
         !sourcePeriods.includes(query.period) || !sourceGenres.includes(query.genre))) {
     return { error: '百应筛选项无效。' };
@@ -75,7 +77,7 @@ async function discover(query) {
     });
     const [entry] = await withDeadline(
       chrome.scripting.executeScript({ target, world: 'MAIN', func: readSource, args: [query] }),
-      29000, '百应标签页未及时返回。已保留历史数据。'
+      33000, '百应标签页未及时返回。已保留历史数据。'
     );
     return entry?.result || { error: '百应页面没有返回数据。' };
   } finally {
@@ -89,7 +91,7 @@ async function discover(query) {
 }
 
 async function search(keyword, imagesOnly, supplied) {
-  const target = supplied || await sourceTab(library);
+  const target = supplied || await sourceTab(library, !imagesOnly);
   const token = crypto.randomUUID();
   const observer = { target, world: 'MAIN', args: [token] };
   const installed = await chrome.scripting.executeScript({ ...observer, func: startImageObservation })
@@ -100,7 +102,7 @@ async function search(keyword, imagesOnly, supplied) {
     const [execution] = await chrome.scripting.executeScript({
       target,
       func: searchLibrary,
-      args: [keyword]
+      args: [keyword, imagesOnly]
     });
     result = execution?.result;
   } catch {

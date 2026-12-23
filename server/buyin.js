@@ -14,6 +14,18 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const date = () => new Date().toISOString();
 const validRunId = id => typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
 
+// Reject an entire unrelated batch without requiring exact product-title matches.
+function unrelatedCategoryBatch(query, cards) {
+  if (!query.keyword || !cards?.length) return false;
+  const normalize = text => text.normalize('NFKC').toLowerCase();
+  const terms = normalize(query.keyword).match(/[\p{Script=Han}]|[a-z0-9]+/gu);
+  if (!terms) return false;
+  return !cards.some(card => {
+    const title = normalize(card.title);
+    return terms.some(term => title.includes(term));
+  });
+}
+
 function summarizeResult(result) {
   return {
     id: result.id, direction: result.scope, state: 'done', finishedAt: result.finishedAt,
@@ -214,9 +226,15 @@ export function createBuyinService({
     saveWorkspace: input => catalog.saveWorkspace(input),
     saveStrategy(input) {
       const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 45) : '';
+      if (input?.operation === 'delete') return catalog.changeStrategy(input.previous, '');
       if (!name) throw new DiscoveryError(400, '请为策略填写名称。');
-      const query = sourceQuery(input.query);
-      const { videoEvidence, queries, ...conditions } = planBuyinSearch({ ...input.conditions, direction: sourceLabel(query) });
+      if (input.operation === 'rename') return catalog.changeStrategy(input.previous, name);
+      const kind = input.query?.kind;
+      const query = kind === 'wechat' ? { kind, keyword: input.query.keyword || '', category: input.query.category || '' }
+        : kind === 'keyword' ? { kind, direction: input.query.direction } : sourceQuery(input.query);
+      const direction = kind === 'wechat' ? query.keyword || query.category :
+        kind === 'keyword' ? query.direction : sourceLabel(query);
+      const { videoEvidence, queries, ...conditions } = planBuyinSearch({ ...input.conditions, direction });
       catalog.saveStrategy(name, { query, conditions });
       return { name };
     },
@@ -224,7 +242,7 @@ export function createBuyinService({
       const query = sourceQuery(input?.query);
       const cached = catalog.latest(JSON.stringify(query));
       return { query, label: sourceLabel(query), updatedAt: cached?.captured_at,
-        fresh: Boolean(cached && Date.now() - Date.parse(cached.captured_at) < buyinSources[query.kind].maxAge) };
+        fresh: Boolean(cached && !unrelatedCategoryBatch(query, cached.cards) && Date.now() - Date.parse(cached.captured_at) < buyinSources[query.kind].maxAge) };
     },
     async importDiscovery(input) {
       if (active) throw new DiscoveryError(409, '请等待正在运行的百应任务完成。');
@@ -232,6 +250,9 @@ export function createBuyinService({
       const source = buyinSources[query.kind];
       const label = sourceLabel(query);
       const plan = planBuyinSearch({ ...input.conditions, direction: label });
+      if (!input.reuse && query.keyword && input.batch?.appliedKeyword !== query.keyword) {
+        throw new DiscoveryError(409, '未确认百应类目内搜索词，请重新加载 Edge 扩展后重试。');
+      }
       const previous = input.reuse && catalog.latest(JSON.stringify(query));
       if (input.reuse && !previous) throw new DiscoveryError(409, '请先刷新这个来源。');
       let snapshot;
@@ -240,6 +261,9 @@ export function createBuyinService({
         snapshot = { observations: previous.cards, searches: previous.searches };
       } else snapshot = readBuyinBrowserBatches([{ ...input.batch, keyword: label }], [label], source.url, '百应' + source.label, 100);
       const { observations, searches } = snapshot;
+      if (unrelatedCategoryBatch(query, observations)) {
+        throw new DiscoveryError(409, `百应返回的商品标题均与「${query.keyword}」不匹配，可能仍是上一轮列表。已停止入库和入池，请重新搜索。`);
+      }
       const result = {
         id: validRunId(input.runId) ? input.runId : crypto.randomUUID(), finishedAt: date(), scope: label,
         observations, searches, sourceQuery: query, reusedSource: Boolean(previous), strategyPlan: plan,
@@ -304,6 +328,12 @@ export function createBuyinService({
         observations, searches, strategyPlan: plan,
         ...rankBuyinProducts(observations, plan, { allowUnknownEligibility: true })
       };
+      if (input.preview === true) {
+        catalog.capture(result);
+        await record({ ...summarizeResult({ ...result, candidates: [] }),
+          direction: '刷新商品库 · ' + plan.direction, catalogOnly: true });
+        return { sourceResult: { total: observations.length }, history: (await status()).history };
+      }
       active = saveResult(result);
       try {
         await active;

@@ -146,3 +146,30 @@ test('catalog scores old observations and orders before pagination for all sourc
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('picker saves independent source settings, protects duplicate names and refreshes keywords without changing recommendations', async () => {
+  const { createBuyinService } = await import('../server/buyin.js');
+  const directory = await mkdtemp(join(tmpdir(), 'picker-controls-'));
+  const service = createBuyinService({ directory });
+  try {
+    const query = { kind: 'keyword', direction: '收纳盒' };
+    service.saveStrategy({ name: '搜索', query });
+    const wx = { name: '微信', query: { kind: 'wechat', category: '全部' }, conditions: { minShopScore: 4.25 } };
+    service.saveStrategy(wx);
+    assert.throws(() => service.saveStrategy({ ...wx, name: '搜索' }), /同名/);
+    assert.throws(() => service.saveStrategy({ operation: 'rename', previous: '搜索', name: '微信' }), /名称/);
+    service.saveStrategy({ operation: 'rename', previous: '搜索', name: '家居' });
+    service.saveStrategy({ operation: 'delete', previous: '微信' });
+    assert.deepEqual((await service.catalog()).strategies.map(row => [row.name, row.input.query]), [['家居', query]]);
+    const before = await service.status();
+    const preview = await service.importSnapshot({ direction: '收纳盒', preview: true, browserBatches: [
+      { keyword: '收纳盒', cards: [{ title: '收纳盒', productId: '109', monthly: '200', shopScore: 90, price: 9, pageCommission: 8 }] }
+    ] });
+    assert.equal(preview.sourceResult.total, 1);
+    assert.equal((await service.status()).lastResult, before.lastResult);
+    assert.equal((await service.catalog()).items.length, 1);
+  } finally {
+    await service.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

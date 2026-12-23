@@ -25,10 +25,67 @@ export async function readSource(query) {
       node = labelNode(label, menuOnly);
       if (!node) await wait(200);
     } while (!node && Date.now() < until && !gate());
+    if (!node && menuOnly && query.subcategory) {
+      throw new Error(`百应「${query.category}」菜单未找到「${label}」。搜索商品请改填「类目内关键词」。`);
+    }
     if (!node) throw new Error(`百应页面没有显示「${label}」筛选项。`);
     node.click();
     await wait(300);
   };
+  const compact = value => value.replace(/\s+/g, '').replace(/：/g, ':');
+  function hasFilter(name, value) {
+    const expected = name + ':' + compact(value);
+    return [...document.querySelectorAll('span,div,label,li,button')].some(node => {
+      if (node.textContent.length > 180 || !visible(node)) return false;
+      const label = compact(text(node)).replace(/×$/, '');
+      return label === expected;
+    });
+  }
+
+  function listMatches(result, pageText) {
+    const sample = result.cards.slice(0, 4);
+    if (!sample.length) return /暂无|未找到|没有符合/.test(pageText);
+    if (query.kind === 'rank') {
+      const titles = sample.slice(0, 2).map(card => compact(card.title).slice(0, 15));
+      const positions = titles.map(title => pageText.indexOf(title));
+      return positions.every((position, index) => position >= 0 && (index === 0 || position > positions[index - 1]));
+    }
+    return sample.filter(card => pageText.includes(compact(card.title).slice(0, 22))).length >= Math.min(sample.length, 2);
+  }
+
+  async function searchCategory(keyword) {
+    const end = Date.now() + 4500;
+    let input, submit;
+    do {
+      submit = [...document.querySelectorAll('button,[role="button"]')].find(node =>
+        visible(node) && compact(text(node) || node.getAttribute('aria-label') || '') === '搜索');
+      for (let node = submit?.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+        const inputs = [...node.querySelectorAll('input:not([type]),input[type="text"],input[type="search"]')].filter(visible);
+        if (inputs.length === 1) input = inputs[0];
+        if (inputs.length) break;
+      }
+      if (!input) await wait(200);
+    } while (!input && Date.now() < end && !gate());
+    if (!input) throw new Error('未找到百应选品广场搜索框，请检查页面是否加载完成。');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, keyword);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(300);
+    const before = observer.sequence;
+    submit.click();
+    // The filter chip can update before the previous list has been replaced.
+    const deadline = Date.now() + 7000;
+    let stable;
+    while (!gate() && Date.now() < deadline) {
+      const batch = observer.batches.find(item => item.sequence > before && item.sequence === observer.sequence);
+      if (batch && hasFilter('搜索', keyword) && listMatches(batch, compact(text(document.body)))) {
+        if (stable === batch) return;
+        stable = batch;
+      } else stable = null;
+      await wait(250);
+    }
+    throw new Error('未等到百应搜索后的新商品列表，请重新搜索。');
+  }
+
   const until = Date.now() + 12000;
   const marker = { rank: '爆款榜', category: '商品类目', hot: '热点分类', peer: '带货商品' }[query.kind];
   while (!text(document.body).includes(marker) && !gate() && Date.now() < until) await wait(250);
@@ -55,28 +112,35 @@ export async function readSource(query) {
         await activate(query.period);
         await activate(query.genre);
       } else {
+        if (query.keyword) await searchCategory(query.keyword);
+        if (!labelNode(query.category) && labelNode('展开')) await activate('展开');
         await activate(query.category);
         requestStart = observer.sequence;
         await activate(query.subcategory || '不限', true);
       }
       const deadline = Date.now() + 9500;
+      let stable;
+      const filtersApplied = () => !query.keyword || (hasFilter('搜索', query.keyword) &&
+        (hasFilter('商品类目', query.category) || (query.subcategory && hasFilter('商品类目', query.subcategory))));
       while (Date.now() < deadline && !gate()) {
-        const pageText = text(document.body).replace(/\s+/g, '');
-        const match = observer.batches.filter(result => result.sequence > requestStart).sort((a, b) => b.sequence - a.sequence)
-          .find(result => {
-            const sample = result.cards.slice(0, 4);
-            if (!sample.length) return /暂无|未找到|没有符合/.test(pageText);
-            if (query.kind === 'rank') {
-              const titles = sample.slice(0, 2).map(card => card.title.replace(/\s+/g, '').slice(0, 15));
-              const positions = titles.map(title => pageText.indexOf(title));
-              return positions.every((position, index) => position >= 0 && (index === 0 || position > positions[index - 1]));
-            }
-            return sample.filter(card => pageText.includes(card.title.replace(/\s+/g, '').slice(0, 22))).length >= Math.min(sample.length, 2);
-          });
-        if (match) return match;
+        if (!filtersApplied()) {
+          await wait(250);
+          continue;
+        }
+        const pageText = compact(text(document.body));
+        const match = observer.batches.filter(result => result.sequence > requestStart &&
+          (!query.keyword || result.sequence === observer.sequence)).sort((a, b) => b.sequence - a.sequence)
+          .find(result => listMatches(result, pageText));
+        if (match && query.keyword && stable !== match) {
+          stable = match;
+          await wait(300);
+          continue;
+        }
+        if (match) return query.keyword ? { ...match, appliedKeyword: query.keyword } : match;
         await wait(300);
       }
       return { error: gate() ? '百应要求登录或验证。' :
+        !filtersApplied() ? '百应未同时显示指定的搜索词和商品类目，已停止采集。' :
         observer.batches.length ? '百应返回了数据，但与页面列表无法核对。已保留历史数据。' :
           '百应未返回可读的商品列表。已保留历史数据。' };
     }
