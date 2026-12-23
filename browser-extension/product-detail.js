@@ -85,10 +85,23 @@ export async function readDetailGallery(productId,commodityId,shop,timeout=16000
     }
     const best=groups.sort((a,b)=>b.urls.length-a.urls.length)[0];
     const imageUrls=best?.urls.slice(0,12)||[];
-    const signature=imageUrls.join('|');
+    // Only read explicit SKU/detail blocks bearing the current product ID.
+    const skuImages=new Set(),detailImages=new Set();
+    const sku='[class*="sku" i],[class*="spec-list" i],[data-sku-id]';
+    const detail='[class*="detail-image" i],[class*="detailImage"],[class*="product-desc" i],[data-product-description]';
+    for(const block of document.querySelectorAll(sku+','+detail)){
+      if(!scoped(block)||block.closest('[data-product-id]')?.dataset.productId!==productId)continue;
+      const bucket=block.matches(sku)?skuImages:detailImages;
+      for(const el of [block,...block.querySelectorAll('img,source,[data-src],[data-original],[style*="background"]')]){
+        if(el.closest(excluded)||el.closest('[data-product-id]')?.dataset.productId!==productId)continue;
+        const url=imageLink(el);
+        if(url&&!imageUrls.includes(url)&&bucket.size<8)bucket.add(url);
+      }
+    }
+    const signature=[...imageUrls,...skuImages,...detailImages].join('|');
     if(last!==signature){last=signature;stableSince=Date.now();}
-    if(imageUrls.length&&(Date.now()-stableSince>=(imageUrls.length===1?3500:950)||Date.now()+400>=deadline))
-      return {productId,commodityId,imageUrls,source:best.isSlider?'轮播区':'商品卡'};
+    if(signature&&(Date.now()-stableSince>=(imageUrls.length===1?3500:950)||Date.now()+400>=deadline))
+      return {productId,commodityId,imageUrls,skuImages:[...skuImages],detailImages:[...detailImages],source:best?.isSlider?'轮播区':'商品卡'};
     reason=unverified?'已找到图片，但未核对到同款商品或店铺。':
       conflict?'决策页商品 ID 不一致，未使用其他商品图。':
       badHosts.size?'发现图片，来源暂不支持（'+[...badHosts].slice(0,2).join('、')+'）。':

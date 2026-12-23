@@ -1,3 +1,4 @@
+import {chooseBase,compatible} from './material-choice.js';
 export const styles={
   A:{name:'商品展示',target:2,advice:'优先 2–3 张同款图，正面、侧面或细节各有用途。只有 1 张也可做正面展示，无需视频。',brief:'以真实商品外观为主，先整体再局部，最后回到购买选择。只用图中有的角度，单图不做转背面、开箱或手部实测。'},
   B:{name:'生活场景种草',target:1,advice:'1–2 张商品图确定外观。手部动作复杂时，可加 1 段 3–6 秒授权视频，简单动作用文字。',brief:'先交代具体生活困难，再用一个人的手部动作展示解决思路。同一空间内完成，动作示意不得冒充实测。'},
@@ -9,7 +10,8 @@ const crop=a=>a.crop&&(a.crop.w<1||a.crop.h<1);
 
 export function materialAdvice(value,assets,ref){
   const type=styleOf(value),style=styles[type];
-  const photos=assets.filter(a=>!a.conflict&&a.kind==='image'&&a.category!=='营销海报');
+  const base=chooseBase(assets);
+  const photos=assets.filter(a=>(!a.profile||a.profile.usable&&compatible(base,a))&&!a.conflict&&a.kind==='image'&&a.category!=='营销海报');
   const clear=photos.filter(a=>!crop(a)&&(a.rights!=='preview'||a.screened));
   const video=assets.filter(a=>!a.conflict&&a.kind==='video'&&['owned','licensed'].includes(a.rights)&&a.duration>=2);
   const notes=['现有 '+photos.length+' 张候选图'];

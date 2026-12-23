@@ -97,7 +97,10 @@ export function gallery(html,id){
 }
 
 export function cardGallery(info){
-  const images=[info.main_img,...['main_imgs','images','img_list','image_list','detail_images','imageUrls']
+  const variants=[info.skus,info.sku_list,info.specs].flatMap(list=>Array.isArray(list)?list.slice(0,12):[])
+    .filter(row=>row&&!(row.product_id||row.productId)||row&&String(row.product_id||row.productId)===String(info.product_id||info.productId||''))
+    .map(row=>row.image||row.img||row.sku_img);
+  const images=[info.main_img,...variants,...['main_imgs','images','img_list','image_list','detail_images','imageUrls','sku_images','spec_images','detail_imgs']
     .flatMap(k=>Array.isArray(info[k])?info[k].slice(0,12):[])];
   return [...new Set(images.map(image=>{
     const variants=Array.isArray(image?.url_list)?image.url_list.slice(0,5):[image?.url||image];
@@ -111,8 +114,18 @@ export async function *productPictures(product,report,transport=fetch){
   const seen=new Set();
   const carousel=cardGallery({imageUrls:product.detailImages});
   report.carousel=carousel.length;
-  for(const stage of ['carousel','buyin','detail']){
-    let urls=stage==='carousel'?carousel:source.urls;
+  const sources={carousel,spec:cardGallery({imageUrls:product.specImages}),description:cardGallery({imageUrls:product.descriptionImages}),buyin:source.urls,detail:[]};
+  const preview=product.previewGroups;
+  if(product.previewReport)report.preview=product.previewReport;
+  if(preview){
+    delete sources.detail;
+    Object.assign(sources,{previewSku:preview.sku,previewDetail:preview.description,previewGallery:preview.gallery});
+  }
+  report.extraChecked=!!product.extraChecked;
+  report.spec=sources.spec.length;
+  report.description=sources.description.length;
+  for(const stage of Object.keys(sources)){
+    let urls=sources[stage];
     if(stage==='detail'&&carousel.length){report.detail='百应详情轮播图 '+carousel.length+' 张';continue;}
     if(stage==='detail'){
       try{
@@ -121,7 +134,7 @@ export async function *productPictures(product,report,transport=fetch){
         report.detail=/安全风险|滑动验证|验证码登录/.test(page)?'详情页需验证':urls.length?'详情页找到 '+urls.length+' 张候选':'详情页未提供可用图集';
       }catch{report.detail='详情页暂不可用';continue;}
     }
-    for(const url of urls.slice(0,stage==='carousel'?12:6)){
+    for(const url of urls.slice(0,12)){
       if(seen.has(url))continue;
       seen.add(url);
       report.candidates++;
@@ -131,7 +144,7 @@ export async function *productPictures(product,report,transport=fetch){
           bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'.png':
           bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'.webp':'';
         if(!ext)throw Error();
-        const origin=stage==='carousel'?'百应详情轮播图':stage==='detail'?'商品详情图':url===source.urls[0]?'百应商品主图':'百应商品图集';
+        const origin=stage==='previewDetail'?'百应图文详情预览':stage==='previewSku'?'百应预览规格':stage==='previewGallery'?'百应预览主图':stage==='spec'?'百应规格图':stage==='description'?'百应图文详情':stage==='carousel'?'百应详情轮播图':stage==='detail'?'商品详情图':url===source.urls[0]?'百应商品主图':'百应商品图集';
         yield {bytes,ext,productId:source.id,origin,host:new URL(url).hostname};
       }catch{report.unavailable++;}
     }

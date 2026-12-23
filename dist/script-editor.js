@@ -1,3 +1,4 @@
+import {chooseBase} from './material-choice.js';
 import { mountLibTV } from './libtv.js';
 import { buildBoard,boardHtml,boardText,matchPicture } from './ai-board.js';
 import { videoTimeline } from './video-plan.js';
@@ -42,22 +43,22 @@ export function mountScripts(panel,draft,state,task){
   if(!host||!draft) return;
   let busy=state.busy, variant='A';
   const key='studio-scripts/'+task.id;
-  const pictures=state.assets.filter(a=>a.kind!=='voice'&&!a.conflict);
+  const pictures=state.assets.filter(a=>a.kind!=='voice'&&!a.conflict&&(!a.profile||a.profile.usable));
   const images=pictures.filter(a=>a.kind==='image');
   let data={token:draft.previewToken,selected:draft.renderedIndex||0,concepts:structuredClone(draft.concepts)};
   try{
     const stored=JSON.parse(localStorage.getItem(key));
     if(stored?.token===draft.previewToken) data=stored;
   }catch{}
-  const imported=images.find(a=>a.rights==='preview');
-  const gallery=images.filter(a=>a.rights==='preview');
-  const signature=gallery.map(a=>a.id+':'+a.category).join('|');
+  const imported=chooseBase(images.filter(a=>a.rights==='preview'))||images.find(a=>a.rights==='preview'&&!a.profile);
+  const gallery=state.assets.filter(a=>a.kind==='image'&&!a.conflict&&a.rights==='preview');
+  const signature=gallery.map(a=>a.id+':'+a.category+':'+a.profile?.version).join('|');
   if(gallery.length&&!draft.input.assetId&&signature!==data.gallery){
     for(const c of data.concepts)for(const shot of Object.values(c.plan.shots)){
       if(shot.manualPicture||shot.pictureId&&pictures.some(a=>a.id===shot.pictureId)&&
-        (!gallery.some(a=>a.id===shot.pictureId)||data.autoImage&&!data.gallery))continue;
+        (!gallery.some(a=>a.id===shot.pictureId)||data.autoImage&&!data.gallery&&!gallery.some(a=>a.profile)))continue;
       const image=matchPicture(shot,gallery);
-      if(image){shot.pictureId=image.id;shot.pictureName=image.name;}
+      if(image){shot.pictureId=image.id;shot.pictureName=image.name;}else if(gallery.some(a=>a.profile)){shot.pictureId='';shot.pictureName='';}
     }
     data.gallery=signature;
   }

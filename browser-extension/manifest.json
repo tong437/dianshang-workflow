@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "电商带货工作台 · 百应连接",
-  "version": "0.2.2",
+  "version": "0.2.6",
   "description": "连接百应选品，并支持在微信小店选品广场预览关键词搜索结果。",
   "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["https://buyin.jinritemai.com/*"],
+  "host_permissions": ["https://buyin.jinritemai.com/*", "https://haohuo.jinritemai.com/*"],
   "optional_host_permissions": ["https://store.weixin.qq.com/*"],
   "action": {
     "default_title": "微信小店选品预览",

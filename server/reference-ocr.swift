@@ -11,6 +11,7 @@ struct WordRegion: Encodable {
 struct FrameText: Encodable {
     let frame: Int
     let lines: [String]
+    let faces: Int?
     let regions: [WordRegion]?
 }
 
@@ -38,7 +39,13 @@ for (index, path) in paths.enumerated() {
             let box = $0.boundingBox
             return WordRegion(text: candidate.string, x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
         } : nil
-        output.append(FrameText(frame: index, lines: Array(lines.prefix(20)), regions: regions))
+        var faces: Int?
+        if ProcessInfo.processInfo.environment["PRODUCT_PROFILE"] == "1" {
+            let detect = VNDetectFaceRectanglesRequest()
+            try? VNImageRequestHandler(url: URL(fileURLWithPath: path)).perform([detect])
+            faces = detect.results?.count
+        }
+        output.append(FrameText(frame: index, lines: Array(lines.prefix(20)), faces: faces, regions: regions))
     } catch {
         fputs("Could not recognize frame \(index): \(error)\n", stderr)
     }

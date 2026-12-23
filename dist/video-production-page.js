@@ -1,3 +1,5 @@
+import {chooseBase,usage,productClues} from './material-choice.js';
+import { galleryPending } from './product-source.js';
 import { styles,materialAdvice } from './video-style.js';
 import { mountScripts } from './script-editor.js';
 import { createVideoPlan, videoSlots, videoBlockers, videoTimeline } from './video-plan.js';
@@ -20,15 +22,27 @@ async function request(path, method = 'GET', data, type) {
 }
 
 function scanSummary(state,taskId){
-  const r=state.materialScan;
-  if(!r||r.revision!==state.galleryRevision)return '';
-  const images=state.assets.filter(a=>!a.conflict&&a.rights==='preview');
-  return `<div class="material-report"><strong>同款商品图 · ${images.length} 张</strong>
-    <p>商品决策页${r.carousel?'读到 '+r.carousel+' 张轮播候选图':'本次未读到轮播图'}，全部来源共检查 ${r.candidates} 张。新增 ${r.added}，重复 ${r.duplicate}，未通过 ${r.rejected}，失效 ${r.unavailable}。</p>
-    <p>${escape([r.extension&&'百应连接 '+r.extension,r.detailError||(r.carousel?'':r.detail),...(r.reasons||[])].filter(Boolean).join(' · '))}</p>
+  const current=state.materialScan?.revision===state.galleryRevision&&state.materialScan;
+  const r=current||{};
+  const all=state.assets.filter(a=>!a.conflict&&a.kind==='image');
+  const images=all.filter(a=>!a.alternate);
+  const detailCount=images.filter(a=>a.previewDetail||a.name?.startsWith('百应图文详情')).length;
+  if(!current&&!images.length)return '';
+  const base=chooseBase(images);
+  images.sort((a,b)=>Number(b===base)-Number(a===base));
+  return `<div class="material-report"><strong>同款商品图 · ${images.length} 张</strong> <span>含 ${detailCount} 张图文资料 · 已折叠 ${all.length-images.length} 张近似图</span>
+    ${current?`<p>商品决策页${r.carousel?'读到 '+r.carousel+' 张轮播候选图':'本次未读到轮播图'}， ${r.extraChecked?'规格图 '+r.spec+' 张，图文详情 '+r.description+' 张':'规格和图文详情未核验'}。全部来源共检查 ${r.candidates} 张。新增 ${r.added}，重复 ${r.duplicate}，未通过 ${r.rejected}，失效 ${r.unavailable}。</p>
+    <p>${escape([r.extension&&'上次采集使用百应连接 '+r.extension,r.detailError||(r.carousel?'':r.detail),...(r.reasons||[])].filter(Boolean).join(' · '))}</p>`:''}
+    ${state.buyinTarget&&(images.length<2||!r.extraChecked)?'<p><button class="button secondary small" data-source-picture data-open-gallery>打开百应并补采图集</button> 详情页加载后自动读取，返回这里查看结果。</p>':''}
+    ${state.buyinTarget?`<p><a target="_blank" rel="noopener" href="https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=${encodeURIComponent(state.buyinTarget.productId)}&amp;origin_type=pc_buyin_selection_decision">商品预览页 ↗</a> · ${escape(r.preview?.error||(r.preview?'页面图片 '+(r.preview.gallery+r.preview.description)+' 张，独立规格图 '+r.preview.sku+' 张':'尚未读取，请使用百应连接 0.2.5 及以上'))}</p>`:''}
+    <p>${base?'默认按第一张的外观选图。未识别出颜色和规格时，请核对原图。':'暂无可靠外观基准，请核对商品款式。'}</p>
     <div class="material-strip">${images.map(a=>`<figure>
+      <strong>${a===base?'外观基准 · ':a.previewDetail?'图文资料 · ':''}${escape(a.category||'待分类')}</strong>
       <img src="/api/video-production/${encodeURIComponent(taskId)}/assets/${encodeURIComponent(a.id)}" alt="${escape(a.name)}">
-      <figcaption>${escape(a.category||'待分类')}${a.crop&&(a.crop.w<1||a.crop.h<1)?' · 含促销边栏':''}</figcaption>
+      <figcaption><a href="/api/video-production/${encodeURIComponent(taskId)}/assets/${encodeURIComponent(a.id)}" target="_blank" rel="noopener">查看原图</a> · ${escape([a.profile?.color&&a.profile.color+'色',a.profile?.spec].filter(Boolean).join(' ')||'规格待核')}
+      <div>${escape(usage(a,base))}</div>
+      <span>${escape([...(a.profile?.flags||[]),a.profile?.multi?'多款待核':''].filter(Boolean).join(' · '))}</span>
+      ${a.profile?.words.length?'<details><summary>识别文字</summary>'+escape(a.profile.words.join(' · '))+'</details>':''}${a.crop&&(a.crop.w<1||a.crop.h<1)?' · 含促销边栏':''}</figcaption>
       </figure>`).join('')}</div>
     <p>分类为本地推测。自动取图仅供审片，商用前请核实授权。</p></div>`;
 }
@@ -70,13 +84,14 @@ function optionsFor(assets, id, voice) {
 }
 
 function quickEditor(state, draft, task, productLabel) {
-  const pictures = state.assets.filter(a=>!a.conflict && a.kind!=='voice');
+  const pictures = state.assets.filter(a=>!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
   const conflicts = state.assets.filter(a=>a.conflict);
   const recent = state.quickDraft?.motion==='seedance'?null:state.quickDraft;
   const choices = state.referenceChoices || [];
   const selected = choices.filter(item => item.selected);
   const refId = task.mainId ?? draft?.input.referenceId ?? (selected.length === 1 ? selected[0].id : recent?.referenceId || '');
-  const facts = task.profile?.facts?.length ? task.profile.facts : draft?.facts ?? recent?.facts ?? [];
+  const facts = draft?.facts ?? recent?.facts ?? task.profile?.facts ?? [];
+  const clues=productClues(state.assets);
   return `<form data-brief-view="setup" class="brief-setup" data-quick-draft>
     <section class="panel brief-card brief-direction">
       <h2>创作方向</h2>
@@ -107,9 +122,11 @@ function quickEditor(state, draft, task, productLabel) {
     <aside class="panel brief-card brief-inputs">
       <h2>补充资料 <small>选填</small></h2>
       <details class="brief-supplement" data-facts>
-        <summary>商品卖点 <span data-fact-count></span></summary>
-        <p>仅填写已核实的事实。每条都要注明来源。</p>
-        ${[0,1].map(i=>`<label class="field">卖点 ${i+1}<input name="fact${i}" maxlength="30" value="${escape(facts[i]?.text)}" placeholder="30 字以内"></label>
+        <summary>商品资料 <span data-fact-count></span></summary>
+        <p>仅作备选。先讲场景，能回答观众疑问时才选用一条。</p>
+        ${clues.length?`<p>图片识别结果待核对，可能来自不同款式。请先查看原图。</p>
+        ${clues.map((c,i)=>`<div class="brief-between"><a target="_blank" rel="noopener" title="${escape(c.line)}" href="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(c.id)}">${escape(c.text)} · 原图 ↗</a><button type="button" class="text-link" data-clue="${i}">已核对，备选</button></div>`).join('')}`:''}
+        ${[0,1].map(i=>`<label class="field">已核实 ${i+1}<input name="fact${i}" maxlength="30" value="${escape(facts[i]?.text)}" placeholder="30 字以内"></label>
           <label class="field">依据 ${i+1}<input name="basis${i}" maxlength="280" value="${escape(facts[i]?.source)}" placeholder="商品详情、包装或实测记录"></label>`).join('')}
       </details>
       <details class="brief-supplement" data-transcript>
@@ -164,7 +181,7 @@ function readPlan(form) {
   }])) };
 }
 
-export async function mountVideoProduction(panel, task, {openLibrary=false,readBuyin,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
+export async function mountVideoProduction(panel, task, {openLibrary=false,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
   if (!panel || !task) return;
   const base = '/api/video-production/' + encodeURIComponent(task.id);
   let state;
@@ -178,23 +195,27 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
   }
   if (!panel.isConnected) return;
   let sourceError='', pendingGallery=false;
-  async function loadPicture(){
-    let gallery,extension='';
+  async function loadPicture(foreground=false){
+    let gallery,preview,extension='';
     sourceError='';
     const target=state.buyinTarget;
     if(target&&readBuyin){
       try{
         const known=target.commodityId||localStorage.getItem('buyin-detail/'+target.productId)||'';
-        gallery=await readBuyin({...target,commodityId:known},version=>{extension=version;});
+        gallery=await readBuyin({...target,commodityId:known},version=>{extension=version;},foreground);
         if(gallery?.commodityId)localStorage.setItem('buyin-detail/'+target.productId,gallery.commodityId);
       }catch(e){sourceError=e.message;}
     }
     try{
-      const updated=await request(base+'/materials','POST',{gallery,extension,detailError:sourceError});
+      if(target&&readPreview&&await hasDetailSources?.().catch(()=>false)){
+        try{preview=await readPreview(target.productId);}
+        catch{preview={error:'商品预览未能完成读取'};}
+      }
+      const updated=await request(base+'/materials','POST',{gallery,preview,extension,detailError:sourceError});
       Object.assign(state,updated);
       if(target)try{
         const key='detail-check/'+target.productId;
-        if(sourceError)sessionStorage.setItem(key,'retry');
+        if(sourceError&&/未连接|失效/.test(sourceError))sessionStorage.setItem(key,'retry');
         else sessionStorage.removeItem(key);
       }catch{}
     }catch(e){sourceError=e.message;}
@@ -268,6 +289,16 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     };
     fields.referenceTranscript.oninput=updateRef;
     fields.useDeepSeek.onchange=updateMode;
+    const clues=productClues(state.assets);
+    form.querySelectorAll('[data-clue]').forEach(button=>button.onclick=()=>{
+      const c=clues[Number(button.dataset.clue)];
+      if([0,1].some(i=>fields['fact'+i].value.trim()===c.text))return;
+      const i=[0,1].find(i=>!fields['fact'+i].value.trim()&&!fields['basis'+i].value.trim());
+      if(i===undefined){say('已填两条资料，请先清空一组正文和依据。');return;}
+      fields['fact'+i].value=c.text;
+      fields['basis'+i].value=c.name+' · '+c.id;
+      updateFacts();
+    });
     form.querySelector('[data-facts]').oninput=updateFacts;
     updateMode();updateFacts();updateRef();
   }
@@ -278,7 +309,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     const settings=previous ? [...previous.elements].filter(el=>el.name).map(el=>[el.name,el.value,el.checked]) : [];
     const manualOpen=panel.querySelector('.production-advanced')?.open;
     panel.innerHTML=`<p data-production-status role="status"></p>
-      ${sourceError?`<p class="script-note">百应详情取图未完成，仍保留其他来源 · ${escape(sourceError)} <button class="button secondary small" data-source-picture>重试</button></p>`:''}
+      ${sourceError?`<p class="script-note">百应详情取图未完成，仍保留其他来源 · ${escape(sourceError)} <button class="button secondary small" data-source-picture ${galleryPending(sourceError)?'data-open-gallery':''}>${galleryPending(sourceError)?'打开百应并补采图集':'重试'}</button></p>`:''}
       ${quickEditor(state,storyboard,task,productLabel)}
       <section class="panel brief-card" data-brief-view="library" hidden>
         <div class="brief-between"><h2>任务素材库</h2>${state.canSource?'<button class="button secondary small" data-source-picture>重新查找同款图</button>':''}</div>
@@ -462,8 +493,9 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     if (!button) return;
     if(button.hasAttribute('data-source-picture')){
       for(const b of panel.querySelectorAll('[data-source-picture]'))b.disabled=true;
-      say('正在筛选商品图集…');
-      await loadPicture();
+      const foreground=button.hasAttribute('data-open-gallery');
+      say(foreground?'正在打开百应决策页，读取后可返回工作台。':'正在筛选商品图集…');
+      await loadPicture(foreground);
       body(readPlan(panel.querySelector('[data-production-plan]')));
       return;
     }
@@ -505,7 +537,15 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
   if(state.buyinTarget)try{retryDetail=sessionStorage.getItem('detail-check/'+state.buyinTarget.productId)==='retry';}catch{}
   const staleBridge=!!state.buyinTarget&&!!readBuyin&&!state.materialScan?.carousel&&
     (!state.materialScan?.extension||['旧版','未连接','0.2.1'].includes(state.materialScan.extension));
-  if(state.canSource&&(staleBridge||retryDetail||state.galleryRevision!==state.materialScan?.revision||
+  const lastScan=state.materialScan;
+  // Revisit existing galleries once after an extension upgrade, only on an explicit library visit.
+  const upgraded=openLibrary&&!!state.buyinTarget&&!!lastScan?.carousel&&!lastScan.preview&&
+    await hasDetailSources?.().catch(()=>false);
+  const incomplete=state.buyinTarget&&readBuyin&&lastScan&&
+    state.assets.filter(a=>a.productId===state.buyinTarget.productId&&!a.conflict&&a.kind==='image').length<2&&
+    galleryPending(lastScan.detailError)&&
+    Date.now()-Date.parse(lastScan.checkedAt)>60000;
+  if(state.canSource&&(upgraded||incomplete||staleBridge||retryDetail||state.galleryRevision!==state.materialScan?.revision||
     state.buyinTarget&&!state.materialScan?.carousel&&Date.now()-Date.parse(state.materialScan?.checkedAt)>86400000)){
     say('正在后台筛选同款商品图，可继续编辑。');
     for(const button of panel.querySelectorAll('[data-source-picture]'))button.disabled=true;
@@ -519,6 +559,6 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
       return;
     }
     body(readPlan(panel.querySelector('[data-production-plan]')));
-    if(!sourceError)say('商品图检查完成 · '+state.assets.filter(a=>a.rights==='preview'&&!a.conflict).length+' 张同款图可供审片。');
+    if(!sourceError)say('商品图检查完成 · '+state.assets.filter(a=>a.rights==='preview'&&!a.conflict).length+' 张同款图已归档，请查看用途。');
   }
 }

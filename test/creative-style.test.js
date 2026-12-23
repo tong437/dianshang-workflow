@@ -101,3 +101,51 @@ test('decision URL never treats the promotion id as the mobile product id',async
   assert.equal(productSource({...row,url:other}),null);
   assert.equal(buyinTarget({...row,url:other}),null);
 });
+
+test('C 类编排按品类匹配原片动作，缺失的收尾不倒借前面的镜头',async()=>{
+  for(const [name,lines,hook] of [
+    ['护手油',['美甲','指缘','推开','展示'],/键盘/],
+    ['手电筒',['亮度','关灯','地库','展示'],/够亮/],
+    ['针织帽和手套',['搭配','帽子','同色搭配','展示'],/帽子/]
+  ]){
+    const windows=lines.map((text,i)=>({start:i*3,end:i*3+3,lines:[text]}));
+    const ref={mediaAnalysis:{duration:12,fullDuration:12,scenes:[],windows}};
+    const d=await createScripts({name},[],{productLabel:name,videoStyle:'C',seconds:20},[ref]);
+    const {shots}=d.concepts[0].plan;
+    assert.match(shots.hookA.narration,hook);
+    assert.deepEqual([shots.middle.reference.beat,shots.beat1.reference.beat],[1,2]);
+    assert.match(shots.close.reference.notes,/独立编排/);
+  }
+});
+
+test('retry a late gallery once, never retry verification or a foreign product',async()=>{
+  const {collectBuyinGallery}=await import('../dist/product-source.js');
+  const target={productId,commodityId:promotionId};
+  const ready={...target,imageUrls:['a','b']};
+  for(const [first,count] of [[{error:'未定位到商品轮播区'},2],[{error:'请完成安全验证'},1],[{...ready,productId:'9999999999'},1]]){
+    let attempts=0;
+    const read=()=>collectBuyinGallery(async action=>action==='ping'?{detailGallery:true}:++attempts===1?first:ready,target);
+    if(count===2)assert.deepEqual(await read(),ready);
+    else await assert.rejects(read());
+    assert.equal(attempts,count);
+  }
+});
+
+test('explicit foreground recovery opens then reads the verified promotion',async()=>{
+  const {collectBuyinGallery}=await import('../dist/product-source.js');
+  const calls=[];
+  await collectBuyinGallery(async (action,_,timeout,q)=>{
+    if(action==='ping')return {detailGallery:true};
+    calls.push([q.open,q.commodityId]);
+    return {productId,commodityId:promotionId};
+  },{productId},undefined,true);
+  assert.deepEqual(calls,[[true,undefined],[false,promotionId]]);
+});
+
+test('merge exact product galleries across batches without importing similar cards',async()=>{
+  const {cardGallery}=await import('../server/product-material.js');
+  const [a,b,c,d]=['a','b','c','d'].map(key=>'https://p3.ecombdimg.com/'+key);
+  const urls=cardGallery({sku_images:[{url_list:[b]}],spec_images:[c],detail_imgs:['http://other.test/b']});
+  const [merged]=mergeObservedImages([{...card,imageUrls:[a]}],[[{productId,imageUrls:urls}],[{productId,imageUrls:[b]},{productId:'1234567890',imageUrls:[d]}]]);
+  assert.deepEqual(merged.imageUrls,[a,b,c]);
+});

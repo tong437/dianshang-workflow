@@ -80,3 +80,43 @@ export async function scan({product,assets,path,upload,read,pictures=productPict
   report.checkedAt=new Date().toISOString();
   return {report,categories};
 }
+
+// A preview CDN may re-encode the same carousel frame. Only group across
+// sources for this product, never delete files or invalidate historical IDs.
+export function alternatePreview(a,b){
+  if(!a||!b||a.length!==1728||b.length!==a.length)return false;
+  let total=0;
+  for(let i=0;i<a.length;i++){
+    const delta=Math.abs(a[i]-b[i]);
+    if(delta>65)return false;
+    total+=delta;
+  }
+  return total/a.length<4;
+}
+export async function previewGroups(assets,path){
+  const candidates=assets.filter(a=>a.kind==='image'&&a.rights==='preview'&&a.productId);
+  const incoming=candidates.filter(a=>a.name.startsWith('百应预览主图'));
+  const originals=candidates.filter(a=>!a.name.includes('预览'));
+  const cache=new Map();
+  async function pixels(a){
+    if(!cache.has(a.id)){
+      const data=await run(await ffmpegPath(),['-v','error','-i',path(a),'-frames:v','1','-vf','scale=24:24:flags=area','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer',timeout:8000}).catch(()=>null);
+      cache.set(a.id,data?.stdout);
+    }
+    return cache.get(a.id);
+  }
+  const groups=new Map();
+  for(const a of incoming){
+    const result={detail:a.height/a.width>=1.2};
+    for(const b of originals){
+      if(a.productId!==b.productId||Math.abs(a.width/a.height-b.width/b.height)>.01)continue;
+      if(alternatePreview(await pixels(a),await pixels(b))){
+        result.alternate=b.id;
+        result.detail=false;
+        break;
+      }
+    }
+    groups.set(a.id,result);
+  }
+  return groups;
+}

@@ -90,6 +90,30 @@ PRODUCT_TYPES = {
 }
 
 
+SHOT_TYPES = {
+    "白底图": "a single isolated whole product on a plain white background",
+    "商品特写": "a close up product photography of an object showing its detail and texture",
+    "真人展示": "fashion portrait of a model wearing winter accessories or holding a product next to their face",
+    "使用场景": "an outdoor or indoor landscape illuminated by a flashlight beam at night",
+    "手部展示": "a close up of an outstretched human hand holding a small product",
+    "营销海报": "a graphic advertising flyer with many large slogans and price labels",
+    "质地": "macro close up of transparent cosmetic gel droplets",
+    "场景": "a lifestyle photograph of a product in use at home",
+}
+
+
+def signals(image, label):
+    rgb = np.asarray(image).astype(float)
+    edge = np.concatenate([rgb[:16], rgb[-16:], rgb[:, :16].transpose(1,0,2), rgb[:, -16:].transpose(1,0,2)])
+    white = (edge.min(axis=2)>235).mean()
+    hsv = np.asarray(image.convert('HSV'))[30:195,42:182]
+    saturated = (hsv[:,:,1]>92) & (hsv[:,:,2]>52)
+    counts = np.bincount(((hsv[:,:,0].astype(int)+10)%256//21)[saturated],minlength=13)
+    palette = ['红','橙','黄','绿','绿','青','青','蓝','蓝','紫','紫','粉','红']
+    colors = list(dict.fromkeys(palette[i] for i in np.argsort(-counts) if counts[i]/saturated.size>.085))
+    return dict(label=label,white=round(float(white),2),colors=colors)
+
+
 def vision(prompts=PROMPTS):
     import onnxruntime as ort
     from tokenizers import Tokenizer
@@ -117,7 +141,7 @@ def vision(prompts=PROMPTS):
         scores = texts @ (vec/np.linalg.norm(vec))
         first, second = np.argsort(-scores)[:2]
         label = list(prompts)[first] if scores[first] >= .18 and scores[first]-scores[second] > .004 else "未确定"
-        results.append(label)
+        results.append(signals(image, list(prompts)[first]) if prompts is SHOT_TYPES else label)
     return results
 
 
@@ -132,6 +156,11 @@ def thumbs():
         out.append(base64.b64encode(buf.getvalue()).decode())
     return out
 
+
+if sys.argv[1] == "--profiles":
+    folder = Path(".")
+    print(json.dumps(vision(SHOT_TYPES), ensure_ascii=False))
+    sys.exit(0)
 
 if sys.argv[1] == "--products":
     folder = Path(".")
