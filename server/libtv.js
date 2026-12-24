@@ -1,3 +1,6 @@
+import {editedBoard} from './libtv-mix.js';
+import {takeDescription,frameNote} from '../dist/production-cut.js';
+import {libtvPrompt} from '../dist/libtv.js';
 import {canReference,compatible,validPack} from '../dist/material-choice.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -65,8 +68,10 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
     try {
       folder=await mkdtemp(join(tmpdir(),'workbench-libtv-'));
       const call=(...args)=>run(args,folder);
-      let selected,hash;
+      let selected,hash,take,rangeLabel;
       const portraits=[];
+      const sync=input.delivery==='sync';
+      const sound=sync?'on':'off';
       const draft=action==='draft';
       if(draft||action==='preflight'){
         const {prompt,seconds,ids,resolution,previewToken}=input;
@@ -83,7 +88,32 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
           fail(400,'旧裁图未通过当前检查，请重新裁图或选择同款商品图。');
         if(selected.every(a=>a.category==='场景末帧'))fail(400,'末帧只能辅助衔接，请选择商品图。');
         if(selected.some(a=>selected.some(b=>!compatible(a,b))))fail(400,'参考图颜色或规格不同，请选择同款。');
-        const refs=[previewToken,prompt,seconds,resolution,selected.map(a=>[a.id,a.crop])];
+        if(sync&&(!input.portrait||!prompt.includes('对镜说普通话「')||!prompt.includes('口型逐字同步')||/人物不说话|全程无声/.test(prompt)))
+          fail(400,'对镜段需要人物图、逐句台词和口型同步指令。若不需要人声，请在分镜中改为画外音。');
+        if(!sync&&prompt.includes('对镜说普通话「'))fail(400,'无声片段不能要求人物开口，请在分镜中修改声音安排。');
+        const current=state.storyboard.concepts?.[input.concept]?.plan;
+        if(current?.item||state.storyboard.concepts?.some(c=>c.plan?.item)){
+          const {board,assets}=editedBoard(state,input);
+          const g=board.shoot.groups[input.group];
+          if(!g||!Number.isInteger(input.group)||g.seconds!==seconds||g.direct!==sync||
+              JSON.stringify(input.portrait?.photos||[])!==JSON.stringify(g.portraits))
+            fail(409,'分镜时长、人物或声音已变化，请核对新方案。');
+          if(g.direct&&g.lines.some(l=>l.direct&&l.end>g.end))fail(409,'请缩短对镜台词，不要跨生成段。');
+          const anchor=assets.find(a=>a.id===board.shoot.baseId);
+          if(!anchor||
+             selected[0].category==='场景末帧'||!compatible(anchor,selected[0]))
+            fail(409,'所选商品与当前分镜基准不符。');
+          const photos=selected.filter(a=>a.category!=='场景末帧').map(a=>a.id);
+          if(JSON.stringify(photos)!==JSON.stringify(g.images))fail(409,'商品图已变化，请按本段分镜重新预检。');
+          const frames=selected.filter(a=>a.category==='场景末帧');
+          const previous=board.shoot.segments[g.index-1];
+          if(frames.length&&(frames.length!==1||selected.at(-1)!==frames[0]||!previous?.ai||
+              frames[0].take!==takeDescription(board,previous)))fail(409,'衔接帧必须来自紧邻的上一段同版本画面。');
+          const expected=libtvPrompt(board,input.group,{sync:true})+(frames.length?frameNote(selected.length):'');
+          if(prompt!==expected)fail(409,'生成指令与当前分镜不一致，请在分镜中调整后重新预检。');
+          take=takeDescription(board,g);rangeLabel=g.from+'–'+g.end+' 秒 · '+board.variant;
+        }
+        const refs=[previewToken,prompt,seconds,resolution,sound,take,selected.map(a=>[a.id,a.crop])];
         if(input.portrait!=null){
           const {id,version,mode,photos}=input.portrait;
           if(!presenters||!['face','half'].includes(mode)||!Array.isArray(photos)||!photos.length||
@@ -106,11 +136,12 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
       const {schema}=await call('model',model);
       const p=schema?.properties;
       const supports=(field,value)=>p?.[field]?.enum?.some(v=>(v.value??v)===value);
+      if(sync&&!supports('enableSound','on'))fail(409,'当前 Mini 未确认支持有声生成。请把对镜台词改为画外音后重新预检。');
       const n=(selected?.length||1)+portraits.length;
       const range=p?.modeType?.items?.image2video;
       // The CLI lists Seedance but returns StarVideo in schema.modelName. Match the stable key.
       if(schema?.modelKey!=='star-video2-mini'||!supports('ratio','9:16')||
-        !supports('resolution',input.resolution||'720p')||!supports('enableSound','off')||
+        !supports('resolution',input.resolution||'720p')||!supports('enableSound',sound)||
         !(range?.[0]<=n&&range[1]>=n)||!(p.duration?.min<=(input.seconds||4)&&p.duration.max>=(input.seconds||15)))
         fail(409,'LibTV 的 Mini 参数有变化，请核对模型。未切换其他模型。');
       if(portraits.length&&(p.portrait!==true||p.enablePortraitCheck?.default!==1))
@@ -132,11 +163,13 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
         names.push(name);
       }
       // Preflight shares real preparation and capability checks, but stops before any write to LibTV.
-      if(!draft)return {...connection,prepared:{images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
+      if(!draft)return {...connection,prepared:{...(sync?{delivery:'sync'}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
       const created=await call('project','create','工作台短片 '+new Date().toISOString().slice(0,19),'--team-id','0');
       const uuid=created?.projectMeta?.uuid||created?.uuid||created?.projectUuid||created?.data?.uuid;
       if(typeof uuid!=='string'||!/^[-\w]{8,80}$/.test(uuid))fail(502,'没有读到画布编号，请先在 LibTV 查看个人项目。');
-      project={uuid,hash,slot:[0,1,2].includes(input.slot)?input.slot:null,seconds:input.seconds,resolution:input.resolution,createdAt:new Date().toISOString(),ready:false};
+      const prevFrame=selected.find(a=>a.category==='场景末帧');
+      project={uuid,hash,take,rangeLabel,
+        ...(take?{promptDigest:createHash('sha256').update(input.prompt.trim()).digest('hex'),frameFrom:prevFrame?.parent}:{}),delivery:sync?'sync':'voice',slot:[0,1,2].includes(input.slot)?input.slot:null,seconds:input.seconds,resolution:input.resolution,createdAt:new Date().toISOString(),ready:false};
       await remember(project);
       for(const [i,name] of names.entries()){
         await call('upload',name,'-p',uuid,'-f',join(folder,name+'.jpg'),'--y',String(i*550));
@@ -144,7 +177,7 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
       // No --run. Generation and billing require a separate action on the canvas.
       await call('node','--x','900','create','商品短片','-p',uuid,'-t','video','--prompt='+input.prompt,
         '-s','model='+model,'-s','modeType=image2video','-s','ratio=9:16','-s','count=1',
-        '-s','resolution='+input.resolution,'-s','duration='+input.seconds,'-s','enableSound=off',
+        '-s','resolution='+input.resolution,'-s','duration='+input.seconds,'-s','enableSound='+sound,
         ...names.flatMap(name=>['--left',name]));
       project={...project,ready:true};
       await remember(project);

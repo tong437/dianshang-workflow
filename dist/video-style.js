@@ -53,7 +53,7 @@ export function editPlan(value,rows,beats){
     row.cuts=[];
     const weights=Array.from({length:count},(_,j)=>{
       if(type!=='C'||!sample.length)return 1;
-      const b=sample[Math.min(sample.length-1,Math.floor((cuts.length+j)*sample.length/target))];
+      const b=(row.cue&&sample.find(b=>b.i===row.cue.i+j))||sample[Math.min(sample.length-1,Math.floor((cuts.length+j)*sample.length/target))];
       return Math.max(.7,Math.min(1.35,(b.end-b.start)/(median||3)));
     });
     const sum=weights.reduce((a,b)=>a+b,0);
@@ -64,12 +64,12 @@ export function editPlan(value,rows,beats){
       const last=i===rows.length-1&&j===count-1;
       let shot=row.framing+' · '+row.camera+' · '+row.action;
       if(type==='A'){
-        shot=j===0?(row.role==='核对资料'?'规格留白，文字后期加':row.action):
+        shot=j===0?(row.role==='核对资料'?'保持真实商品正面清晰':row.source==='ai'?shot:row.action):
           j===1?'推近可见包装局部，保留原标签':'沿原图缓移，回到整体';
       }else if(j>0){
         shot=j===1?insert(row):'拉回中景，交代动作结束后的空间关系';
       }
-      if(last&&count>1)shot=row.source==='ai'?'回到商品正面，画面下方留白':'回到商品正面，留出选择建议的字幕位置';
+      if(last&&count>1)shot=row.source==='ai'?'沿当前构图缓慢停稳，保留动作结果，商品仍清晰可见':'回到商品正面，主体完整入画';
       const cut={start,end,shot};
       cuts.push(cut);row.cuts.push(cut);
     }
@@ -103,11 +103,14 @@ export function editPlan(value,rows,beats){
 
 function insert(r){
   if(r.source==='ai'){
+    if(/帽沿|帽子|衣领/.test(r.action))return '沿帽沿和衣领的交界轻推，不改变当前朝向和佩戴位置';
+    if(/键盘|电脑|瓶身|瓶子/.test(r.action))return '跟到手指停住的位置，保留瓶身与桌面的接触';
+    if(/侧袋|筒身|背包/.test(r.action))return '手部近景，保留手和袋口的相对位置，灯仍关闭';
     if(/指缘|手背/.test(r.action+r.line))return '切到手部近景，指尖自然停住，不做前后效果对比';
     if(r.role.includes('细节'))return '镜头停在参考图可见的商品细节，不补画背面';
     if(/柜|收纳/.test(r.line))return '柜内近景，保留物品和空位的相对位置';
   }
-  if(r.role==='核对资料')return '切到已核实的规格信息卡';
+  if(r.role==='核对资料')return '切回真实商品轮廓，保留可见细节';
   if(r.role.includes('细节'))return '停在有原图依据的细节，缺图则改用字幕';
   if(/杯/.test(r.line))return '侧面特写手肘与杯沿的空隙，杯子不动';
   if(/膝|腿/.test(r.line))return '侧面近景，保留膝盖与拟挂位置的间距';

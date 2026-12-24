@@ -28,16 +28,17 @@ export function profile(raw,ocr){
     raw.label==='营销海报'&&!/针织帽|商品全貌/.test(text)?'营销海报':raw.label==='场景'?'使用场景':'商品全貌';
   const spec=text.match(/\b[A-Z]{1,6}-\d{3,8}\b|\d+(?:\.\d+)?\s*(?:ml|毫升|抽|件装|粒装|片装)/i)?.[0]?.replace(/\s/g,'').toLowerCase()||'';
   const color=face||raw.label==='手部展示'||environment?'':raw.colors.length===1?raw.colors[0]:'';
+  const packageFace=raw.label==='单品包装'&&!multi&&!face&&!flags.length;
   const usable=!blocked&&!multi&&category!=='营销海报'&&raw.label!=='质地'&&!(face&&!color);
   const edgeText=regions.some(r=>r.y<.04||r.y+r.height>.96||r.x<.025||r.x+r.width>.975);
-  return {version:1,edgeText,category,flags,words:words.slice(0,18).map(t=>t.slice(0,60)),color,spec,multi,environment,
-    usable,model:usable&&!flags.length&&!face&&!environment&&raw.label!=='手部展示'&&(white||words.length<3)};
+  return {version:1,edgeText,category,flags,...(packageFace&&!edgeText?{packageFace:true}:{}),words:words.slice(0,18).map(t=>t.slice(0,60)),color,spec,multi,environment,
+    usable,model:usable&&!flags.length&&!face&&!environment&&raw.label!=='手部展示'&&raw.label!=='未确认包装'&&(white||words.length<3||packageFace&&!edgeText)};
 }
-export async function inspectProfiles(files){
+export async function inspectProfiles(files,{crop=false}={}){
   const cwd=join(homedir(),'.local/share/affiliate-workbench/analysis');
   const options={cwd,timeout:90000,maxBuffer:8*1024*1024};
   const [{stdout:labels},{stdout:words}]=await Promise.all([
-    run(join(cwd,'.venv/bin/python'),[path('reference-inference.py'),'--profiles',...files],options),
+    run(join(cwd,'.venv/bin/python'),[path('reference-inference.py'),crop?'--crop-profiles':'--profiles',...files],options),
     run('/usr/bin/swift',[path('reference-ocr.swift'),...files],{...options,env:{...process.env,PRODUCT_PROFILE:'1',PRODUCT_REGIONS:'1'}})
   ]);
   const frames=new Map(JSON.parse(words).map(f=>[f.frame,f]));

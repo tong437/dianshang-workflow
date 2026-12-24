@@ -1,10 +1,13 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
-import {chromium} from 'playwright-core';
+import {writeFile,mkdir} from 'node:fs/promises';
+import {renderVertical,captionCues,subtitleFile} from './vertical-video.js';
+import {canReference,compatible,planningAssets} from '../dist/material-choice.js';
+import {videoTimeline} from '../dist/video-plan.js';
+import {takeIssue} from '../dist/production-cut.js';
 import {prepareDraftMedia} from './video-quick-draft.js';
-import {ffmpegPath,inspectClip,renderSubtitles} from './video-render.js';
+import {ffmpegPath,inspectClip} from './video-render.js';
 import {buildBoard} from '../dist/ai-board.js';
 import {productionPlan} from '../dist/libtv.js';
 import {DiscoveryError} from './request-error.js';
@@ -46,118 +49,130 @@ export function assembleHybrid(state,input){
     pictures:Object.fromEntries(media.map(a=>[a.id,a]))};
 }
 
-// Draw transparent caption overlays and large stills once. FFmpeg animates the stills.
-async function paint({i,src,line,name,video}){
-  const canvas=document.createElement('canvas');
-  const c=canvas.getContext('2d');
-  const setup=scale=>{
-    canvas.width=1080*scale;canvas.height=1920*scale;c.scale(scale,scale);
-    c.imageSmoothingQuality='high';
-  };
-  function box(x,y,w,h,r,color){
-    c.fillStyle=color;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();
-  }
-  function text(t,x,y,size,fill,weight=650,align='left',width=930){
-    c.font=weight+' '+size+'px "PingFang SC", sans-serif';
-    c.fillStyle=fill;c.textAlign=align;c.fillText(t,x,y,width);
-  }
-  function gradient(y,h,a,b){
-    const g=c.createLinearGradient(0,y,0,y+h);g.addColorStop(0,a);g.addColorStop(1,b);
-    c.fillStyle=g;c.fillRect(0,y,1080,h);
-  }
-  const blue='#143964',mint='#a0f2d3',white='#fff';
-  let base;
-  if(!video){
-    const img=new Image();img.src=src;await img.decode();
-    setup(2);
-    if(i===2){
-      const k=Math.max(1080/img.width,1920/img.height);
-      c.drawImage(img,(1080-k*img.width)/2,(1920-k*img.height)/2,k*img.width,k*img.height);
-    }else{
-      gradient(0,1920,i===4?'#103365':'#ecf6ff',i===4?'#2853af':'#bedfff');
-      c.fillStyle='#ffffff35';c.beginPath();c.arc(530,993,506,0,Math.PI*2);c.fill();
-      const w=i===3?540:i===4?868:952,h=i===5?900:1010;
-      const scale=Math.min(w/img.width,h/img.height);
-      const dw=img.width*scale,dh=img.height*scale;
-      const x=540-dw/2,y=945-dh/2;
-      if(i===4){
-        c.save();c.beginPath();c.roundRect(118,518,844,866,60);c.clip();
-        c.drawImage(img,118,518,844,844*img.height/img.width);c.restore();
-      }else{
-        c.shadowColor='#07346838';c.shadowBlur=65;c.shadowOffsetY=25;
-        box(x-10,y-10,dw+20,dh+20,32,white);c.shadowColor='transparent';
-        c.save();c.beginPath();c.roundRect(x,y,dw,dh,24);c.clip();c.drawImage(img,x,y,dw,dh);c.restore();
-      }
+// Rebuild the timeline from the saved product, reference, cast and allowed
+// editor fields. Never use a client path, client-supplied asset or shot kind.
+export function editedBoard(state,input){
+  const draft=state.storyboard;
+  const {concept,previewToken,edit,variant}=input;
+  if(!previewToken||draft?.previewToken!==previewToken||!Number.isInteger(concept)||!draft.concepts[concept])
+    throw invalid('脚本已更换，请刷新后重试。');
+  const idea=structuredClone(draft.concepts[concept]),plan=idea.plan;
+  if(!plan.item||!plan.casting||!['A','B'].includes(variant)||!edit||!Array.isArray(edit.order)||
+    edit.order.length!==plan.order.length||new Set(edit.order).size!==plan.order.length||edit.order.some(k=>!plan.order.includes(k)))
+    throw invalid('请用当前商品和人物重新编排完整分镜。');
+  plan.order=edit.order;
+  if(typeof edit.continuity==='string')plan.continuity=edit.continuity.trim().slice(0,120);
+  for(const [key,shot] of Object.entries(plan.shots)){
+    const change=edit.shots?.[key];
+    if(!change||!Number.isFinite(change.duration)||change.duration<1.5||change.duration>20||
+        Math.abs(change.duration-Math.round(change.duration*10)/10)>.0001||
+        typeof change.narration!=='string'||!change.narration.trim()||change.narration.length>(key.startsWith('hook')?18:36))
+      throw invalid('镜头时长或台词有误，请检查分镜。');
+    if(shot.fact&&shot.narration!==change.narration&&(!change.evidence?.trim()||shot.evidence===change.evidence))
+      throw invalid('修改了商品资料，请核对依据。');
+    if(change.manualDirection||change.direction!==shot.direction){
+      shot.manualDirection=true;shot.camera='';shot.framing='';
     }
-    base=canvas.toDataURL('image/jpeg',.96).split(',')[1];
+    for(const [field,limit] of Object.entries({direction:100,acting:100,pictureId:80,narration:36,evidence:280})){
+      if(change[field]==null)continue;
+      if(typeof change[field]!=='string'||change[field].length>limit||/[\u0000-\u0008]/.test(change[field]))
+        throw invalid('请检查镜头内容。');
+      shot[field]=change[field];
+    }
+    if(['direct','voice',''].includes(change.delivery))shot.delivery=change.delivery;
+    if(['ai','still',''].includes(change.sourceMode))shot.sourceMode=change.sourceMode;
+    shot.manualPicture=!!change.manualPicture;
+    shot.duration=change.duration;
+    shot.caption=shot.narration;
   }
-  setup(1);
-  const dark=i<3||i===4;
-  if(i<3){
-    gradient(0,430,'#08182c88','#08182c00');
-    gradient(1250,670,'#08182c00','#061326bf');
+  if(plan.shots.hookA.duration!==plan.shots.hookB.duration)throw invalid('两个开头应等长。');
+  const assets=planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict&&(!a.profile||a.profile.usable));
+  const board=buildBoard(idea,assets,draft.structure,variant);
+  if(board.total>90||!board.shoot)throw invalid('当前时间轴无效或超过 90 秒。');
+  if(board.issues.length)throw invalid(board.issues[0]);
+  return {board,plan,assets};
+}
+
+export function assembleTimeline(state,input){
+  const {board,plan,assets}=editedBoard(state,input);
+  if(!Array.isArray(input.clips)||input.clips.length!==board.shoot.groups.length)
+    throw invalid('请为每个生成段匹配已回收视频。');
+  const base=assets.find(a=>a.id===board.item.anchor);
+  const pictures={},parts=[],used=new Set(),native=new Map();
+  let next=0;
+  for(const segment of board.shoot.segments){
+    let asset;
+    if(segment.ai){
+      const id=input.clips[next++];
+      asset=(state.libtvMedia||[]).find(a=>a.id===id&&a.kind==='video'&&!a.conflict&&a.project);
+      const mismatch=takeIssue(board,segment,asset);
+      if(mismatch)throw invalid(mismatch);
+      if(asset.frameFrom&&asset.frameFrom!==parts.at(-1)?.id)throw invalid('前一段与衔接末帧不匹配。');
+      if(segment.direct&&input.lipReviewed!==true)throw invalid('请先回看并核对对镜原声、台词与口型。');
+      if(!asset.take&&input.reviewed!==true)throw invalid('旧试片需手动确认商品、人物和动作。');
+      if(used.has(id))throw invalid('不能重复使用同一个生成片段。');
+      used.add(id);
+      for(const l of segment.lines.filter(l=>l.direct)){
+        if(l.end>segment.end)throw invalid('对镜台词不能跨段，请缩短台词。');
+        native.set(l.key,{id,offset:Math.round((l.at-segment.from)*10)/10});
+      }
+    }else{
+      if(segment.source==='proof')throw invalid('效果镜头必须使用同款实拍。');
+      const row=board.rows.find(r=>r.start===segment.from);
+      asset=row?.asset;
+      if(!asset||!compatible(base,asset)||asset.kind==='image'&&(!canReference(asset)||asset.profile?.flags?.length)||
+        asset.kind==='video'&&(!['owned','licensed'].includes(asset.rights)||asset.duration<segment.length))
+        throw invalid('有镜头缺少足够时长的实拍或同款干净原图。');
+    }
+    pictures[asset.id]=asset;
+    parts.push({id:asset.id,from:segment.from,duration:segment.length,source:segment.source,layout:plan.shots[segment.lines[0]?.key]?.layout});
   }
-  box(68,102,308,64,32,dark?'#0d263dcc':blue);
-  text(i<3?'AI 生成示意':'商品图展示',222,147,34,white,600,'center');
-  text('审片稿',987,147,32,dark?white:blue,500,'right');
-  const titles=['台面太小，纸放哪？','单手往下抽','先试试伸手的距离','看看这一包','选规格，先看两处','挂在哪儿最顺手？'];
-  if(i===1){
-    box(653,329,368,111,32,'#0d263dca');
-    text(titles[i],837,404,56,white,700,'center',330);
-    box(685,425,68,6,3,mint);
-  }else if(i<3){
-    text(titles[i],72,1420,73,white,750);
-    box(74,1450,115,10,5,mint);
-  }else{
-    text(titles[i],540,311,76,dark?white:blue,750,'center');
-    text(i===4?'每包抽数   /   每箱包数':i===3?name:'按家里的空间选规格',540,388,42,dark?mint:blue,550,'center');
+  for(const row of board.rows){
+    const shot=plan.shots[row.key];
+    shot.native=native.get(row.key);
+    shot.pictureId=parts.find(p=>p.from<=row.start&&p.from+p.duration>row.start+.0001).id;
+    shot.pictureName=pictures[shot.pictureId].name;
   }
-  const lines=line.length<=16?[line]:[line.slice(0,Math.ceil(line.length/2)),line.slice(Math.ceil(line.length/2))];
-  const split=line.search(/[，。？]/);
-  if(lines.length===2&&split>=5&&split<=15&&line.length-split<=17){lines[0]=line.slice(0,split+1);lines[1]=line.slice(split+1);}
-  lines.forEach((s,j)=>text(s,540,(i===1?1650:1574)+j*76,55,i<3||i===4?white:blue,650,'center',915));
-  for(let j=0;j<6;j++)box(75+156*j,1750,141,7,4,j===i?(dark?mint:blue):(dark?'#ffffff65':'#1439643c'));
-  return {base,overlay:canvas.toDataURL().split(',')[1]};
+  plan.previewOnly=true;
+  plan.total=board.total;
+  plan.title=board.title+' · 开头 '+board.variant;
+  return {plan,pictures,parts,variant:board.variant,captionsOnly:input.narrator==='captions'};
 }
 
 export async function renderHybrid({version,selection,directory,path,speech}){
   await mkdir(directory,{recursive:true,mode:0o700});
-  const {plan,assets}=await prepareDraftMedia({...selection,original:path,variants:['A'],directory,speech});
+  const {variant='A',captionsOnly=false}=selection;
+  const {plan,assets}=await prepareDraftMedia({...selection,original:path,variants:[variant],directory,speech,
+    skipVoice:shot=>captionsOnly||!!shot.native});
   const ffmpeg=await ffmpegPath();
-  const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:120000});
-  const browser=await chromium.launch({channel:process.env.REFERENCE_BROWSER_CHANNEL||'msedge',headless:true});
-  const list=[];
-  try{
-    const page=await browser.newPage();
-    for(const [i,key] of ['hookA',...plan.order].entries()){
-      const shot=plan.shots[key],a=assets[shot.pictureId],voice=assets[shot.voiceId];
-      const file=a.id+a.ext,video=a.kind==='video';
-      let src='';
-      if(!video){
-        const jpg='still'+i+'.jpg';
-        const {x=0,y=0,w=1,h=1}=a.crop||{};
-        await run('-i',file,'-vf','crop=iw*'+w+':ih*'+h+':iw*'+x+':ih*'+y,'-frames:v','1','-q:v','2',jpg);
-        src='data:image/jpeg;base64,'+await readFile(join(directory,jpg),'base64');
-      }
-      const {base,overlay}=await page.evaluate(paint,{i,video,src,line:shot.caption,name:plan.productLabel});
-      if(base)await writeFile(join(directory,'base.jpg'),Buffer.from(base,'base64'));
-      await writeFile(join(directory,'overlay.png'),Buffer.from(overlay,'base64'));
-      const zoom=i%2?'1+0.075*on/150':'1.08-0.08*on/150';
-      const filter=video?'fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,tpad=stop_mode=clone:stop_duration=1':
-        "zoompan=z='"+zoom+"':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=150:s=1080x1920:fps=30";
-      await run('-i',video?file:'base.jpg','-i','overlay.png','-filter_complex',
-        '[0:v]'+filter+',setsar=1[v];[v][1:v]overlay=0:0:format=rgb,scale=out_range=tv:out_color_matrix=bt709,format=yuv420p[out]',
-        '-map','[out]','-an','-frames:v','150','-colorspace','bt709','-color_range','tv','-color_trc','bt709','-color_primaries','bt709','-c:v','libx264','-preset','veryfast','-threads','4','-crf','17','part'+i+'.mp4');
-      list.push({voice:voice.id+voice.ext});
-    }
-  }finally{await browser.close();}
-  await writeFile(join(directory,'parts.txt'),list.map((_,i)=>"file 'part"+i+".mp4'").join('\n'));
-  const audio=list.map((_,i)=>'['+(i+1)+':a]aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=5,asetpts=PTS-STARTPTS[a'+i+']').join(';')+
-    ';'+list.map((_,i)=>'[a'+i+']').join('')+'concat=n=6:v=0:a=1[voice]';
-  await run('-f','concat','-safe','1','-i','parts.txt',...list.flatMap(s=>['-i',s.voice]),'-filter_complex',audio,
-    '-map','0:v','-map','[voice]','-c:v','copy','-c:a','aac','-b:a','160k','-t','30','-movflags','+faststart','final.mp4');
+  const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:180000});
+  const rows=videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}));
+  const cues=captionCues(rows);
+  const parts=selection.parts||rows.map(r=>({id:r.pictureId,from:r.start,duration:r.duration,layout:r.layout}));
+  const filename=id=>assets[id].id+assets[id].ext;
+  const scenes=parts.map(p=>({start:p.from,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
+  await renderVertical(directory,'picture.mp4',scenes,ffmpeg,cues);
+  const total=Math.round(rows.reduce((n,r)=>n+r.duration,0)*10)/10;
+  const audio=rows.filter(r=>r.native||r.voiceId);
+  const args=['-i','picture.mp4'];
+  const filters=[];
+  for(const [i,row] of audio.entries()){
+    const id=row.native?.id||row.voiceId;
+    args.push('-i',filename(id));
+    // Keep the original samples of each direct line. No time stretching,
+    // dubbing over a speaking mouth or carrying sound from adjacent shots.
+    filters.push('['+(i+1)+':a]atrim=start='+(row.native?.offset||0)+':duration='+row.duration+
+      ',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,adelay='+Math.round(row.start*1000)+':all=1[a'+i+']');
+  }
+  if(audio.length){
+    filters.push(audio.map((_,i)=>'[a'+i+']').join('')+'amix=inputs='+audio.length+':normalize=0,apad,atrim=duration='+total+'[voice]');
+    args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[voice]','-c:a','aac','-b:a','160k');
+  }else args.push('-map','0:v','-an');
+  await run(...args,'-c:v','copy','-t',String(total),'-movflags','+faststart','final.mp4');
   const info=await inspectClip(join(directory,'final.mp4'));
-  if(!info.audio||info.width!==1080||info.height!==1920||Math.abs(info.duration-30)>.1)throw new Error('成片未通过时长、音轨或尺寸检查。');
-  await writeFile(join(directory,'captions.srt'),renderSubtitles(plan,'A'));
-  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',plan,assets,audioSource:'macOS 本地普通话',info},null,2));
+  if(info.audio!==!!audio.length||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
+    throw new Error('成片未通过时长、音轨或尺寸检查。');
+  await writeFile(join(directory,'captions.srt'),subtitleFile(cues));
+  const audioSource=[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
+  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,assets,audioSource,info},null,2));
 }

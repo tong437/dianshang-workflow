@@ -132,7 +132,7 @@ export function mountPicker(form,people){
     }
     const [name]=presentation({mode,automatic});
     const usage=mode==='product'?'本版以商品为主，保留人物选择。':
-      mode==='face'?'开头露脸，切商品后配旁白。':
+      mode==='face'?(rec.spoken?'开头对镜说一句，后续商品镜头配旁白。':'开头露脸，闭口表演，后配旁白。'):
       mode==='half'?'用动作展示搭配，后期加旁白。':
       person?'不露脸，沿用'+tones[person.tone]+'风格。':'不露脸，后期加旁白。';
     note.textContent='自动安排 · '+name+'。'+usage;

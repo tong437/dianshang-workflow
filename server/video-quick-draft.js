@@ -179,7 +179,7 @@ export async function speakLocally(text, filename, rate) {
   }
 }
 
-export async function prepareDraftMedia({ directory, plan, picture, pictures = { [picture.id]: picture }, original, variants, speech = speakLocally }) {
+export async function prepareDraftMedia({ directory, plan, picture, pictures = { [picture.id]: picture }, original, variants, speech = speakLocally, skipVoice=()=>false }) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   for (const asset of Object.values(pictures)) {
     const file = join(directory, asset.id + asset.ext);
@@ -190,6 +190,7 @@ export async function prepareDraftMedia({ directory, plan, picture, pictures = {
   const voices = {};
   for (const { key, duration } of slots) {
     const shot = next.shots[key];
+    if(skipVoice(shot)){shot.voiceId='';continue;}
     const id = 'voice-' + createHash('sha256').update(JSON.stringify(['tts-v1', shot.narration, duration])).digest('hex').slice(0, 32);
     const voiceFile = join(directory, id + '.aiff');
     let info;

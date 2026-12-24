@@ -2,7 +2,7 @@ import {visible} from './casting.js';
 import {canReference,chooseBase,compatible} from './material-choice.js';
 
 const round=n=>Math.round(n*10)/10;
-const labels={ai:'AI 生成',still:'本地商品图',video:'实拍剪辑',proof:'待补实拍',card:'后期信息卡'};
+const labels={ai:'AI 生成',still:'本地商品图',video:'实拍剪辑',proof:'待补实拍',card:'原图核对'};
 const needsProof=/实拍推开|连续实拍|保留真实结果|吸收速度|不留油印|油印|亮度实测|照明实测|照射距离|同一曝光|湿水测试|撕扯测试|拉力测试|实测对比/;
 
 function placement(label,mode){
@@ -13,13 +13,13 @@ function placement(label,mode){
   return '主体朝向不变，不在切镜时换手。';
 }
 
-function origin(r,shot,mode,first){
+function origin(r,shot,mode,first,showcase){
   if(r.asset?.kind==='video')return 'video';
-  if(shot.fact)return 'card';
   if(needsProof.test(r.action+r.line))return 'proof';
+  if(shot.fact)return 'card';
   if(shot.sourceMode==='still')return 'still';
   if(shot.sourceMode==='ai')return 'ai';
-  if(first&&mode!=='product')return 'ai';
+  if(first&&mode!=='product'||showcase)return 'ai';
   if(r.role==='核对资料')return 'card';
   if(mode==='product'||r.role==='包装细节')return 'still';
   if(r.role==='材质细节'&&!/涂|推开|试穿|演示|伸手|触碰|指缘|手背/.test(r.action))return 'still';
@@ -29,17 +29,19 @@ function origin(r,shot,mode,first){
 function acting(mode,product,r,first,last){
   if(r.source==='proof')return '保留连续真实操作，结果以同款实拍为准。';
   if(r.source==='video')return '跟随原素材动作剪切，复核人物、款式与授权。';
-  if(r.source==='card')return '留白后期排字，核对依据，不让模型生成规格。';
+  if(r.source==='card')return '沿商品实物轻推，核实信息只随旁白和字幕出现。';
   if(r.source==='still')return '按同款原图可见范围轻推，不加入人物。';
   const subject=/护手油/.test(product)?'瓶身':/手电筒/.test(product)?'筒身':/针织帽/.test(product)?'帽沿':/挂抽|悬挂.*纸/.test(product)?'抽口':'商品正面';
   if(mode==='product')return '主体静置，仅调整机位，画面不出现手或人脸。';
   if(r.direct){
     const expression=last?'轻点头，语气放缓':/[？?]/.test(r.line)?'略抬眉，带着疑问':'自然微笑，语气轻松';
+    if(/针织帽/.test(product))return expression+'。直视镜头，帽子保持佩戴，嘴部无遮挡，句末再移开视线。';
     return expression+'。说话时直视镜头，嘴部无遮挡，'+subject+'停在脸侧下方，句末再移开视线。';
   }
-  if(mode==='hands')return '只拍双手和商品，动作从画面下缘开始，指尖避开'+subject+'，完成后停半拍。';
+  if(mode==='hands')return '仅手部入镜，手势跟随动作，避免长时间遮挡主体，结束后停半拍。';
   if(mode==='pov')return '视线先落在'+subject+'，再随手部移向操作点，镜头不反打，不露正脸。';
   if(r.framing==='特写')return '切到'+subject+'，手势承接前镜，不带人脸，不动口。';
+  if(/针织帽/.test(product))return (first?'肩膀放松，视线自然看向镜头':last?'微笑回看镜头，双手放松':'眼神跟着转头方向，指尖不挡图案')+'，嘴唇自然闭合。';
   return (first?'放松肩膀，轻轻微笑':last?'自然点头，动作放慢':'表情专注')+
     '，视线落在'+subject+'，保持嘴部自然闭合，动作结束后停半拍。';
 }
@@ -49,22 +51,22 @@ export function directRows(rows,plan){
   const {mode}=plan.casting;
   rows.forEach((r,i)=>{
     const shot=plan.shots[r.key],first=i===0,last=i===rows.length-1;
-    r.source=origin(r,shot,mode,first);
+    r.source=origin(r,shot,mode,first,plan.item&&mode==='product'&&i<2);
     r.mode=labels[r.source];
     const possible=visible(mode)&&r.source==='ai'&&r.framing!=='特写';
-    const auto=!plan.casting.automatic&&mode==='face'&&(first||last)&&r.role!=='材质细节';
+    const auto=mode==='face'&&(first||last)&&r.role!=='材质细节'&&(!plan.casting.automatic||plan.withSpeech&&first);
     r.direct=possible&&(shot.delivery==='direct'||!shot.delivery&&auto);
     if(!possible&&shot.delivery==='direct')r.issues.push('此镜不适合对镜口播，改为旁白');
     r.voice=r.direct?'对镜口播':'画外音';
     if(r.direct){
       r.camera='固定';r.framing='中景';
-      if(!shot.manualDirection)r.action='正面保持半身构图，商品停稳后再开口';
+      if(!shot.manualDirection)r.action=plan.item?.kind==='hat'?'正面半身，保持佩戴，理好帽沿后看向镜头开口':'正面保持半身构图，商品停稳后再开口';
       if(r.duration>15)r.issues.push('口播超过单段上限，请缩句或改旁白');
     }
     r.acting=shot.acting?.trim()&&r.source==='ai'?shot.acting.trim():acting(mode,plan.productLabel,r,first,last);
     if(plan.casting.automatic&&mode==='face'&&r.source==='ai'&&!r.direct&&!shot.manualDirection){
       if(first){
-        r.action='人物自然看向镜头，再低头看商品，不开口';
+        r.action=plan.item&& !/开口|讲话|直视|口播/.test(r.action)?'人物不开口，'+r.action:'人物自然看向镜头，再低头看商品，不开口';
         r.framing='中景';r.camera='固定';
         if(!shot.acting?.trim())r.acting='微笑，视线由镜头转向商品，嘴部保持自然闭合。';
       }else{
@@ -77,14 +79,15 @@ export function directRows(rows,plan){
       r.action='手把商品移入取用位置，正面朝镜头。';
       r.framing='近景';
     }
-    if(mode==='product'&&r.source==='ai'&&!shot.manualDirection)r.action='固定商品朝向，沿可见轮廓轻推。';
+    if(mode==='product'&&r.source==='ai'&&!shot.manualDirection&&!plan.item)r.action='固定商品朝向，沿可见轮廓轻推。';
     if(r.source==='proof')r.issues.push('此镜不生成模拟效果，请绑定同款实拍');
     if(r.source==='still'&&!r.asset)r.issues.push('待补可用商品原图');
     if(r.source==='still'&&r.asset?.rights==='preview')r.issues.push('仅可审片，商用前需授权');
-    if(r.source==='still'||r.source==='card')r.action=r.acting;
+    if(r.source==='still'||r.source==='card')r.action=shot.manualDirection?r.action:
+      first?'从完整正面轻推，商品居中':last?'拉回完整商品，停稳收尾':r.framing==='特写'||shot.layout==='detail'?'缓推至原图可见局部':'保持商品完整，沿轮廓横移';
     if(r.source==='still'&&r.asset&&(r.asset.category==='营销海报'||r.asset.profile&&!r.asset.profile.usable))r.issues.push('此图仅供理解卖点，请更换画面');
     if(r.source==='proof'||r.source==='video')r.prompt=r.acting+' '+r.action;
-    else if(r.source!=='ai')r.prompt=r.acting;
+    else if(r.source!=='ai')r.prompt=r.action;
   });
 }
 
@@ -103,9 +106,9 @@ function partition(units){
     const last=units[i-1];
     for(let j=i-1;j>=0;j--){
       const length=round(last.end-units[j].from);
-      if(length>15||units[j].row.source!==last.row.source)break;
+      if(units[j].row.source!==last.row.source||last.row.source==='ai'&&length>15)break;
       if(last.row.source!=='ai'&&i-j>1)break;
-      const cost=best[j].cost+Math.max(4,Math.ceil(length))*100+10+
+      const cost=best[j].cost+Math.max(4,Math.ceil(length))*100+10+(last.row.source==='ai'?Math.abs(10-length)*.12:0)+
         (j&&units[j-1].row.direct===units[j].row.direct?1:0);
       if(!best[i]||cost<best[i].cost)best[i]={cost,ranges:[...best[j].ranges,units.slice(j,i)]};
     }
@@ -114,14 +117,14 @@ function partition(units){
 }
 
 export function shootPlan(board,assets,notes=''){
-  const {rows,casting,edit}=board;
+  const {rows,casting,edit,item}=board;
   const candidates=assets.filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&canReference(a)&&
     ['owned','licensed','preview'].includes(a.rights));
   const bound=rows.map(r=>r.asset).filter(a=>a?.kind==='image');
-  const base=chooseBase(bound)||bound.find(a=>!a.profile?.multi&&canReference(a))||chooseBase(candidates)||candidates[0]||bound[0];
+  const base=assets.find(a=>a.id===item?.anchor&&!a.conflict)||chooseBase(bound)||bound.find(a=>!a.profile?.multi&&canReference(a))||chooseBase(candidates)||candidates[0]||bound[0];
   const anchor=candidates.find(a=>a.id===base?.id)||candidates.find(a=>compatible(base,a));
-  const variant=[base?.profile?.color,base?.profile?.spec].filter(Boolean).join(' ');
-  const lock=[notes.trim()||placement(board.product,casting.mode),variant&&'商品款式固定为'+variant+'。','保持同一机位轴线、光向和惯用手。'].filter(Boolean).join('');
+  const variant=[base?.profile?.color&&base.profile.color+'色系',base?.profile?.spec].filter(Boolean).join(' ');
+  const lock=[notes.trim()||placement(board.product,casting.mode),variant&&'外观基准为'+variant+'，以图为准。',item?.limit,'保持同一机位轴线、光向和惯用手。'].filter(Boolean).join(' ');
   const segments=partition(rows.flatMap(unitsFor)).map((units,index)=>{
     const from=units[0].from,end=units.at(-1).end,source=units[0].row.source;
     const list=units.map(u=>u.row);
@@ -132,32 +135,38 @@ export function shootPlan(board,assets,notes=''){
     for(const {from:a,end:b,row:r} of units){
       if(r.asset?.kind==='image'&&!compatible(base,r.asset))problems.push('画面与基准款式不一致，请换同款图');
       if(r.duration>15&&r.direct)problems.push('口播过长，请先拆句或改旁白');
-      if(a===r.start)lines.push({at:r.start,voice:r.voice,text:r.line});
+      if(a===r.start)lines.push({at:r.start,end:r.end,voice:r.voice,text:r.line,key:r.key,direct:r.direct,goal:r.label,method:r.method});
       if(a>r.start)lines.push({at:a,voice:'承接前句',text:'不重复录制'});
       const cuts=r.cuts.filter(c=>c.start<b&&c.end>a);
       for(const [j,c] of cuts.entries()){
         const start=round(Math.max(a,c.start)-from),stop=round(Math.min(b,c.end)-from);
-        const action=ai?c.shot:['proof','video'].includes(source)?r.prompt:r.acting;
+        const action=ai?c.shot:['proof','video'].includes(source)?r.prompt:r.action;
         parts.push(start+'–'+stop+' 秒　'+action+(ai&&!j?'。'+r.acting:''));
       }
     }
-    if(source==='still')problems.push(...list[0].issues);
+    if(source==='still'||source==='card')problems.push(...list[0].issues);
     if(source==='proof')problems.push('需同款实拍，不能用合成画面证明效果');
     if(source==='video'&&list[0].asset.duration<length)problems.push('实拍时长不足');
     if(ai&&!anchor)problems.push('缺同款干净商品图');
-    const images=ai?[...new Set([anchor,...list.map(r=>r.asset)].filter(a=>a&&candidates.includes(a)&&compatible(base,a)).map(a=>a.id))].slice(0,2):source==='still'&&list[0].asset?[list[0].asset.id]:[];
+    const images=ai?[...new Set([anchor,...list.map(r=>r.asset)].filter(a=>a&&candidates.includes(a)&&compatible(base,a)).map(a=>a.id))].slice(0,2):['still','card'].includes(source)&&list[0].asset?[list[0].asset.id]:[];
     const portraits=ai&&visible(casting.mode)&&list.some(r=>r.framing!=='特写')?
       (casting.person?.photos||[]).slice(0,casting.mode==='half'?2:1):[];
     const refs=[...new Set(list.map(r=>r.reference).filter(s=>s&&!s.includes('独立编排')))];
     if(seconds>length)parts.push(length+'–'+seconds+' 秒　保持最后姿势，余量剪掉。');
     const previous=rows.find(r=>r.end===from);
-    const continuity=from&&ai?(previous?.source==='ai'?'承接前段末姿和道具位置。':previous?'切回原场景，恢复同一商品朝向。':'接续未完动作，不重新起手。'):'';
-    return {from,end,seconds,length,trim:round(Math.max(0,seconds-length)),ai,source,direct,
+    const continuity=from&&ai?(previous?.source==='ai'?
+      '上段已完成「'+previous.action+'」。从动作结束状态接拍，不重复起手。':
+      previous?'切回原场景，恢复同一商品朝向。':'接续未完动作，不重新起手。'):'';
+    if(direct&&!portraits.length)problems.push('对镜口播缺人物参考图');
+    const finish=end===rows.at(-1)?.end?'定格在动作结果，留半拍自然收尾。':
+      '末尾保留「'+list.at(-1).action+'」的落点，停稳后切镜。';
+    return {from,end,seconds,length,finish,trim:round(Math.max(0,seconds-length)),ai,source,direct,
       label:labels[source],index,parts,lines,images,portraits,refs,continuity,problems:[...new Set(problems)]};
   });
   const groups=segments.filter(g=>g.ai);
   const billable=groups.reduce((n,g)=>n+g.seconds,0);
-  const summary=edit.cuts.length+' 镜 · AI '+groups.length+' 段共 '+billable+' 秒 · 其余 '+(segments.length-groups.length)+' 段';
+  const other=segments.length-groups.length;
+  const summary=[edit.cuts.length+' 镜',groups.length&&'AI '+groups.length+' 段共 '+billable+' 秒',other&&'本地或实拍 '+other+' 段'].filter(Boolean).join(' · ');
   return {segments,groups,billable,lock,summary,baseId:base?.id};
 }
 
@@ -166,7 +175,7 @@ export function segmentNote(g){
 }
 export function packNote(g){
   return [g.ai&&('商品图 '+g.images.length+' 张'),g.portraits.length&&'人物图 '+g.portraits.length+' 张（需单独授权）',
-    g.refs.length&&'对标线索 '+g.refs.length+' 条（仅分析）',g.direct&&'口型需另制'].filter(Boolean).join(' · ');
+    g.refs.length&&'对标线索 '+g.refs.length+' 条（仅分析）',g.direct&&'同步人声 · 需有声预检'].filter(Boolean).join(' · ');
 }
 
 

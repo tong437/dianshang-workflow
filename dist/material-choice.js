@@ -5,19 +5,38 @@ export function compatible(base,item){
   const a=base.profile,b=item.profile;
   if(!a||!b)return true;
   if(a.multi||b.multi)return false;
-  if(a.spec&&b.spec&&a.spec!==b.spec)return false;
+  const spec=p=>p.spec?.replace(/\s/g,'').replace('毫升','ml').toLowerCase();
+  if(a.spec&&b.spec&&spec(a)!==spec(b))return false;
   if(a.color&&b.color&&a.color!==b.color)return false;
+  if(a&&b&&(item.parent===base.id||base.parent===item.id))return true;
   if(b.category==='使用场景'&&b.environment&&!b.color&&!b.spec)return true;
-  return (!a.color&&!b.color||a.color===b.color)&&(!a.spec&&!b.spec||a.spec===b.spec);
+  return (!a.color&&!b.color||a.color===b.color)&&(!a.spec&&!b.spec||spec(a)===spec(b));
 }
-export function chooseBase(assets){
-  const pool=assets.filter(a=>a.kind==='image'&&!a.conflict&&a.profile?.usable&&!a.profile.multi&&!a.profile.environment);
-  const score=a=>({白底图:100,商品全貌:80,商品特写:55,使用场景:45,真人展示:30}[a.category]||0)
-    +(a.profile.model?20:0)-(a.profile.flags.length*4)+Math.min(8,(a.width||0)/200);
+export function chooseBase(assets,requested=''){
+  const pool=assets.filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&a.profile?.usable&&!a.profile.multi&&!a.profile.environment&&!variantIssue(a.profile,requested));
+  const {colors,specs}=variantOf(requested);
+  const score=a=>(colors.includes(a.profile.color)?50:0)+(a.profile.spec&&specs.includes(a.profile.spec)?50:0)+
+    ({单包正面:95,白底图:100,商品全貌:80,商品特写:55,使用场景:45,真人展示:30}[a.category]||0)
+    +(a.profile.model?80:0)-((a.profile.flags?.length||0)*4)+Math.min(8,(a.width||0)/200);
   return pool.sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id))[0];
 }
 export function canReference(a){
-  return a.category!=='营销海报'&&(a.profile?a.profile.model:true);
+  return !a.alternate&&!a.conflict&&!['营销海报','真人展示'].includes(a.category)&&
+    (!a.profile||!!(a.profile.model&&!a.profile.multi&&!a.profile.flags?.length));
+}
+// Describe what can actually be fixed with the available material.
+export function materialGap(assets){
+  const images=assets.filter(a=>a.kind==='image'&&!a.alternate&&!a.conflict);
+  if(!images.length)return '缺同款商品图，请先在素材库获取详情图。';
+  const crop=images.filter(a=>canCrop(a)&&!canReference(a));
+  if(crop.length){
+    const kind=[...new Set(crop.map(a=>a.category).filter(Boolean))].slice(0,2).join('、')||'原图';
+    const reason=crop.some(a=>a.profile?.flags?.includes('广告文字'))?'含广告字':'需要复核';
+    return kind+reason+'。可在分镜中裁出完整单品，避开手部、文字和标注。';
+  }
+  if(images.every(a=>a.category==='真人展示'))return '现有图片都含人物，不能作为单品参考。请在素材库获取同款商品图。';
+  const problems=[...new Set(images.flatMap(a=>a.profile?.flags||[]))].slice(0,3);
+  return (problems.length?'图片含'+problems.join('、'):'没有可确认的单款外观')+'，请补充同款商品图。';
 }
 export function usage(a,base){
   if(!a.profile)return '待识别';
@@ -36,7 +55,7 @@ export function selectShot(shot,assets){
   if(!action||shot.fact||shot.layout==='check')return base;
   const night=/夜|照明|光束|锁孔|台阶/.test(text);
   const score=a=>(a.profile.environment&&night?8:0)+(a.profile.words||[]).filter(w=>w.length>=2&&text.includes(w)).length-a.profile.flags.length;
-  return assets.filter(a=>a.kind==='image'&&!a.conflict&&a.profile?.usable&&compatible(base,a)&&a.category===action)
+  return assets.filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&a.profile?.usable&&compatible(base,a)&&a.category===action)
     .sort((a,b)=>score(b)-score(a))[0]||base;
 }
 
@@ -60,7 +79,7 @@ export function productClues(assets){
 
 // A source may be suitable for local editing while still blocked for upload.
 export function canCrop(a){
-  if(a.kind!=='image'||a.conflict||a.alternate||!['owned','licensed','preview'].includes(a.rights))return false;
+  if(a.kind!=='image'||a.conflict||a.alternate||a.category==='真人展示'||!['owned','licensed','preview'].includes(a.rights))return false;
   const p=a.profile;
   return canReference(a)||!!(p?.usable&&!p.multi&&!p.environment&&p.category!=='真人展示'&&
     p.flags.every(flag=>flag==='广告文字'));
@@ -68,6 +87,41 @@ export function canCrop(a){
 
 // A previous canvas can contain older crops made before local screening was added.
 export function validPack(pack,sources){
-  return pack.category==='单包正面'&&!pack.conflict&&canReference(pack)&&
-    sources.some(src=>src.id===pack.parent&&canCrop(src)&&(canReference(src)||pack.profile?.model));
+  if(pack.category!=='单包正面'||pack.conflict||!canReference(pack)||pack.profile?.edgeText)return false;
+  const src=sources.find(a=>a.id===pack.parent&&a.kind==='image'&&!a.conflict&&!a.alternate);
+  if(!src||!compatible(src,pack))return false;
+  if(canCrop(src))return !!(canReference(src)||pack.profile?.model);
+  // A previously saved single pack cut from a poster must pass a fresh
+  // crop-level inspection. The original itself is never a model input.
+  const p=src.profile;
+  return !!(src.category==='营销海报'&&p&&!p.multi&&p.color&&p.color===pack.profile?.color&&
+    !p.flags?.includes('疑似水印')&&pack.productId&&pack.productId===src.productId&&
+    pack.profile.packageFace&&pack.profile.model&&pack.region&&pack.region.w>0&&pack.region.h>0&&pack.region.w*pack.region.h<.65);
+}
+
+// Shared by setup, editing, rendering and LibTV. A crop is a new image,
+// never evidence for the source poster's claims, variants or video.
+export function planningAssets(assets=[],media=[],product){
+  const productId=String(product?.sourceProductId||product?.buyinEvidence?.productId||'');
+  const current=a=>!productId||!a.productId||String(a.productId)===productId;
+  const selected=assets.map(a=>current(a)?a:{...a,conflict:'商品 ID 已变更'});
+  const derived=media.filter(a=>a.kind==='image'&&current(a)&&validPack(a,selected)&&!selected.some(b=>b.id===a.id));
+  return [...selected,...derived.map(a=>({...a,name:'单品裁图'+(a.profile?.color?' · '+a.profile.color+'色':''),screened:true}))];
+}
+
+const identityColors=/冰蓝|天蓝|浅蓝|深蓝|宝蓝|藏蓝|玫红|大红|酒红|墨绿|浅绿|米白|纯白|纯黑|浅灰|深灰|奶白|[红蓝绿黑白黄灰粉紫橙棕]色/g;
+export function variantOf(value=''){
+  const normalized=value.normalize('NFKC').replaceAll('毫升','ml').replace(/\s/g,'').toLowerCase();
+  const colors=[...new Set([...(normalized.match(identityColors)||[]),
+    ...(normalized.match(/[红蓝绿黑白黄灰粉紫橙棕](?=瓶|款|帽|色款)/g)||[])].map(s=>s.replace('色','').at(-1)))];
+  const specs=normalized.match(/\d+(?:\.\d+)?(?:ml|抽(?!纸)|件装|片装|粒装)/g)||[];
+  return {colors,specs};
+}
+export function variantIssue(profile,text){
+  if(!profile)return '';
+  const {colors,specs}=variantOf(text);
+  if(profile.color&&colors.some(v=>!profile.color.includes(v)))return '颜色与商品基准图不符';
+  const expected=variantOf(profile.spec||'').specs;
+  if(expected.some(w=>specs.some(s=>s.replace(/^[\d.]+/,'')===w.replace(/^[\d.]+/,'')&&s!==w)))return '规格与商品基准图不符';
+  return '';
 }
