@@ -1,6 +1,10 @@
+import {everydayVariant} from './shoot-plan.js';
+import {castLine} from './casting.js';
+import {castSummary} from './presenters.js';
+import {routes} from './creative-route.js';
 import {chooseBase} from './material-choice.js';
 import { mountLibTV } from './libtv.js';
-import { buildBoard,boardHtml,boardText,matchPicture } from './ai-board.js';
+import { buildBoard,boardHtml,planHtml,boardText,matchPicture } from './ai-board.js';
 import { videoTimeline } from './video-plan.js';
 
 const h = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,6 +27,7 @@ export function fillEmptyPictures(plan,assets,imageId){
 export function scriptText(concept){
   const {plan}=concept;
   const lines=['# '+concept.title,concept.promise,concept.transfer,''];
+  if(plan.casting)lines.push('出镜安排　'+castLine(plan.casting),'');
   for(const v of ['A','B']){
     const timeline=videoTimeline(v,plan);
     lines.push('## '+v+' 版',timeline.map(t=>plan.shots[t.key].narration).join(' '),'');
@@ -32,6 +37,8 @@ export function scriptText(concept){
     const s=plan.shots[t.key];
     lines.push('',t.start+'–'+round(t.start+t.duration)+' 秒 · '+s.label,s.narration,
       '拍摄建议　'+(s.direction||'待定'),'合成画面　'+s.visual+' · '+(s.pictureName||'待补素材'),'依据　'+s.evidence);
+    if(s.acting)lines.push('表演　'+s.acting);
+    if(s.delivery)lines.push('声音　'+(s.delivery==='direct'?'对镜口播':'画外音'));
     if(s.reference) lines.push('结构参考　'+s.reference.title+' · '+s.reference.notes+' · '+s.reference.url);
   }
   if(concept.additional.length) lines.push('','## 可选补拍',...concept.additional);
@@ -41,7 +48,7 @@ export function scriptText(concept){
 export function mountScripts(panel,draft,state,task){
   const host=panel.querySelector('[data-script-editor]');
   if(!host||!draft) return;
-  let busy=state.busy, variant='A';
+  let busy=state.busy, variant='A',previewCast=null;
   const key='studio-scripts/'+task.id;
   const pictures=state.assets.filter(a=>a.kind!=='voice'&&!a.conflict&&(!a.profile||a.profile.usable));
   const images=pictures.filter(a=>a.kind==='image');
@@ -69,6 +76,7 @@ export function mountScripts(panel,draft,state,task){
   }
   function render(){
     const c=data.concepts[data.selected], p=c.plan;
+    const cast=p.casting||previewCast;
     const assets=shot=>'<option value="">待补画面</option>'+pictures.map(a=>`<option value="${h(a.id)}" ${a.id===shot.pictureId?'selected':''}>${h(a.name)}${a.kind==='video'?' · '+a.duration+' 秒':''}</option>`).join('');
     const rows=['hookA','hookB',...p.order].map(k=>{
       const s=p.shots[k], i=p.order.indexOf(k);
@@ -80,8 +88,18 @@ export function mountScripts(panel,draft,state,task){
           <label class="shot-duration"><input type="number" min="1.5" max="20" step="0.1" required data-edit="duration" value="${s.duration}" aria-label="${h(s.label)}时长（秒）" ${k==='hookB'?'readonly title="与开头 A 同步"':''}>秒</label>
         </div>
         <details class="shot-extra">
-          <summary>画面与依据 <span data-visual></span></summary>
+          <summary>${cast?'表演、声音与画面':'画面与依据'} <span data-visual></span></summary>
           <div class="production-fields">
+            ${cast?`<label class="field">声音安排<select data-edit="delivery">
+              <option value="">自动判断</option>
+              ${['face','half'].includes(cast.mode)?`<option value="direct" ${s.delivery==='direct'?'selected':''}>对镜口播</option>`:''}
+              <option value="voice" ${s.delivery==='voice'?'selected':''}>画外音</option>
+            </select></label>
+            <label class="field">画面来源<select data-edit="sourceMode">
+              <option value="">自动安排</option><option value="still" ${s.sourceMode==='still'?'selected':''}>本地商品图</option>
+              <option value="ai" ${s.sourceMode==='ai'?'selected':''}>AI 生成</option>
+            </select></label>
+            <label class="field">表情、视线与手势<input data-edit="acting" maxlength="100" value="${h(s.acting)}" placeholder="留空按出镜形式安排"></label>`:''}
             <label class="field">拍摄建议<input data-edit="direction" maxlength="100" value="${h(s.direction)}"></label>
             <label class="field">合成素材<select data-edit="pictureId">${assets(s)}</select></label>
             <label class="field">${s.fact?'已核实事实 · 修改请更新来源':'文案依据'}<input data-edit="evidence" maxlength="280" value="${h(s.evidence)}"></label>
@@ -92,8 +110,11 @@ export function mountScripts(panel,draft,state,task){
       </article>`;
     }).join('');
     const warnings=c.warnings.filter(w=>!w.includes(' · 补一张'));
-    host.innerHTML=`<div class="brief-between"><h2>选择创意方向</h2>
+    host.innerHTML=`<div class="brief-between"><h2>${h(routes[draft.input.route]?.label||'原创编导')} · ${data.concepts.length===1?'推荐方案':'选择创意方向'}</h2>
       <button class="button secondary small" type="button" data-export>导出脚本与分镜</button></div>
+      ${castSummary(cast)}
+      ${!p.casting?`<div class="brief-between"><small data-try-status>${previewCast?'试排不改服务器原稿。编辑会保存在此浏览器。':'旧稿可按所选人物和当前对标自动试排。'}</small>
+        <button type="button" class="button secondary small" data-try-cast>${previewCast?'退出试排':'按所选人物试排'}</button></div>`:''}
       <div class="script-choices">${data.concepts.map((item,i)=>`<button type="button" data-idea="${i}" aria-pressed="${i===data.selected}"><small>方案 ${i+1}　${item.provider==='deepseek'?'DeepSeek':'本地'} · ${item.plan.order.length+1} 镜</small><strong>${h(item.title)}</strong><span>${h(item.promise)}</span></button>`).join('')}</div>
       ${draft.input.useDeepSeek&&data.concepts.some(item=>item.provider==='local')?`<p class="script-note">${h(draft.director.message)}</p>`:''}
       <details class="brief-explain">
@@ -109,11 +130,15 @@ export function mountScripts(panel,draft,state,task){
         <p data-script-a ${variant==='A'?'':'hidden'}></p><p data-script-b ${variant==='B'?'':'hidden'}></p>
       </div>
       ${warnings.length?`<p class="script-note">${h(warnings.join(' '))}</p>`:''}
+      <div data-shoot></div>
+      <div class="brief-between" data-alternative hidden><small>${data.previous?.[data.selected]?'日常场景版仅保存在当前浏览器。':'缺验证实拍？可改成同一商品的日常取放脚本，保留时长和素材。'}</small>
+        <button type="button" class="button secondary small" data-everyday>${data.previous?.[data.selected]?'恢复改写前的方案':'改为日常场景'}</button></div>
       <details class="ai-board"><summary>AI 分镜预览 <span data-board-title></span></summary>
         <div data-board></div>
       </details>
       <details class="ai-board" data-libtv></details>
       <form data-storyboard-confirm>
+        ${cast?`<label class="field">全片场景与道具位置<input maxlength="120" data-continuity value="${h(p.continuity)}" placeholder="留空自动安排，例如瓶身在键盘右侧，右手从画面下方入镜"></label>`:''}
         <div class="brief-between"><h3>分镜编辑</h3><span class="muted-text">两个开头等长，共用正文 · 一段口播可以跨多个镜头</span></div>
         <div class="brief-fill fill-pictures" data-picture-fill hidden>
           <select aria-label="用于空镜头的商品图">${images.map(a=>`<option value="${h(a.id)}">${h(a.name)}</option>`).join('')}</select>
@@ -152,7 +177,12 @@ export function mountScripts(panel,draft,state,task){
     const syncLibTV=mountLibTV(host.querySelector('[data-libtv]'),{taskId:task.id,assets:pictures,token:data.token,projects:state.libtvDrafts??=[],media:state.libtvMedia??=[],concept:data.selected});
     let board;
     function updateBoard(){
-      board=buildBoard(c,pictures,draft.structure,variant);
+      board=buildBoard(cast&&!p.casting?{...c,plan:{...p,casting:cast}}:c,pictures,draft.structure,variant);
+      host.querySelector('[data-alternative]').hidden=!data.previous?.[data.selected]&&!(board.shoot?.segments.some(g=>g.source==='proof')&&everydayVariant(c));
+      const shoot=host.querySelector('[data-shoot]');
+      const opened=[...shoot.querySelectorAll('[data-piece][open]')].map(el=>el.dataset.piece);
+      shoot.innerHTML=planHtml(board,pictures,task.id);
+      for(const item of shoot.querySelectorAll('[data-piece]'))item.open=opened.includes(item.dataset.piece);
       host.querySelector('[data-board-title]').textContent=variant+' 版 · '+board.rows.length+' 段口播 · '+board.edit.cuts.length+' 镜 · 查看动作与素材';
       host.querySelector('[data-board]').innerHTML=boardHtml(board,task.id);
     }
@@ -179,7 +209,9 @@ export function mountScripts(panel,draft,state,task){
         if(!file) empty++;
         s.pictureName=file?.name||'';
         s.visual=!file?'待补商品画面':file.kind==='video'?'授权视频 · 请核对画面':({scenario:'商品全貌',detail:'商品特写',reason:'要点卡',check:'核对卡'}[s.layout]||'商品图');
-        row.querySelector('[data-visual]').textContent=issue||file?.name||s.visual;
+        const planned=board.rows.find(r=>r.key===k);
+        row.querySelector('[data-visual]').textContent=[planned?.voice,planned?.source&&planned.mode,issue||file?.name||s.visual].filter(Boolean).join(' · ');
+        if(planned?.acting&&row.querySelector('[data-edit=acting]'))row.querySelector('[data-edit=acting]').placeholder=planned.acting;
         const dense=s.narration.replace(/[，。！？、,.!? ]/g,'').length>s.duration*4.6;
         const warn=s.fact&&s.narration!==draft.concepts[data.selected].plan.shots[k].narration&&s.evidence===draft.concepts[data.selected].plan.shots[k].evidence;
         if(!s.narration.trim()||warn) invalid=true;
@@ -199,8 +231,9 @@ export function mountScripts(panel,draft,state,task){
       const different=panel.querySelector('[name=referenceId]').value!==draft.input.referenceId;
       const blocked=invalid||different||total>90;
       syncLibTV(board,blocked||busy);
+      const proof=board.shoot?.segments.some(g=>g.source==='proof');
       form.querySelector('[data-ready]').textContent=different?'主对标已变更，请回创作设置重新生成。':total>90?'最长 90 秒，请缩短镜头。':
-        invalid?'请补齐口播或更新依据。':missing?'还有 '+missing+' 处待补画面，可先听配音。':'画面已配齐，请核对口播和素材。';
+        invalid?'请补齐口播或更新依据。':proof?'效果镜头还需同款实拍，图片预览仅供检查节奏。':missing?'还有 '+missing+' 处待补画面，可先听配音。':'画面已配齐，请核对口播和素材。';
       form.querySelector('[data-brief-go="library"]').hidden=!missing;
       form.querySelector('[data-picture-fill]').hidden=!images.length||!empty;
       for(const btn of form.querySelectorAll('[data-submit-script]')){
@@ -212,11 +245,12 @@ export function mountScripts(panel,draft,state,task){
     }
     form.oninput=event=>{
       const el=event.target, field=el.dataset.edit;
+      if(el.hasAttribute('data-continuity')){p.continuity=el.value;refresh();save();return;}
       if(!field)return;
       const k=el.closest('[data-key]').dataset.key;
       const s=p.shots[k];
       if(field==='pictureId')s.manualPicture=true;
-      if(field==='direction'){s.camera='';s.framing='';}
+      if(field==='direction'){s.manualDirection=true;s.camera='';s.framing='';}
       s[field]=field==='duration'?+el.value:el.value;
       if(field==='duration'&&k==='hookA'){
         p.shots.hookB.duration=s.duration;
@@ -225,10 +259,30 @@ export function mountScripts(panel,draft,state,task){
       refresh();save();
     };
     form.payload=()=>({motion:mode.value,previewToken:data.token,referenceId:draft.input.referenceId,concept:data.selected,
-      order:p.order,shots:Object.fromEntries(Object.entries(p.shots).map(([k,{narration,evidence,pictureId,duration,direction}])=>[k,{narration,evidence,pictureId,duration,direction}]))});
+      continuity:p.continuity,order:p.order,shots:Object.fromEntries(Object.entries(p.shots).map(([k,{narration,evidence,pictureId,duration,direction,acting,delivery,sourceMode}])=>[k,{narration,evidence,pictureId,duration,direction,acting,delivery,sourceMode}]))});
     host.onclick=e=>{
       const button=e.target.closest('button');
       if(!button)return;
+      if(button.hasAttribute('data-everyday')){
+        data.previous??={};
+        if(data.previous[data.selected]){
+          data.concepts[data.selected]=data.previous[data.selected];delete data.previous[data.selected];
+        }else{
+          const next=everydayVariant(c);
+          if(!next)return;
+          data.previous[data.selected]=c;data.concepts[data.selected]=next;
+        }
+        render();save();return;
+      }
+      if(button.hasAttribute('data-try-cast')){
+        try{previewCast=previewCast?null:panel.querySelector('[data-quick-draft]').previewCasting();render();}
+        catch(e){host.querySelector('[data-try-status]').textContent=e.message;}
+        return;
+      }
+      if(button.hasAttribute('data-range')){
+        const target=host.querySelector('[data-piece="'+button.dataset.range+'"]');
+        target.open=!target.open;return;
+      }
       const {idea,move,listen}=button.dataset;
       if(button.hasAttribute('data-fill-image')){
         const id=form.querySelector('[data-picture-fill] select').value;

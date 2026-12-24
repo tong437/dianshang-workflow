@@ -1,6 +1,7 @@
+import {createPresenterLibrary} from './presenters.js';
 import { buyinTarget } from '../dist/product-source.js';
 import { productSource,cardGallery } from './product-material.js';
-import { referenceCues } from './video-director.js';
+import { routeGuide,referenceCues } from './video-director.js';
 import { createBreakdowns } from './reference-breakdown.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -16,6 +17,10 @@ import { creatorHub } from './reference-search.js';
 const hub=creatorHub();
 const staticFiles = new Map([
   ['/product-source.js', ['product-source.js', 'text/javascript; charset=utf-8']],
+  ['/shoot-plan.js', ['shoot-plan.js','text/javascript; charset=utf-8']],
+  ['/casting.js', ['casting.js','text/javascript; charset=utf-8']],
+  ['/presenters.js', ['presenters.js','text/javascript; charset=utf-8']],
+  ['/creative-route.js', ['creative-route.js', 'text/javascript; charset=utf-8']],
   ['/video-style.js', ['video-style.js', 'text/javascript; charset=utf-8']],
   ['/material-choice.js', ['material-choice.js', 'text/javascript; charset=utf-8']],
   ['/ai-board.js', ['ai-board.js', 'text/javascript; charset=utf-8']],
@@ -75,7 +80,7 @@ async function readJson(request, limit = 24_576) {
   }
 }
 
-export function createWorkbenchServer({ buyin = createBuyinService(), production = createVideoProduction(),
+export function createWorkbenchServer({ buyin = createBuyinService(), production = createVideoProduction(), presenters=createPresenterLibrary(),
   breakdowns = createBreakdowns(), readReferenceMedia = createReferenceMedia() } = {}) {
   const server = createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -89,7 +94,20 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
     try {
       const url = new URL(request.url, 'http://' + host);
       const path = url.pathname;
-      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(libtv|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
+      if(path==='/api/presenters'){
+        if(request.method==='GET')return json(response,200,await presenters.list());
+        if(request.method==='POST'){
+          if(request.headers.origin&&request.headers.origin!=='http://'+host)throw new DiscoveryError(403,'请从本地工作台管理人物。');
+          return json(response,200,await presenters.update(await readJson(request,23*1024*1024)));
+        }
+      }
+      const portrait=path.match(/^\/api\/presenters\/images\/([a-z0-9-]+)$/);
+      if(portrait&&request.method==='GET'){
+        const {bytes,mime}=await presenters.image(portrait[1]);
+        response.writeHead(200,{'Content-Type':mime,'Cache-Control':'private, max-age=3600','Cross-Origin-Resource-Policy':'same-origin'});
+        return response.end(bytes);
+      }
+      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(guide|libtv|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
       if (video) {
         const [, id, section, fileId, name] = video;
         const method = request.method;
@@ -104,7 +122,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           throw new DiscoveryError(404, '抖音商品任务不存在，请先保存商品任务。');
         }
         if(section==='libtv'&&!fileId&&method==='POST'){
-          return json(response,200,await production.libtvAction(id,product,await readJson(request)));
+          return json(response,200,await production.libtvAction(id,product,await readJson(request),presenters));
         }
         const source=productSource(product);
         if(source&&buyin.productHistory&&(!section||section==='materials')){
@@ -117,6 +135,12 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             {commodityId:latest.commodityId,promotionId:latest.promotionId});
         }
         const savedRefs = (state.references || []).filter(ref => ref.taskId === id);
+        if(section==='guide'&&method==='GET'&&fileId&&!name){
+          const ref=savedRefs.find(r=>r.id===fileId);
+          if(!ref)throw new DiscoveryError(404,'对标不在当前任务中。');
+          const mediaAnalysis=ref.transcript?.trim()?null:await breakdowns.forPlan(ref.url);
+          return json(response,200,routeGuide({transcript:ref.transcript,mediaAnalysis}));
+        }
         if (!section && method === 'GET') {
           const summary=await production.summary(id, task.brief, product);
           const draft=summary.storyboard;
@@ -185,6 +209,18 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             : savedRefs.find(r => r.id === input.referenceId);
           const refs = ref ? [{ id: ref.id, title: ref.title, url: ref.url, purpose: ref.purpose, notes: ref.notes, transcript: ref.transcript }] : [];
           if (section === 'storyboard') {
+            const selection=input.casting;
+            input.casting=await presenters.resolve(selection);
+            if(input.casting){
+              if(selection.automatic===true)input.casting.automatic=true;
+              input.casting.requestedId=selection.requestedId===input.casting.person?.id?selection.requestedId:'';
+              if(input.casting.mode==='product'&&selection.automatic&&selection.requestedId){
+                const chosen=(await presenters.list()).find(p=>!p.archived&&p.id===selection.requestedId);
+                if(chosen)input.casting.requestedId=chosen.id;
+              }
+              if(!input.casting.automatic)input.casting.requestedMode=selection.requestedMode===input.casting.mode?selection.requestedMode:'';
+              if(input.videoStyle==='A'&&input.casting.mode!=='product')throw new DiscoveryError(400,'商品展示只能使用仅商品模式。');
+            }
             if (refs.length && !String(input.referenceTranscript || '').trim() && !ref.transcript?.trim()) {
               refs[0].mediaAnalysis = await breakdowns.forPlan(ref.url) || await readReferenceMedia(ref);
             }

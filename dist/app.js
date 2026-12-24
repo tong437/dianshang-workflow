@@ -1,3 +1,4 @@
+import {mountLibrary} from './presenters.js';
 import { buyinTarget,detailLink,fetchBuyinDetail,collectBuyinGallery,plaza } from './product-source.js';
 import { analyzeButton, openBreakdown } from './breakdown.js';
 import { ideas, rank, mainWork } from './studio.js';
@@ -13,11 +14,12 @@ import { renderPilotEditor, runPilot } from './pilot-page.js';
 import { filterCandidates, mergeCandidates, referencePurposes, purposeName, makeEditorialDraft, noteMarkdown, suggestReference } from './reference-intake.js';
 const candidateFilters = new Map();
 const projects = new Map();
-let openLibraryFor;
+let openLibraryFor,openSetupFor;
 const mainFor = task => mainWork(task,state.references,projects.get(task.id));
 
 const glyphs = {
   rocket: '<path d="M7 14c-2 0-4 2-4 5 3 0 5-2 5-4M8 13l3 3c5-1 9-5 10-12-7 1-11 5-13 9Z"/><path d="m10 8-4 1-3 3 5 1m8 1-1 4-3 3-1-5"/><circle cx="16" cy="9" r="1.5"/>',
+  people: '<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 7M18 14a5 5 0 0 1 4 5v2"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
   box: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M9 15h6M6 7V4h12v3"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4z"/>',
@@ -48,6 +50,7 @@ const pages = {
   catalog: { label: '商品库', icon: 'inbox' },
   profile: { label:'商品资料', icon:'box' },
   tasks: { label: '创作项目', icon: 'grid' },
+  presenters: { label:'人物库', icon:'people' },
   references: { label: '找爆款', icon: 'film' },
   briefs: { label: '内容简报', icon: 'file' },
   budget: { label: '投流测算', icon: 'chart' },
@@ -68,7 +71,7 @@ const notice = document.querySelector('#notice');
 const state = loadState();
 const filters = { platform: '全部平台', query: '', sort: 'default', view: 'all', category: '' };
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
-const linkedTask=location.hash==='#briefs'&&new URLSearchParams(location.search).get('task');
+const linkedTask=['#briefs','#references'].includes(location.hash)&&new URLSearchParams(location.search).get('task');
 let selectedTaskId = linkedTask||sessionStorage.getItem('studio-task')||'';
 let mobileNav = false;
 let noticeTimer;
@@ -309,6 +312,7 @@ function go(page, task) {
 
 function render() {
   if(selectedTaskId) sessionStorage.setItem('studio-task',selectedTaskId);
+  if(location.hash==='#references'&&linkedTask&&location.search)history.replaceState(null,'',location.pathname+location.hash);
   const page = currentPage();
   const { label } = pages[page];
   releaseTrends?.();
@@ -330,6 +334,7 @@ function render() {
       </header>
       <main id="main" tabindex="-1" class="main-content">${page === 'products' ? renderProducts() : renderPage(page)}</main>
     </div>`;
+  if(page==='presenters')void mountLibrary(root.querySelector('[data-presenters]'));
   if(page==='references') void connectHub(root.querySelector('[data-form=online]'));
   if (page === 'budget') releaseTrends = mountTrends(root);
   document.title = `${label} · 带货工作台`;
@@ -338,10 +343,12 @@ function render() {
     if (!production.isConnected) return;
     const owner=state.tasks.find(item=>item.id===production.dataset.videoProduction);
     const openLibrary=openLibraryFor===owner.id||linkedTask===owner.id&&new URLSearchParams(location.search).has('library');
+    const linkedSetup=linkedTask===owner.id&&new URLSearchParams(location.search).has('setup');
     if(linkedTask===owner.id&&location.search)history.replaceState(null,'',location.pathname+location.hash);
-    openLibraryFor=undefined;
+    const openSetup=linkedSetup||openSetupFor===owner.id;
+    openSetupFor=undefined;openLibraryFor=undefined;
     return mountVideoProduction(production,owner,{
-      openLibrary,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
+      openSetup,openLibrary,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
         const {version}=await buyinBrowserRequest('ping','',4000);
         const [major,minor,patch]=String(version).split('.').map(Number);
         return major>0||minor>2||minor===2&&patch>=5;
@@ -460,6 +467,7 @@ function empty(title, description, action = '') {
 }
 
 function renderPage(page) {
+  if(page==='presenters')return '<section data-presenters>正在读取人物库…</section>';
   if (page === 'sources') return renderSources();
   if (page === 'buyin') return renderBuyin();
   if (page === 'catalog') return renderCatalog();
@@ -605,7 +613,7 @@ function renderReferences(task) {
       <div class="reference-top"><span class="stat-icon blue">${icon('film', 20)}</span>${platformBadge(reference.platform)}${reference===main ? badge('主对标', 'green') : ''}${reference.purpose ? badge(purposeName(reference.purpose), 'blue') : ''}${reference.relation ? badge(referenceRelations.find(([key]) => key === reference.relation)?.[1] || '未确认', 'muted') : ''}</div>
       <h2>${html(reference.title)}</h2><div class="work-details">${workMetadata(reference)}</div>${reference.counts ? `<div class="result-metrics">${metrics(reference)}</div>` : ''}<p>${html(reference.notes || '暂无拆解说明')}</p>
       ${reference.metricsSource ? `<p class="muted-text">数据来源 · ${html(reference.metricsSource)}</p>` : ''}
-      <div class="reference-bottom">${href(reference.url, '打开原作品')}${analyzeButton(reference,html)}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button ${reference===main ? 'secondary' : 'primary'} small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference===main ? '取消主对标' : '设为主对标'}</button></div>
+      <div class="reference-bottom">${href(reference.url, '打开原作品')}${analyzeButton(reference,html)}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button primary small" data-action="create-reference" data-id="${html(reference.id)}">采用此视频创作</button><button class="button secondary small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference===main ? '取消主对标' : '设为主对标'}</button></div>
     </article>`).join('')}</div>` : `<section class="panel">${empty('还没有对标素材', '粘贴一条作品链接，记录钩子、演示、节奏或购买理由。', `<button class="button primary" data-action="reference" data-id="${html(task.id)}">添加第一条对标</button>`)}</section>`;
   return onlinePanel(task) + `<div class="section-line"><span>${items.length} 条已入库 · ${main?'已选主对标':'请选择一条主对标'}</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容简报</button></div>${content}` + renderCandidateIntake(task) + renderDiscovery(task);
 }
@@ -844,9 +852,11 @@ document.addEventListener('click', event => {
           if(currentPage()==='briefs') return;
           setMain(owner,saved.id);
           persist('已选定主对标');
-          go('briefs',owner);
+          openSetupFor=owner.id;go('briefs',owner);
         }} : {label:'核对并加入',run:()=>referenceForm(owner,null,candidate)};
-      openBreakdown(saved||candidate,{html,href,showDialog,localPost,dialog,after});
+      openBreakdown(saved||candidate,{html,href,showDialog,localPost,dialog,after,onReport:guide=>{
+        if(saved)root.querySelector('[data-quick-draft]')?.dispatchEvent(new CustomEvent('report-ready',{detail:{id:saved.id,guide}}));
+      }});
       break;
     }
     case 'hub-refresh': void connectHub(button.form); break;
@@ -1101,10 +1111,18 @@ document.addEventListener('click', event => {
       break;
     }
     case 'save-result': if (task) saveDiscoveryResult(task, Number(value)); break;
+    case 'create-reference':
     case 'toggle-reference': {
       const reference = state.references.find(item => item.id === id);
       if (!reference) break;
       const owner=state.tasks.find(t=>t.id===reference.taskId);
+      if(button.dataset.action==='create-reference'){
+        setMain(owner,reference.id);
+        persist('已选定主对标');
+        openSetupFor=owner.id;
+        go('briefs',owner);
+        break;
+      }
       setMain(owner,mainFor(owner)===reference?'':reference.id);
       persist(reference.selected ? '已采用该对标' : '已取消采用');
       render();
@@ -1423,13 +1441,50 @@ document.querySelector('.skip-link').addEventListener('click', event => {
   document.querySelector('#main').focus();
 });
 
+// A side trip to the library keeps the live brief, unsaved form state and project intact.
+function switchPresenterView(page){
+  const main=root.querySelector('#main');
+  const brief=main?.querySelector('[data-video-production]');
+  if(!brief?.querySelector('[data-quick-draft]'))return false;
+  const library=main.querySelector('[data-presenter-visit]');
+  if(page==='presenters'&&!library){
+    const saved=document.createElement('div');
+    saved.hidden=true;
+    saved.dataset.savedBrief=String(window.scrollY);
+    saved.dataset.task=selectedTaskId;
+    saved.append(...main.childNodes);
+    const visit=document.createElement('section');
+    visit.dataset.presenterVisit='';
+    visit.innerHTML='<a href="#briefs" class="text-link">← 返回内容简报</a><section data-presenters>正在读取人物库…</section>';
+    main.append(saved,visit);
+    void mountLibrary(visit.querySelector('[data-presenters]'));
+  }else if(page==='briefs'&&library&&main.querySelector('[data-saved-brief]')?.dataset.task===selectedTaskId){
+    const saved=main.querySelector('[data-saved-brief]');
+    main.replaceChildren(...saved.childNodes);
+    brief.dispatchEvent(new Event('presenters-return'));
+    window.scrollTo(0,Number(saved.dataset.savedBrief));
+    main.querySelector('[data-manage-person]')?.focus({preventScroll:true});
+  }else return false;
+  root.querySelector('.sidebar').classList.remove('open');
+  root.querySelector('.nav-backdrop')?.remove();
+  for(const link of root.querySelectorAll('.sidebar .nav-link')){
+    link.classList.toggle('active',link.hash==='#'+page);
+    if(link.hash==='#'+page)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  root.querySelector('.crumb strong').textContent=pages[page].label;
+  document.title=pages[page].label+' · 带货工作台';
+  return true;
+}
+
 window.addEventListener('hashchange', async () => {
   if(['tasks','products','references','profile'].includes(currentPage())) {
     await workspaceWrite;
     await Promise.all(state.tasks.map(readProject));
   }
   mobileNav = false;
-  render();
+  if(!switchPresenterView(currentPage()))render();
+  else if(currentPage()==='briefs')return;
   if (currentPage() === 'buyin') void refreshBuyin();
   if (currentPage() === 'catalog') void refreshCatalog();
   document.querySelector('#main').focus({ preventScroll: true });

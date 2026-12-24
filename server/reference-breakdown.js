@@ -1,3 +1,4 @@
+import {routeGuide} from './video-director.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -58,7 +59,7 @@ export function breakdown(media){
     cards.push({name:truncated?'截取末段':'收尾',text:cta>=0?'引导购买，原片优惠与渠道需另行核对':ending.role,
       at:cta>=0?cta:timeline.length-1});
   }
-  return {timeline,cards,cutCount:media.scenes.length,created:media.created,notes:media.notes,
+  return {guide:routeGuide({mediaAnalysis:media}),timeline,cards,cutCount:media.scenes.length,created:media.created,notes:media.notes,
     duration:media.duration,fullDuration:media.fullDuration,hasAudio:media.hasAudio,cutScan:media.cutScan,
     speech:media.speech,speechAvailable:media.speechAvailable,visionAvailable:media.visionAvailable,
     sampledFrames:media.sampledFrames,itemId:media.itemId};

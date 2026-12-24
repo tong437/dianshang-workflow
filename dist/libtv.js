@@ -1,7 +1,16 @@
-import {chooseBase,compatible,canReference} from './material-choice.js';
+import {photoUrl} from './casting.js';
+import {packNote} from './shoot-plan.js';
+import {chooseBase,compatible,canReference,canCrop,validPack} from './material-choice.js';
 import { thumbnail } from './ai-board.js';
 
+export const actionTrial=1000;
+export function trialAction(product){
+  if(/手电筒/.test(product))return '手电筒放在夜间玄关的钥匙旁，弱暖灯照亮轮廓。一只手伸向手电筒并握住，保持手电筒关闭，不演示光束或射程。';
+  if(/针织帽/.test(product))return '只展示参考图中的一顶针织帽。一只手把帽子轻推到深色外套旁，展示针织纹理和配色，不出现手套或其他款式。';
+  if(/护手油/.test(product))return '护手油直立在键盘旁。一只手从键盘移向瓶身，轻轻握住，瓶底留在桌上。不开盖，不展示使用前后效果。';
+}
 function windowFor(board,index){
+  if(index===actionTrial)return {from:0,end:5,seconds:5,action:trialAction(board.product)};
   if(index<=-2){
     const part=productionPlan(board)[-index-2];
     return {...part,seconds:part.end-part.from};
@@ -13,6 +22,13 @@ function windowFor(board,index){
 
 export function libtvPrompt(board,index) {
   const g=windowFor(board,index);
+  if(!g&&board.shoot)return '本版全部为本地画面或待补实拍，没有需生成的片段。';
+  if(g?.ai&&board.shoot&&index>=0)return [board.product+'，'+g.seconds+' 秒，'+board.scene,board.shoot.lock,g.continuity,
+    g.direct?'对镜动作仅为预演，保持嘴部清晰，台词和口型另行处理。':'使用画外音，人物不说话。',
+    g.portraits?.length?'商品图只用于外观和标签。人物正面图用于统一人物、发型与服装。'+(g.portraits.length>1?'人物侧面图用于侧身动作。':'')+'无字幕、促销字样、配音或背景音乐。':'仅参考商品外观，保留款式与标签。无字幕、促销字样、配音或背景音乐。',
+    ...g.parts,'保持动作衔接，末尾停稳。'].filter(Boolean).join('\n');
+  if(g.action)return [(board.casting?.mode==='pov'?'第一人称视角。':'')+'竖屏 9:16，5 秒，固定近景，一镜到底。首帧看清商品，第一秒开始动作。',g.action,
+    '按图一保留商品颜色、形状和标识，不重绘标签。最后一秒停稳。无字幕、价格、配音和人脸。'].join('\n');
   if(g.ai)return productionPrompt(board,g);
   return [board.product+'，'+g.seconds+' 秒。'+board.scene,
     '参考图只用于商品外观，保留包装颜色和轮廓。不要重绘标签或展示看不到的一面。不要添加价格、字幕、促销贴纸或配音。',
@@ -22,8 +38,10 @@ export function libtvPrompt(board,index) {
 
 export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0}) {
   const photos=assets.filter(a=>a.kind==='image'&&!a.conflict&&canReference(a)&&['owned','licensed','preview'].includes(a.rights));
+  const cropSources=assets.filter(canCrop);
   const history=projects||[];
-  root.innerHTML=`<summary>LibTV · Seedance 2.0 Mini <span>单段试片与费用预估</span></summary>
+  root.innerHTML=`<summary>LibTV · Seedance 2.0 Mini <span><span data-status></span></span></summary>
+    <p data-preflight role="status"></p>
     <div class="brief-between"><div class="script-actions">
       <button type="button" class="button secondary small" data-login>登录 LibTV</button>
       <button type="button" class="button secondary small" data-check>检查连接</button></div>
@@ -40,18 +58,30 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
     <div data-media></div>
     <div class="libtv-gallery">${photos.map((a,i)=>`<div>${thumbnail(a,taskId)}
       <label><input type="checkbox" data-img="${i}"> 图 ${i+1}${a.crop&&(a.crop.w<1||a.crop.h<1)?' · 裁切':''}${a.rights==='preview'?' · 待授权':''}</label></div>`).join('')}</div>
-    <p data-photo-note class="board-meta">${photos.length?'选择 1–3 张同款图。点击可看原图，上传按缩略图范围裁切。':'请先到素材库补充商品图。'}不会上传对标视频、原声或商品链接。切换片段或修改分镜将刷新提示词。</p>
+    <p data-photo-note class="board-meta">${photos.length?'选择 1–3 张同款图。点击可看原图，上传按缩略图范围裁切。':'暂无可直接选用的原图。'}不会上传对标视频、原声或商品链接。切换片段或修改分镜将刷新提示词。</p>
+    <div data-person-pack hidden>
+      <div class="shoot-pics" data-person-images></div>
+      <label><input type="checkbox" data-person-consent> 已核对人物形象和授权，同意将所示人物图用于本次 LibTV 画布。人物图需通过平台审核。</label>
+    </div>
     <textarea aria-label="发送到 LibTV 的提示词" rows="6" maxlength="3000" data-prompt></textarea>
-    <label><input type="checkbox" data-consent> 已核对所选图和文字，有权上传至 LibTV 个人画布用于 AI 生成。</label>
-    <div class="script-actions"><button type="button" class="button primary" data-send disabled>创建画布草稿</button>
+    <label><input type="checkbox" data-consent> 已确认主体完整、同款且无广告水印，已核对文字，有权上传至 LibTV 个人画布用于 AI 生成。</label>
+    <div class="script-actions"><button type="button" class="button secondary" data-test-pack>预检素材（不上传）</button>
+      <button type="button" class="button primary" data-send disabled>创建画布草稿</button>
       <button type="button" class="button secondary" data-copy>复制提示词</button></div>
-    <p data-message role="status">先检查连接。创建草稿后在画布确认积分并手动生成。</p>
+    <p data-message role="status">预检将检查账号、模型和本地文件。创建草稿后在画布确认积分并手动生成。</p>
     <div data-history></div>`;
   const get=k=>root.querySelector('[data-'+k+']');
   const segment=get('segment'),size=get('size'),rate=get('rate-box'),cost=get('cost'),prompt=get('prompt');
   const boxes=[...root.querySelectorAll('[data-img]')];
   let board, busy=false, connected=false, blocked=false;
   const group=()=>windowFor(board,+segment.value);
+  const portrait=()=>{
+    const photos=group()?.portraits;
+    if(!photos?.length)return;
+    const {mode,person}=board.casting;
+    return {mode,id:person.id,version:person.version,photos};
+  };
+  const resetConsent=()=>{get('consent').checked=false;get('person-consent').checked=false;};
   let recovery;
   const ids=()=>[...(recovery?.imageId()?[recovery.imageId()]:boxes.filter(box=>box.checked).map(box=>photos[box.dataset.img].id)),...(recovery?.frameId()?[recovery.frameId()]:[])];
   function message(s){get('message').textContent=s;}
@@ -65,6 +95,7 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
     }));
   }
   function update(){
+    if(!board)return;
     const count=ids().length;
     const packSelected=!!recovery?.imageId();
     get('media').querySelector('[data-mix]').title=blocked?'请核对分镜与主对标，或等本轮制作完成。':'';
@@ -73,39 +104,72 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
     root.querySelector('.libtv-gallery').hidden=!!recovery?.imageId();
     for(const box of boxes)box.disabled=busy||!!recovery?.imageId()||(!box.checked&&count>=3);
     for(const el of [prompt,segment,size,get('consent'),get('login'),get('check')])el.disabled=busy;
-    get('send').disabled=busy||blocked||!connected||!get('consent').checked||!count||count>3||count===Number(!!recovery?.frameId())||!prompt.value.trim();
+    const selected=packSelected?media.filter(a=>a.id===recovery.imageId()):photos.filter((a,i)=>boxes[i].checked);
+    const details=selected.map(a=>[a.profile?.color,a.profile?.spec].filter(Boolean).join(' ')).filter(Boolean);
+    const plannedBase=assets.find(a=>a.id===board.shoot?.baseId);
+    const mismatch=group().problems?.find(x=>/不一致|口播过长/.test(x))||
+      (group().lines&&plannedBase&&selected.some(a=>!compatible(plannedBase,a))?'所选图片与分镜基准款式不一致':'');
+    const issue=mismatch||prompt.value.length>3000&&'提示词超过 3000 字，请精简'||(blocked?'请核对分镜、主对标或等待制作完成':!selected.length?
+      (photos.length?'请选择商品图':media.some(a=>a.category==='单包正面'&&!validPack(a,cropSources))?'旧裁图未通过当前检查，请重新裁图或补充同款图':cropSources.length?'缺干净参考图，展开本地裁图或补充同款图':'请补充同款商品图'):
+      count>3?'含末帧最多 3 张':selected.some(a=>selected.some(b=>!compatible(a,b)))?'颜色或规格不一致，请改选同款':
+      !prompt.value.trim()?'请填写提示词':group().seconds<4||group().seconds>15?'请选择 4–15 秒片段':'');
+    for(const el of root.querySelectorAll('[data-pack],[data-frame]'))el.disabled=busy;
+    const needsPerson=portrait()&&!get('person-consent').checked;
+    const stage=issue||(!connected?'待检查连接':!get('consent').checked?'待核对授权':needsPerson?'待核对人物授权':'可创建草稿');
+    get('status').textContent=group().seconds+' 秒 · '+stage;
+    get('preflight').textContent=[group().lines&&packNote(group()),group().direct&&'画布为无声模式，请另行处理口型。',group().action?'单动作试片仅验证外观和动作，保留原分镜。':'按所选分镜生成。',
+      selected.length?'商品参考图 '+selected.length+' 张 '+details.join('、')+'，请核对款式和授权。':'',stage].filter(Boolean).join(' ');
+    get('person-consent').disabled=busy;
+    get('test-pack').disabled=busy||!!issue;
+    get('send').disabled=busy||!!issue||!connected||!get('consent').checked||!!needsPerson;
     const quote=seconds=>{
       const points=Math.ceil(seconds*Number(rate.value));
       return points+' 积分'+(Number(cost.value)>0?'（约 ¥'+(points*Number(cost.value)/100).toFixed(2)+'）':'');
     };
     const hybrid=+segment.value<=-2;
     const all=hybrid?productionPlan(board).filter(p=>p.ai).reduce((sum,p)=>sum+p.end-p.from,0):board.edit.groups.reduce((sum,g)=>sum+g.seconds,0);
-    get('estimate').textContent=Number(rate.value)>0?'本段 '+quote(group().seconds)+(hybrid?' · 混剪共生成 ':+segment.value===-1?' · 另做全片 ':' · 全片 ')+all+' 秒 '+quote(all):'请填入预计每秒消耗的积分。';
+    get('estimate').textContent=Number(rate.value)>0?'本段 '+quote(group().seconds)+(hybrid?' · 混剪共生成 ':(+segment.value===-1||group().action)?' · 另做全片 ':' · 全片 ')+all+' 秒 '+quote(all):'请填入预计每秒消耗的积分。';
   }
   function refill(){
     delete prompt.dataset.edited;
     recovery.select(productionPlan(board),+segment.value);
     prompt.value=referencePrompt();
-    get('consent').checked=false;
+    resetConsent();
+    const person=portrait();
+    get('person-pack').hidden=!person;
+    const images=get('person-images');
+    images.replaceChildren();
+    if(person){
+      for(const [i,key] of person.photos.entries()){
+        const img=document.createElement('img');
+        img.src=photoUrl(key);img.alt=i?'人物侧面':'人物正面';
+        images.append(img);
+      }
+      images.append(board.casting.person.name+' · v'+person.version+' · '+person.photos.length+' 张人物参考图');
+    }
+    message('检查本段素材和提示词，预检不会上传图片。');
     const bound=board.rows.filter(r=>r.start<group().end&&r.end>group().from).map(r=>r.asset?.id);
     const rank=a=>a.id===base?.id?50:group().ai&&a.category===group().role?20:(bound.includes(a.id)?10:0)+(a.category==='商品全貌'?5:a.category==='包装细节'?2:0);
     const base=chooseBase(photos);
-    const best=photos.filter(a=>compatible(base,a)).sort((a,b)=>rank(b)-rank(a)).slice(0,board.type==='A'?2:1);
+    const planned=group().images?.map(id=>photos.find(a=>a.id===id)).filter(Boolean);
+    const best=planned||photos.filter(a=>compatible(base,a)).sort((a,b)=>rank(b)-rank(a)).slice(0,board.type==='A'?2:1);
     boxes.forEach((box,i)=>box.checked=best.includes(photos[i]));
     update();
   }
   function referencePrompt(){
     let text=libtvPrompt(board,+segment.value);
     if(recovery.imageId())text=text.replace('只取参考图正中间的深蓝色单包','只使用图一的单包外观');
-    if(recovery.frameId())text+='\n最后一张参考图是上一段末帧。从该构图接续，保持墙面、杯子、挂点、光线与机位一致。商品外观以第一张图为准。';
+    if(recovery.frameId())text+='\n商品参考图组的最后一张是上一段末帧。从该构图接续，保持道具、光线与机位一致。商品外观以第一张图为准。';
     return text;
   }
   async function request(action) {
-    if(busy)return;
-    const payload=action==='draft'?{action,slot:+segment.value<=-2?-2-(+segment.value):null,ids:ids(),seconds:group().seconds,resolution:size.value,
-      prompt:prompt.value,previewToken:token,confirmed:get('consent').checked}:{action};
+    if(busy||!board)return;
+    const sentBoard=board;
+    const payload=['draft','preflight'].includes(action)?{action,slot:+segment.value<=-2?-2-(+segment.value):null,ids:ids(),seconds:group().seconds,resolution:size.value,
+      prompt:prompt.value,previewToken:token,confirmed:get('consent').checked,
+      portrait:portrait(),portraitConfirmed:get('person-consent').checked}:{action};
     busy=true;update();
-    message(action==='draft'?'正在创建草稿，请勿重复提交。':action==='login'?'请在浏览器中完成 LibTV 授权。':'正在检查账号与 Mini 参数…');
+    message(action==='preflight'?'正在核对 Mini 参数并在本地准备图片…':action==='draft'?'正在创建草稿，请勿重复提交。':action==='login'?'请在浏览器中完成 LibTV 授权。':'正在检查账号与 Mini 参数…');
     try{
       const response=await fetch('/api/video-production/'+encodeURIComponent(taskId)+'/libtv',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -117,27 +181,35 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
         if(prior>=0)history.splice(prior,1);
         history.unshift(data.project);links();recovery.afterDraft();
         message(data.warning||'草稿已就绪，请打开画布检查素材、时长及积分后手动生成。');
-      }else message('LibTV 已连接，Mini 参数已核对。创建草稿不会自动生成视频。');
+      }else{
+        const info=data.prepared;
+        const account=data.accountSuffix?'（尾号 '+data.accountSuffix+'）':'';
+        message('LibTV 已连接'+account+'，Mini 参数已核对。'+(info?
+          (board!==sentBoard?'分镜已变化，请重新预检。':'预检通过 · '+info.resolution+' · '+info.seconds+' 秒 · 商品或场景图 '+info.images+' 张 · 人物图 '+info.portraits+' 张。未上传，平台审核以画布为准。'):
+          '创建草稿不会自动生成视频。'));
+      }
     }catch(e){connected=false;message(e.message+(action==='draft'?' 如已提交，请检查个人画布后再试。':''));}
-    finally{busy=false;get('consent').checked=false;update();}
+    finally{busy=false;resetConsent();update();}
   }
   get('login').onclick=()=>request('login');
   get('check').onclick=()=>request('check');
+  get('test-pack').onclick=()=>request('preflight');
   get('send').onclick=()=>request('draft');
   get('copy').onclick=async()=>{
     try{await navigator.clipboard.writeText(prompt.value);message('提示词已复制。');}
     catch{prompt.select();message('请手动复制选中文字。');}
   };
   segment.onchange=refill;
-  size.onchange=()=>{rate.value=size.value==='480p'?8:16;get('consent').checked=false;update();};
+  size.onchange=()=>{rate.value=size.value==='480p'?8:16;resetConsent();message('分辨率已变化，可重新预检。');update();};
   root.oninput=e=>{
-    if(e.target===prompt||boxes.includes(e.target))get('consent').checked=false;
+    if(e.target===prompt||boxes.includes(e.target)){resetConsent();message('内容已变化，可重新预检。');}
     update();
   };
   links();
-  recovery=mountMedia({host:get('media'),taskId,photos,media,concept,history,token,onChange:()=>{
+  recovery=mountMedia({host:get('media'),taskId,photos,cropSources,media,concept,history,token,onChange:()=>{
     if(!board||!recovery)return;
-    get('consent').checked=false;
+    resetConsent();
+    message('参考图已变化，可重新预检。');
     if(!prompt.dataset.edited)prompt.value=referencePrompt();
     update();
   }});
@@ -145,11 +217,14 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
   return (next,disabled)=>{
     blocked=disabled;
     const groups=next.edit.groups;
-    if(!groups.length){root.hidden=true;return;}
+    if(!groups.length){
+      get('consent').checked=false;get('send').disabled=true;
+      root.hidden=true;board=null;return;
+    }
     root.hidden=false;
     const previous=board;
     board=next;
-    if(previous&&previous.variant===next.variant&&JSON.stringify(previous.rows)===JSON.stringify(next.rows)){update();return;}
+    if(previous&&previous.edit.groups.length&&previous.variant===next.variant&&JSON.stringify(previous.rows)===JSON.stringify(next.rows)&&JSON.stringify(previous.shoot)===JSON.stringify(next.shoot)){update();return;}
     const plan=productionPlan(next);
     const hybrid=plan.some(p=>p.parts);
     get('route-title').textContent=hybrid?'推荐混剪 · 3 段模型画面 + 3 段本地素材 · 查看配套口播':'查看逐镜制作建议';
@@ -163,20 +238,25 @@ export function mountLibTV(root,{taskId,assets,token,projects,media=[],concept=0
       note.textContent='独立混剪方案，保留原脚本。回收前两段后可在本机合成，第三段可选用抽纸末帧。';
       get('route').prepend(note);
     }
-    const trial=next.total>5;
-    const previousIndex=segment.value;
+    const trial=next.total>5&&!next.shoot;
+    const previousIndex=previous?segment.value:'0';
     const i=Math.max(trial?-1:0,Math.min(+segment.value,groups.length-1));
     segment.replaceChildren(...groups.map((g,j)=>new Option('开头 '+board.variant+' · '+g.from+'–'+g.end+' 秒',j)));
     if(trial)segment.prepend(new Option('开头 '+board.variant+' · 前 5 秒试片',-1));
+    const action=next.total>5&&(!board.casting||['hands','pov'].includes(board.casting.mode))&&trialAction(board.product);
+    if(action)segment.prepend(new Option('单动作试片 · 5 秒（独立于脚本）',actionTrial));
     if(hybrid)segment.prepend(...plan.flatMap((part,j)=>part.parts?[new Option('混剪 '+part.from+'–'+part.end+' 秒 · '+part.label,-2-j)]:[]));
-    segment.value=String(hybrid&&!previous?-2:hybrid&&+previousIndex<=-2?previousIndex:i);refill();
+    const preferred=action&&(!previous&&!board.shoot||+previousIndex===actionTrial)?actionTrial:hybrid&&!previous&&!board.shoot?-2:hybrid&&+previousIndex<=-2?previousIndex:i;
+    segment.value=String(preferred);
+    if(segment.selectedIndex<0)segment.value='0';
+    refill();
   };
 }
 
 // A separate edit proposal keeps the saved script and its timing intact.
 export function productionPlan(board){
   const hanging=/挂抽|悬挂.*抽纸|挂式抽纸/.test(board.product);
-  const demo=hanging&&board.type==='B'&&board.total===30&&/台面/.test(board.scene);
+  const demo=(!board.casting||board.casting.mode==='hands')&&hanging&&board.type==='B'&&board.total===30&&/台面/.test(board.scene);
   if(demo)return [
     {label:'场景亮相',from:0,end:5,role:'商品全貌',ai:true,voice:'台面小，纸巾一定要放桌上吗？',
       parts:['0–2 秒　台面高度近景，白杯旁只有很窄的空位。第一秒画面上方已能看到挂抽的下缘。','2–5 秒　镜头缓慢上移，展示已挂在杯子左上方的单包挂抽，包装正面朝镜头，底部露出一点白纸。']},
@@ -188,6 +268,8 @@ export function productionPlan(board){
     {label:'本地裁切包装细节',from:20,end:25,role:'包装细节',voice:'先看每包抽数，再看一箱有几包。'},
     {label:'本地商品图收尾',from:25,end:30,role:'商品全貌',voice:'量好家里的空位，再选适合自己的规格。'}
   ];
+  if(board.shoot)return board.shoot.segments.map(g=>({from:g.from,end:g.end,ai:g.ai,label:g.label,role:g.direct?'对镜口播':'画外音',
+    voice:g.lines.map(l=>l.text).join(' ')}));
   return (board.rows||[]).map(r=>{
     const ai=r.role==='使用场景'&&r.asset?.kind!=='video'&&board.type!=='A';
     return {from:r.start,end:r.end,role:r.role,ai,label:ai?'模型演示':r.asset?.kind==='video'?'本地实拍剪辑':r.role==='核对资料'?'本地信息卡':'本地图片运镜'};
@@ -203,26 +285,26 @@ export function productionPrompt(board,part){
 
 
 // Local media is task-scoped. Only an explicit draft submission can upload it.
-function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
+function mountMedia({host,photos,cropSources,history,media,token,taskId,concept,onChange}){
   const base='/api/video-production/'+encodeURIComponent(taskId);
   const url=id=>base+'/assets/'+encodeURIComponent(id);
   host.innerHTML=`
     <div class="brief-between"><b>画布成片</b><button class="button secondary small" type="button" data-sync>回收画布视频</button></div>
     <div data-clips class="clip-row"></div>
     <p class="board-meta" data-sync-status role="status"></p>
-    <details data-editor><summary>从商品图裁出单包</summary>
+    <details data-editor><summary>本地裁图 · 提取同款商品</summary>
       <div class="pack-picker"><canvas width="360" height="360" aria-label="拖动框选商品"></canvas>
         <div><label>商品原图<select data-source></select></label>
-        <p>在左图拖动，框住完整挂孔和包装，避开价签。可重复框选。</p>
+        <p>在左图拖动，框住完整商品，避开广告文字和其他款式。可重复框选。</p>
         <canvas width="140" height="208" data-preview></canvas>
-        <button type="button" class="button secondary small" data-crop>保存单包图</button></div></div>
+        <button type="button" class="button secondary small" data-crop>检查并保存裁图</button><p role="status" data-crop-status></p></div></div>
     </details>
     <div class="libtv-settings">
-      <label>单包图<select data-pack></select></label>
+      <label>商品裁图<select data-pack></select></label>
       <label>衔接场景<select data-frame></select></label>
     </div>
     <div data-picks class="clip-row"></div>
-    <p class="board-meta">选用单包图后将替代下方原图。末帧只用作构图参考，打开画布后再检查场景衔接。</p>
+    <p class="board-meta">选用商品裁图后将替代下方原图。末帧只用作构图参考，打开画布后再检查场景衔接。</p>
     <details data-hybrid hidden>
       <summary>合成 30 秒审片稿 · 本地配音和字幕</summary>
       <div class="libtv-settings">
@@ -232,7 +314,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
         <label>收尾商品图<select data-hero></select></label>
       </div>
       <div data-lines></div>
-      <p>使用上方单包图。第 3 段可用抽纸末帧，后 15 秒用商品图。只在本机合成，不消耗积分。</p>
+      <p>使用上方商品裁图。第 3 段可用抽纸末帧，后 15 秒用商品图。只在本机合成，不消耗积分。</p>
       <button class="button primary" type="button" data-mix>制作 30 秒审片稿</button>
       <p role="status" data-mix-status></p>
     </details>`;
@@ -251,7 +333,9 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
   }
   const photoName=(a,i)=>'图 '+(i+1)+' · '+(a.category||'待核对');
   const hero=photos.find(a=>a.category==='商品全貌')||photos[0];
-  for(const name of ['source','hero'])fill(get(name),photos,'选择商品图',hero,photoName);
+  get('editor').hidden=!cropSources.length;
+  fill(get('source'),cropSources,'选择商品图',hero||cropSources[0],photoName);
+  fill(get('hero'),photos,'选择商品图',hero,photoName);
   const root=host.closest('[data-libtv]');
   let syncing=false,working=false,timer,attempts=0;
   const imageId=()=>get('pack').value;
@@ -263,7 +347,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
     a.append(img,document.createTextNode(label));return a;
   };
   function picks(){
-    get('picks').replaceChildren(...[imageId()&&link(imageId(),'单包正面'),frameId()&&link(frameId(),'场景末帧')].filter(Boolean));
+    get('picks').replaceChildren(...[imageId()&&link(imageId(),'商品裁图'),frameId()&&link(frameId(),'场景末帧')].filter(Boolean));
     onChange();
   }
   function redraw(){
@@ -278,8 +362,8 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
       card.append(video,label);return card;
     }));
     const available=media.filter(a=>!a.conflict);
-    const packs=available.filter(a=>a.category==='单包正面');
-    fill(get('pack'),packs,'使用下方原图',packs[0],(a,i)=>'单包 '+(i+1)+' · '+a.width+'×'+a.height);
+    const packs=available.filter(a=>validPack(a,cropSources));
+    fill(get('pack'),packs,'使用下方原图',null,(a,i)=>'裁图 '+(i+1)+' · '+a.width+'×'+a.height);
     fill(get('frame'),available.filter(a=>a.category==='场景末帧'),'不使用末帧',null,a=>{
       const i=list.findIndex(c=>c.id===a.parent);
       return '片段 '+(i+1)+' · '+(list[i]?.category||'末帧');
@@ -287,7 +371,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
     slots.forEach((el,i)=>fill(el,list.filter(a=>a.duration>=4.9&&a.duration<=5.3&&a.height>a.width),
       i===2?'抽纸末帧示意':'选择 5 秒片段',list.find(a=>a.slot===i),(a)=>'片段 '+(list.indexOf(a)+1)+' · '+a.category));
     get('sync').disabled=syncing||!history.some(d=>d.ready);
-    if(!get('sync-status').textContent)get('sync-status').textContent=list.length?'已保存在本机。画布重新生成后可再次回收。':'在 LibTV 生成后，展开此栏可自动回收视频和末帧。';
+    if(!get('sync-status').textContent)get('sync-status').textContent=list.length?'已保存在本机。画布重新生成后可再次回收。':'在 LibTV 生成后，点击回收画布视频可取回视频和末帧。';
     picks();
   }
   function merge(entries){
@@ -318,7 +402,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
     if(poll)timer=setTimeout(()=>{if(root.open&&root.isConnected)sync();},20000);
   }
   get('sync').onclick=()=>sync(true);
-  root.addEventListener('toggle',()=>{if(root.open){attempts=0;sync();}else clearTimeout(timer);});
+  root.addEventListener('toggle',()=>{if(!root.open)clearTimeout(timer);});
   get('pack').onchange=get('frame').onchange=picks;
   get('mix').onclick=async()=>{
     const btn=get('mix'),status=get('mix-status');
@@ -348,7 +432,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
 
   };
   get('source').onchange=()=>{
-    img=new Image();rect=null;
+    img=new Image();rect=null;start=null;get('crop-status').textContent='';
     const current=img;
     get('crop').disabled=true;
     canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
@@ -359,7 +443,7 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
       canvas.height=Math.round(360*img.height/img.width);
       const ctx=canvas.getContext('2d',{willReadFrequently:true});
       ctx.drawImage(img,0,0,360,canvas.height);
-      rect=suggestPack(ctx.getImageData(0,0,360,canvas.height));
+      rect=get('hybrid').hidden?{x:0,y:0,w:360,h:canvas.height}:suggestPack(ctx.getImageData(0,0,360,canvas.height));
       draw();get('crop').disabled=false;
     };
     img.src=url(get('source').value);
@@ -383,19 +467,19 @@ function mountMedia({host,photos,history,media,token,taskId,concept,onChange}){
   get('source').onchange();
   get('crop').onclick=async()=>{
     if(!rect||working)return;
-    working=true;get('crop').disabled=true;
+    working=true;get('crop').disabled=true;get('source').disabled=true;get('crop-status').textContent='正在本地处理裁图…';
     const crop={x:rect.x/360,y:rect.y/canvas.height,w:rect.w/360,h:rect.h/canvas.height};
     try{
       const {entries}=await post({action:'crop',id:get('source').value,crop});
       merge(entries);redraw();get('pack').value=entries[0].id;picks();
-      get('editor').open=false;get('sync-status').textContent='已保存单包图，原图保留。';
-    }catch(e){get('sync-status').textContent=e.message;}
-    finally{working=false;get('crop').disabled=false;}
+      get('crop-status').textContent='';get('editor').open=false;get('sync-status').textContent='已保存商品裁图，原图保留。';
+    }catch(e){get('crop-status').textContent=e.message;}
+    finally{working=false;get('crop').disabled=false;get('source').disabled=false;}
   };
   redraw();
   return {imageId,frameId,afterDraft(){
     get('sync').disabled=false;attempts=0;clearTimeout(timer);
-    timer=setTimeout(()=>{if(root.open)sync();},20000);
+
   },select(plan,index){
     const hybrid=!!plan[0]?.parts;
     get('hybrid').hidden=!hybrid;

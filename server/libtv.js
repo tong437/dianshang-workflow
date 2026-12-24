@@ -1,7 +1,7 @@
-import {canReference,compatible} from '../dist/material-choice.js';
+import {canReference,compatible,validPack} from '../dist/material-choice.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -29,6 +29,11 @@ export async function cli(args, cwd) {
     const job = exec(path,args,{cwd,env,timeout:args[0]==='login'?180000:60000,maxBuffer:4*1024*1024});
     job.child.stdin.end();
     const {stdout}=await job;
+    if(args[0]==='account'){
+      const uuid=JSON.parse(stdout)?.user?.uuid;
+      if(typeof uuid!=='string'||!uuid)throw Error('account');
+      return {suffix:uuid.slice(-4)};
+    }
     if ((args[0]==='node'&&args[1]!=='--x')||args[0]==='project' || args[0]==='model') return JSON.parse(stdout);
   } catch (e) {
     if (/未登录|401|登录失效/.test(e.stderr||'')) fail(401,'请先登录 LibTV，再检查连接。');
@@ -50,9 +55,9 @@ export async function prepareImage(asset, file, output) {
 export function createLibTV({run=cli,prepare=prepareImage}={}) {
   const running=new Set();
   let login=false;
-  return async function libtv(taskId,input,{load,remember,path}) {
+  return async function libtv(taskId,input,{load,remember,path,presenters}) {
     const action=input?.action;
-    if(!['login','check','draft'].includes(action)) fail(400,'未知的 LibTV 操作。');
+    if(!['login','check','preflight','draft'].includes(action)) fail(400,'未知的 LibTV 操作。');
     if(login || running.has(taskId)) fail(409,'LibTV 正在处理，请稍候。');
     running.add(taskId);
     login=action==='login';
@@ -61,9 +66,11 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
       folder=await mkdtemp(join(tmpdir(),'workbench-libtv-'));
       const call=(...args)=>run(args,folder);
       let selected,hash;
-      if(action==='draft'){
+      const portraits=[];
+      const draft=action==='draft';
+      if(draft||action==='preflight'){
         const {prompt,seconds,ids,resolution,previewToken}=input;
-        if(input.confirmed!==true || typeof prompt!=='string'||!prompt.trim()||prompt.length>3000||prompt.includes('\0')||
+        if((draft&&input.confirmed!==true) || typeof prompt!=='string'||!prompt.trim()||prompt.length>3000||prompt.includes('\0')||
           !Number.isInteger(seconds)||seconds<4||seconds>15||!['480p','720p'].includes(resolution)||
           !Array.isArray(ids)||ids.length<1||ids.length>3||new Set(ids).size!==ids.length)
           fail(400,'请确认图片授权、提示词和 4–15 秒的单段设置。');
@@ -72,30 +79,60 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
         selected=ids.map(id=>[...state.assets,...(state.libtvMedia||[])].find(a=>a.id===id&&a.kind==='image'&&!a.conflict&&canReference(a)&&
           ['owned','licensed','preview'].includes(a.rights)&&/^[a-zA-Z0-9_-]{1,80}$/.test(id)&&/^\.(jpg|jpeg|webp|png)$/.test(a.ext)));
         if(selected.some(a=>!a))fail(400,'所选图片已失效或不符合条件，请重新选图。');
+        if(selected.some(a=>a.category==='单包正面'&&!validPack(a,state.assets)))
+          fail(400,'旧裁图未通过当前检查，请重新裁图或选择同款商品图。');
+        if(selected.every(a=>a.category==='场景末帧'))fail(400,'末帧只能辅助衔接，请选择商品图。');
         if(selected.some(a=>selected.some(b=>!compatible(a,b))))fail(400,'参考图颜色或规格不同，请选择同款。');
-        hash=createHash('sha256').update(JSON.stringify([previewToken,prompt,seconds,resolution,selected.map(a=>[a.id,a.crop])])).digest('hex');
+        const refs=[previewToken,prompt,seconds,resolution,selected.map(a=>[a.id,a.crop])];
+        if(input.portrait!=null){
+          const {id,version,mode,photos}=input.portrait;
+          if(!presenters||!['face','half'].includes(mode)||!Array.isArray(photos)||!photos.length||
+            (draft&&input.portraitConfirmed!==true))fail(400,'请核对人物图和上传授权。');
+          const saved=state.storyboard.input?.casting;
+          if(saved&&(saved.mode!==mode||saved.person?.id!==id||saved.person?.version!==version))
+            fail(409,'人物与已保存的分镜不符，请重新生成方案。');
+          const {person}=await presenters.resolve({id,version,mode});
+          const allowed=person.photos.slice(0,mode==='half'?2:1);
+          if(JSON.stringify(allowed)!==JSON.stringify(photos))fail(409,'人物图已更换，请重新核对。');
+          portraits.push(...allowed);
+          refs.push([id,version,mode,allowed]);
+        }
+        hash=createHash('sha256').update(JSON.stringify(refs)).digest('hex');
         const prev=state.libtvDrafts?.find(d=>d.hash===hash&&d.ready);
-        if(prev)return {project:prev};
+        if(draft&&prev)return {project:prev};
       }
       if(login)await call('login','web','--open');
-      await call('account','info');
+      const account=await call('account','info');
       const {schema}=await call('model',model);
       const p=schema?.properties;
       const supports=(field,value)=>p?.[field]?.enum?.some(v=>(v.value??v)===value);
-      const n=selected?.length||1;
+      const n=(selected?.length||1)+portraits.length;
       const range=p?.modeType?.items?.image2video;
       // The CLI lists Seedance but returns StarVideo in schema.modelName. Match the stable key.
       if(schema?.modelKey!=='star-video2-mini'||!supports('ratio','9:16')||
         !supports('resolution',input.resolution||'720p')||!supports('enableSound','off')||
         !(range?.[0]<=n&&range[1]>=n)||!(p.duration?.min<=(input.seconds||4)&&p.duration.max>=(input.seconds||15)))
         fail(409,'LibTV 的 Mini 参数有变化，请核对模型。未切换其他模型。');
-      if(action!=='draft')return {connected:true,model};
+      if(portraits.length&&(p.portrait!==true||p.enablePortraitCheck?.default!==1))
+        fail(409,'当前 Mini 人物参考或真人校验参数有变化，请在画布确认。');
+      const connection={connected:true,model,accountSuffix:account?.suffix};
+      if(!selected)return connection;
       const names=[];
       for(const [i,asset] of selected.entries()){
         const name='参考图'+(i+1);
         await prepare(asset,path(asset),join(folder,name+'.jpg'));
         names.push(name);
       }
+      for(const [i,key] of portraits.entries()){
+        const name=i?'人物侧面':'人物正面';
+        const {bytes}=await presenters.image(key);
+        const source=join(folder,'portrait-'+i);
+        await writeFile(source,bytes,{mode:0o600});
+        await prepare({},source,join(folder,name+'.jpg'));
+        names.push(name);
+      }
+      // Preflight shares real preparation and capability checks, but stops before any write to LibTV.
+      if(!draft)return {...connection,prepared:{images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
       const created=await call('project','create','工作台短片 '+new Date().toISOString().slice(0,19),'--team-id','0');
       const uuid=created?.projectMeta?.uuid||created?.uuid||created?.projectUuid||created?.data?.uuid;
       if(typeof uuid!=='string'||!/^[-\w]{8,80}$/.test(uuid))fail(502,'没有读到画布编号，请先在 LibTV 查看个人项目。');

@@ -41,6 +41,7 @@ export function editPlan(value,rows,beats){
   for(let i=rows.length;i<target;i++){
     let pick=-1;
     rows.forEach((r,j)=>{
+      if(r.direct||r.source&&r.source!=='ai')return;
       if(r.duration/(counts[j]+1)<1.65||j===0&&r.duration<=4)return;
       if(pick<0||r.duration/counts[j]>rows[pick].duration/counts[pick])pick=j;
     });
@@ -68,7 +69,7 @@ export function editPlan(value,rows,beats){
       }else if(j>0){
         shot=j===1?insert(row):'拉回中景，交代动作结束后的空间关系';
       }
-      if(last&&count>1)shot='回到商品正面，留出选择建议的字幕位置';
+      if(last&&count>1)shot=row.source==='ai'?'回到商品正面，画面下方留白':'回到商品正面，留出选择建议的字幕位置';
       const cut={start,end,shot};
       cuts.push(cut);row.cuts.push(cut);
     }
@@ -101,6 +102,11 @@ export function editPlan(value,rows,beats){
 }
 
 function insert(r){
+  if(r.source==='ai'){
+    if(/指缘|手背/.test(r.action+r.line))return '切到手部近景，指尖自然停住，不做前后效果对比';
+    if(r.role.includes('细节'))return '镜头停在参考图可见的商品细节，不补画背面';
+    if(/柜|收纳/.test(r.line))return '柜内近景，保留物品和空位的相对位置';
+  }
   if(r.role==='核对资料')return '切到已核实的规格信息卡';
   if(r.role.includes('细节'))return '停在有原图依据的细节，缺图则改用字幕';
   if(/杯/.test(r.line))return '侧面特写手肘与杯沿的空隙，杯子不动';

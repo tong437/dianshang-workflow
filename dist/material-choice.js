@@ -57,3 +57,17 @@ export function productClues(assets){
   }
   return [...rows.values()].slice(0,8);
 }
+
+// A source may be suitable for local editing while still blocked for upload.
+export function canCrop(a){
+  if(a.kind!=='image'||a.conflict||a.alternate||!['owned','licensed','preview'].includes(a.rights))return false;
+  const p=a.profile;
+  return canReference(a)||!!(p?.usable&&!p.multi&&!p.environment&&p.category!=='真人展示'&&
+    p.flags.every(flag=>flag==='广告文字'));
+}
+
+// A previous canvas can contain older crops made before local screening was added.
+export function validPack(pack,sources){
+  return pack.category==='单包正面'&&!pack.conflict&&canReference(pack)&&
+    sources.some(src=>src.id===pack.parent&&canCrop(src)&&(canReference(src)||pack.profile?.model));
+}
