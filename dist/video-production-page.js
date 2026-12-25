@@ -1,6 +1,7 @@
 import {pickerHtml} from './presenters.js';
 import {routes,mountRoutes} from './creative-route.js';
-import {chooseBase,usage,productClues} from './material-choice.js';
+import {thumbnail} from './ai-board.js';
+import {materialGap,chooseBase,usage,productClues,canReference,compatible,planningAssets} from './material-choice.js';
 import { galleryPending } from './product-source.js';
 import { styles,materialAdvice } from './video-style.js';
 import { mountScripts } from './script-editor.js';
@@ -53,7 +54,7 @@ function renderVersions(container, data, base) {
   const cards=data.versions.map(version => {
     const folder = `${base}/versions/${encodeURIComponent(version.id)}`;
     return `<article class="production-version" data-version-id="${escape(version.id)}">
-      <div><div class="brief-between"><b>${version.kind==='libtv'?'LibTV 混剪 · 30 秒':'开头 '+escape(version.variant)}</b><span class="muted-text">${labels[version.status]||''} · ${escape(new Date(version.createdAt).toLocaleString('zh-CN'))}</span></div>
+      <div><div class="brief-between"><b>${version.kind==='libtv'?'竖屏审片 · '+escape(version.seconds||30)+' 秒':'开头 '+escape(version.variant)}</b><span class="muted-text">${labels[version.status]||''} · ${escape(new Date(version.createdAt).toLocaleString('zh-CN'))}</span></div>
       <strong>${escape(version.title)}</strong>
       ${version.error ? `<p class="form-error">${escape(version.error)}</p>` : ''}</div>
       ${version.status === 'ready' ? `<details><summary>打开预览及下载</summary><video controls playsinline preload="none" src="${folder}/final.mp4"></video>
@@ -86,7 +87,7 @@ function optionsFor(assets, id, voice) {
 }
 
 function quickEditor(state, draft, task, productLabel,people) {
-  const pictures = state.assets.filter(a=>!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
+  const pictures = planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
   const conflicts = state.assets.filter(a=>a.conflict);
   const recent = state.quickDraft?.motion==='seedance'?null:state.quickDraft;
   const choices = state.referenceChoices || [];
@@ -97,7 +98,7 @@ function quickEditor(state, draft, task, productLabel,people) {
   const clues=productClues(state.assets);
   return `<form data-brief-view="setup" class="brief-setup" data-quick-draft>
     <section class="panel brief-card brief-direction">
-      <h2>选对标，定方案</h2>
+      <h2>这条视频怎么拍</h2>
       <div class="field">
         <div class="brief-between"><label for="brief-ref">主对标 <span class="muted-text">可选 · 已入库 ${choices.length} 条</span></label><span class="brief-ref-tools" data-reference-tools></span></div>
         <select id="brief-ref" name="referenceId">
@@ -111,19 +112,19 @@ function quickEditor(state, draft, task, productLabel,people) {
           <p>依据本机抽帧或文稿推测，不能据此确定人物身份或对口型。对标原片不上传。</p>
         </details>
       </div>
-      <div>
+      <details class="brief-supplement route-settings"><summary>编排方式 <span data-route-label></span></summary>
         <div class="brief-between"><strong>创作路线</strong><button type="button" class="text-link" data-route-auto hidden>恢复推荐</button></div>
         <input type="hidden" name="route" value="${escape(same?draft.input.route||'':'')}">
         <div class="creation-options">${Object.entries(routes).map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
         <p data-route-note></p>
-      </div>
+      </details>
       <div class="brief-pair">
         <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
         <label class="field">目标时长<select name="seconds">${[0,15,20,30,45].map(n=>`<option value="${n}" ${draft?.input.seconds===n?'selected':''}>${n?'约 '+n+' 秒':'自动安排'}</option>`).join('')}</select></label>
       </div>
       <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="想拍给谁看？例如，给租房的人看，演示小厨房里怎么省空间。">${escape(draft?.input.focus)}</textarea></label>
       <div class="brief-generate">
-        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? true) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
+        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
         <button class="button primary" data-start-production>${draft?'重新生成方案':'生成创作方案'}</button>
       </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
@@ -134,7 +135,7 @@ function quickEditor(state, draft, task, productLabel,people) {
     </section>
     <aside class="panel brief-card brief-inputs">
       ${pickerHtml(same?draft:null,people)}
-      <h2>补充资料 <small>选填</small></h2>
+      <div class="guide-product" data-product-base></div>
       <details class="brief-supplement" data-style-options>
         <summary>分镜风格 <span data-style-label></span></summary>
       <label class="field">分镜风格<select name="videoStyle"><option value="">自动</option>${Object.entries(styles).map(([key,s])=>`<option value="${key}" ${same&&draft.input.route&&draft.input.videoStyle===key?'selected':''}>${key} · ${s.name}</option>`).join('')}</select></label>
@@ -142,7 +143,7 @@ function quickEditor(state, draft, task, productLabel,people) {
       </details>
       <details class="brief-supplement" data-facts>
         <summary>商品资料 <span data-fact-count></span></summary>
-        <p>仅作备选。先讲场景，能回答观众疑问时才选用一条。</p>
+        <p>仅作备选。以本商品为准，只在能回答观众疑问时引用一条。</p>
         ${clues.length?`<p>图片识别结果待核对，可能来自不同款式。请先查看原图。</p>
         ${clues.map((c,i)=>`<div class="brief-between"><a target="_blank" rel="noopener" title="${escape(c.line)}" href="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(c.id)}">${escape(c.text)} · 原图 ↗</a><button type="button" class="text-link" data-clue="${i}">已核对，备选</button></div>`).join('')}`:''}
         ${[0,1].map(i=>`<label class="field">已核实 ${i+1}<input name="fact${i}" maxlength="30" value="${escape(facts[i]?.text)}" placeholder="30 字以内"></label>
@@ -154,8 +155,7 @@ function quickEditor(state, draft, task, productLabel,people) {
         <label class="field">字幕或逐字稿<textarea name="referenceTranscript" rows="5" maxlength="8000" placeholder="支持 SRT、VTT 或纯文本">${escape(refId && refId===draft?.input.referenceId ? draft.input.referenceTranscript : '')}</textarea></label>
       </details>
       <div class="brief-media">
-        <div class="brief-between"><strong>画面素材</strong><button type="button" class="text-link" data-brief-go="library">管理素材</button></div>
-        ${pictures.some(a=>a.rights==='preview')?'<p>同款图 '+pictures.filter(a=>a.rights==='preview').length+' 张 · 仅供审片，商用前请核实授权。</p>':''}
+        <div class="brief-between"><strong>指定素材 <small>选填</small></strong><button type="button" class="text-link" data-brief-go="library">管理素材</button></div>
         ${pictures.length ? `<select name="assetId" aria-label="画面素材"><option value="">自动分配 · ${pictures.length} 份可用</option>
           ${pictures.map(a=>`<option value="${escape(a.id)}" ${draft?.input.assetId===a.id?'selected':''}>${escape(a.name)}</option>`).join('')}</select>` : '<p>可以先写脚本、听配音，之后再补图或视频。</p>'}
         ${conflicts.length?`<details class="brief-conflict"><summary>${conflicts.length} 张图片疑似不符，已排除</summary>${conflicts.map(a=>`<p>${escape(a.name)} · ${escape(a.conflict)}</p>`).join('')}</details>`:''}
@@ -293,11 +293,21 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     if(target && !target.disabled) show(target.dataset.briefGo,true);
   });
   function wireSettings(form){
+    const usable=planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict);
     const fields=form.elements;
     const tools=form.querySelector('[data-reference-tools]');
     const transcript=form.querySelector('[data-transcript]');
     function updateStyle(type){
-      const assets=fields.assetId?.value?state.assets.filter(a=>a.id===fields.assetId.value):state.assets;
+      const assets=fields.assetId?.value?usable.filter(a=>a.id===fields.assetId.value):usable;
+      const requested=[fields.productLabel.value,fields.fact0.value,fields.fact1.value].join(' ');
+      const baseImage=chooseBase(assets,requested)||assets.find(a=>a.kind==='image'&&canReference(a)&&!a.profile);
+      const conflict=!baseImage&&chooseBase(assets);
+      const possible=assets.filter(a=>a.kind==='image'&&canReference(a)&&compatible(baseImage,a));
+      const ready=baseImage&&canReference(baseImage);
+      const appearance=baseImage?[baseImage.category==='单包正面'?'单品裁图':baseImage.category,baseImage.profile?.color&&baseImage.profile.color+'色系',baseImage.profile?.spec].filter(Boolean).join(' · '):'';
+      form.querySelector('[data-product-base]').innerHTML=thumbnail(baseImage,task.id)+'<div><b>'+escape(appearance||'待补基准图')+'</b><p>'+
+        escape(ready?'同款参考图 '+possible.length+' 张'+(baseImage.rights==='preview'?' · 待授权':''):
+          conflict?'资料中的款式与图片不符，请核对颜色和规格。':materialGap(assets))+'</p></div>';
       form.querySelector('[data-material-advice]').textContent=materialAdvice(type,assets,fields.referenceId.value);
       fields.referenceId.required=type==='C';
       fields.referenceId.options[0].textContent=type==='C'?'请选择主对标':'自由创作，不使用对标';
@@ -314,6 +324,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     function updateFacts(){
       const count=[0,1].filter(i=>fields['fact'+i].value.trim()&&fields['basis'+i].value.trim()).length;
       form.querySelector('[data-fact-count]').textContent=count?'已填 '+count+' 条':'未填写';
+      form.paintRoute();
     }
     fields.referenceId.onchange=()=>{
       panel.dispatchEvent(new CustomEvent('main-reference',{bubbles:true,detail:{task,id:fields.referenceId.value}}));
@@ -386,6 +397,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     }
     wireSettings(setup);
     mountScripts(panel,storyboard,state,task);
+    panel.querySelector('[data-quick-draft]').addEventListener('change',()=>panel.querySelector('[data-script-editor]')?.refresh?.());
     const scriptButton=nav.querySelector('[data-brief-go="script"]');
     scriptButton.disabled=!storyboard;
     scriptButton.title=storyboard?'':'请先生成创作方案';
@@ -517,7 +529,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       say(error.message);
       const hint=form.querySelector('[data-writing],[data-script-error]');
       if(form.matches('[data-quick-draft]')) form.paintRoute();
-      if(hint) {hint.textContent=error.message;say('');hint.scrollIntoView({block:'nearest'});}
+      if(hint) {hint.closest('details')?.setAttribute('open','');hint.textContent=error.message;say('');hint.scrollIntoView({block:'nearest'});}
       panel.querySelector('[data-script-editor]')?.refresh?.();
     }
     finally { if (button?.isConnected && !button.hasAttribute('data-submit-script')) button.disabled = button.matches('[data-render-video], [data-start-production]') && state.busy; }

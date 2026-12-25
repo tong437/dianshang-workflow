@@ -29,12 +29,13 @@ export function analyzeBeats(beats,media){
   const timedWindows=beats.filter(timed);
   const span=filter=>timedWindows.filter(filter).reduce((sum,b)=>sum+b.end-b.start,0);
   const duration=span(()=>true);
+  const speechRatio=duration?Math.round(100*span(b=>b.visual==='人物口播')/duration):0;
   const ratio=duration&&people.length?Math.round(100*span(b=>presenter.test(b.visual))/duration):null;
-  const speech=media?.speech?.length||0;
+  const speech=media?.hasAudio===false?0:media?.speech?.length||0;
   const sound=!media?'音轨待确认':media.hasAudio===false?'无音轨':!speech?'没有可用的语音转写':
     '有 '+speech+' 段语音转写，'+(seen.some(b=>b.visual==='人物口播')?'疑似对镜讲解，需核对口型':'可考虑旁白，原声形式待确认');
   const summary=[people.length&&'人物或穿搭 '+people.length,hands.length&&'手部互动 '+hands.length,goods.length&&'商品陈列或细节 '+goods.length].filter(Boolean);
-  return {sound,ratio,total:beats.length,known:seen.length,confidence,highlights,hook,median:medianDuration(beats),
+  return {sound,speech,speechRatio,opensTalking:first?.visual==='人物口播',ratio,total:beats.length,known:seen.length,confidence,highlights,hook,median:medianDuration(beats),
     evidence:summary.length?summary.join(' · ')+' 段':'暂无可用画面线索',
     opening:first?[time(first),hook,first.visual!=='未确定'&&first.visual].filter(Boolean).join(' · '):'未拆解',
     complexity:people.length?'人物连续性、服装与款式需复核':hands.length?'检查手部接触与商品形状':'保留可见外观，避免补画未知细节'};
@@ -50,10 +51,10 @@ export function recommend(guide,label='',hasRef=true){
   const use=/护手油|手电筒|挂抽|悬挂.*纸/.test(label);
   const match=wear&&apparel?wear:talk||demo||detail;
   const style=guide?.total||guide?.manual?'C':!hasRef&&!apparel&&!use?'A':'B';
-  const kind=wear&&apparel?'穿搭展示':talk?'人物分享':demo||use?'手部演示':apparel?'穿搭展示':detail?'商品展示':'生活场景';
+  const kind=wear&&apparel?'穿搭展示':talk?'人物分享':demo||use?'手部演示':apparel?'穿搭展示':detail||style==='A'?'商品展示':'生活场景';
   const reason=guide?.manual?'按填写的逐字稿编排，结合商品自动安排出镜。':match?match.at+' 推测有'+match.visual+'，可借用'+match.action+'的拍法。':
-    guide?.total?'仅借用可用节奏，结合商品自动安排出镜。':hasRef?'尚无可用拆解。可先分析原作或按商品场景策划。':'自由创作，先从商品使用场景切入。';
-  return {kind,style,reason,demo:!!demo,talkDominant:!!talk&&guide.ratio>=50,beat:match?.i,route:!hasRef?'director':guide?.total&&!talk&&!wear&&!use&&detail&&!demo?'quick':'smart'};
+    guide?.total?'仅借用可用节奏，结合商品自动安排出镜。':hasRef?'尚无可用拆解。可先分析原作或按商品场景策划。':style==='A'?'以本品的完整外观和细节为主，保留原图收尾。':'自由创作，先从商品使用场景切入。';
+  return {kind,style,reason,spoken:!!guide?.speech&&!!guide.opensTalking&&guide.speechRatio>=50,demo:!!demo,talkDominant:!!talk&&guide.speechRatio>=50,beat:match?.i,route:!hasRef?'director':guide?.total&&!talk&&!wear&&!use&&detail&&!demo?'quick':'smart'};
 }
 
 
@@ -83,13 +84,14 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
       button.querySelector('small').textContent=key===rec.route&&!reading?'推荐':'';
     }
     el('route-auto').hidden=automatic;
+    el('route-label').textContent=(automatic?'自动 · ':'')+routes[route].label;
     el('route-note').textContent=quick&&!guide?.total&&!guide?.manual&&!reading?'快速参考需要主对标。请先拆解视频或补充逐字稿。':routes[route].note;
     el('guide-title').textContent=reading?'正在读取本地拆解…':'建议拍法 · '+rec.kind;
-    el('guide-summary').textContent=reading?'':failed?'本地拆解读取失败，请重新拆解或选择原创编导。':rec.reason;
+    el('guide-summary').textContent=reading?'':failed?'本地拆解读取失败，请重新拆解或切换到自由创作。':rec.reason;
     el('guide-details').hidden=!guide?.total;
     if(guide?.total){
-      el('guide-details').querySelector('summary').textContent=guide.opening+(guide.median?' · 中位时长 '+guide.median+' 秒':'');
-      el('guide-evidence').textContent=[guide.confidence+' · '+guide.known+'/'+guide.total+' 段有画面线索',guide.evidence,
+      el('guide-details').querySelector('summary').textContent=(guide.arc||guide.opening)+(guide.median?' · 中位时长 '+guide.median+' 秒':'');
+      el('guide-evidence').textContent=[guide.opening,guide.confidence+' · '+guide.known+'/'+guide.total+' 段有画面线索',guide.evidence,
         guide.ratio!=null&&'人物或穿搭片段约占已分析时长的 '+guide.ratio+'%',guide.sound,guide.complexity].filter(Boolean).join('。')+'。';
       el('guide-actions').replaceChildren(...guide.highlights.slice(0,5).map(b=>{
         const li=document.createElement('li');
@@ -103,10 +105,10 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
 
     const useAI=fields.useDeepSeek;
     useAI.disabled=quick||!configured;
-    useAI.closest('label').hidden=quick;
+    useAI.closest('label').hidden=quick||!configured;
     const enabled=!useAI.disabled&&useAI.checked;
     el('cost').hidden=!enabled;
-    el('local-note').hidden=enabled||quick;
+    el('local-note').hidden=enabled||quick||!configured;
     fields.focus.disabled=!enabled;
     fields.focus.closest('label').hidden=!enabled;
     el('start-production').textContent=(draft?'重新生成':'生成')+(route==='director'?'三个原创方案':quick?'快速分镜':'改编方案');
@@ -143,6 +145,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
   };
   form.routeSettings=()=>{
     if(reading)throw Error('正在读取对标，请稍后再试。');
+    if(fields.referenceId.value&&!guide?.total&&!guide?.manual)throw Error('请先拆解主对标、补充逐字稿，或切换为自由创作。');
     if(resolve().route==='quick'&&!fields.referenceId.value)throw Error('快速参考需要选择主对标。');
     return {...resolve(),casting:picker.value()};
   };

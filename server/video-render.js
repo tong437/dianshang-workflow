@@ -1,18 +1,16 @@
+import { captionCues,renderVertical,subtitleFile } from './vertical-video.js';
 import { renderMotion } from './video-motion.js';
 import { chromium } from 'playwright-core';
-import { access, copyFile, writeFile, rm, rename } from 'node:fs/promises';
+import { access, copyFile, writeFile, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { dirname, join, delimiter } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, delimiter } from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import bundledFfmpeg from 'ffmpeg-static';
-import probeInstaller from '@ffprobe-installer/ffprobe';
 import { videoTimeline } from '../dist/video-plan.js';
 
 const execute = promisify(execFile);
-const cli = fileURLToPath(new URL('../node_modules/hyperframes/bin/hyperframes.mjs', import.meta.url));
 const html = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const snippet = value => html(value).replace(/\r?\n/g, '<br>');
@@ -46,43 +44,30 @@ export function compositionHtml(scenes, length = 15, draft = false) {
     const timing = `data-start="${start}" data-duration="${duration}"`;
     const captionTiming = `data-start="${start}" data-duration="${Math.min(duration, spokenDuration || duration)}"`;
     if(kind==='text') return `<section class="clip rehearsal" id="text-${key}" ${timing} data-track-index="0"><small>${html(productLabel)} · ${html(purpose)}</small><strong>${html(caption)}</strong><div></div><aside>文字预演 · 待补商品画面</aside></section>`;
-    const frame = draft && ['scenario', 'detail', 'reason', 'check'].includes(layout) ? layout : '';
+    const frame = layout||'';
     const style = draft && !frame && key === 'hookB' && kind === 'image' ? 'style="transform:scale(1.10)"' : '';
-    const label = frame ? `<div class="clip story-card ${frame}" id="card-${key}" ${timing} data-track-index="2">
-      <small>${{ scenario:'使用场景', detail:'商品细节', reason:'购买理由 / 商品介绍', check:'买前核对' }[frame]}</small>
-      <strong>${html(productLabel)}</strong>${frame === 'reason' || frame === 'check' ? `<p>${snippet(caption)}</p>` : ''}</div>` : '';
     const tag = kind === 'image'
       ? `<img class="clip visual ${frame}" id="picture-${key}" ${timing} data-track-index="0" ${style} src="${html(picture)}">`
       : `<video class="clip visual ${frame}" id="picture-${key}" ${timing} data-track-index="0" data-media-start="${offset}" muted playsinline src="${html(picture)}"></video>`;
-    return tag + label + `<div class="clip caption" id="caption-${key}" ${captionTiming} data-track-index="1"><span>${snippet(caption)}</span></div>`;
+    return tag + `<div class="clip caption" id="caption-${key}" ${captionTiming} data-track-index="1"><span>${snippet(caption)}</span></div>`;
   }).join('\n');
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${draft?'介绍草稿':'成片预览'}</title><style>
     html,body { margin:0; width:1080px; height:1920px; background:#161716; }
     #main { position:relative; width:1080px; height:1920px; overflow:hidden; }
     .rehearsal { position:absolute; inset:0; background:linear-gradient(150deg,#183e4a,#10233b 69%); padding:490px 160px 250px 84px; font-family:"PingFang SC",sans-serif; color:white; }
     .rehearsal small,.rehearsal aside { color:#a6e6d5; font-size:36px; line-height:1.5; }
     .rehearsal strong { display:block; font-size:76px; line-height:1.42; text-wrap:balance; margin:58px 0; overflow-wrap:anywhere; }
     .rehearsal div { width:160px;height:9px;background:#a6e6d5;margin-bottom:42px }
-    .visual { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
-    .visual.scenario { inset:440px 6% 290px; width:88%; height:1190px; }
-    .visual.detail { inset:385px -7% 175px; width:114%; height:1320px; }
-    .visual.reason { inset:720px 10% 310px; width:80%; height:850px; }
-    .visual.check { inset:820px 21% 320px; width:58%; height:750px; }
-    .story-card { position:absolute; left:85px; right:145px; top:305px; z-index:1; color:#f2fff8; background:#233b33; border-left:10px solid #9bdfba; padding:24px 32px; border-radius:20px; font-family:"PingFang SC","Noto Sans CJK SC",sans-serif; }
-    .story-card.detail { background:#382a24; border-color:#fabf94; }
-    .story-card small { display:block; font-size:32px; }
-    .story-card strong { display:block; margin-top:10px; font-size:56px; }
-    .story-card p { margin:14px 0 4px; font-size:40px; line-height:1.35; }
-    .caption { position:absolute; left:90px; right:145px; bottom:300px; text-align:center; z-index:2;
-      font: 600 52px/1.32 "PingFang SC","Heiti SC","Noto Sans CJK SC",sans-serif; color:white; overflow-wrap:anywhere; }
-    .caption span { display:inline-block; padding:12px 24px; background:rgba(0,0,0,.82); border-radius:18px; }
-    .draft-label { position:absolute; top:200px; left:90px; z-index:3; color:white; background:#293530; border-radius:20px; padding:12px 22px;
-      font: 500 34px "PingFang SC","Heiti SC","Noto Sans CJK SC",sans-serif; }
+    .visual { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    .caption { position:absolute; left:64px; right:86px; bottom:355px; text-align:center; z-index:2;
+      font:600 54px/1.34 "PingFang SC","Noto Sans CJK SC",sans-serif; color:white; text-wrap:balance;
+      -webkit-text-stroke:7px #111d; paint-order:stroke fill; text-shadow:0 3px 8px #0009; }
   </style></head><body><main id="main" data-composition-id="main" data-width="1080" data-height="1920" data-start="0" data-duration="${length}">
-  ${draft && scenes[0]?.kind!=='text' ? '<div class="draft-label">介绍草稿</div>' : ''}${tracks}</main></body></html>`;
+  ${tracks}</main></body></html>`;
 }
 
 export function renderSubtitles(plan, variant) {
+  if(plan.item)return subtitleFile(captionCues(videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}))));
   const stamp = sec => {
     const ms = Math.round(sec * 1000);
     const seconds = Math.floor(ms / 1000);
@@ -116,14 +101,6 @@ async function renderRehearsal(cwd,output,parts,ffmpeg){
 
 export async function renderVideoVersion({ version, directory, assetPath, draftCache }) {
   const ffmpeg = await ffmpegPath();
-  const env = { ...process.env, PATH: dirname(ffmpeg) + delimiter + (process.env.PATH || ''),
-    HYPERFRAMES_FFMPEG_PATH: ffmpeg, HYPERFRAMES_FFPROBE_PATH: process.env.HYPERFRAMES_FFPROBE_PATH || probeInstaller.path,
-    HYPERFRAMES_NO_TELEMETRY: '1', HYPERFRAMES_NO_UPDATE_CHECK: '1' };
-  if (!env.HYPERFRAMES_BROWSER_PATH && process.platform === 'darwin') {
-    for (const path of ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']) {
-      try { await access(path, constants.X_OK); env.HYPERFRAMES_BROWSER_PATH = path; break; } catch {}
-    }
-  }
   const timeline = videoTimeline(version.variant, version.plan);
   const scenes = [];
   for (const slot of timeline) {
@@ -138,24 +115,10 @@ export async function renderVideoVersion({ version, directory, assetPath, draftC
       spokenDuration: shot.spokenDuration, layout: shot.layout, productLabel: version.plan.productLabel });
   }
   async function renderPicture(cwd, output, parts, length, isDraft) {
-    if(version.plan.motion)return renderMotion(cwd,output,parts,ffmpeg);
-    await writeFile(join(cwd, 'index.html'), compositionHtml(parts, length, isDraft));
-    if(parts.every(s=>s.kind==='text')) return renderRehearsal(cwd,output,parts,ffmpeg);
-    const renderArgs = ['render', '--output', output, '--fps', '30', '--workers', '1', '--no-best-effort'];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await execute(process.execPath, [cli, ...renderArgs], {
-          cwd, env, timeout: 240_000, maxBuffer: 2_000_000
-        });
-        return;
-      } catch (error) {
-        const message = [error.stdout, error.stderr].map(value => String(value || '').trim()).filter(Boolean).join('\n');
-        console.error('video renderer:', error.code, message.slice(-2400));
-        await rm(join(cwd, output), { force: true });
-        if (!attempt && /ffprobe exit with code null/i.test(message)) continue;
-        throw new Error(error.killed ? '画面渲染超时，请重试。' : '画面渲染失败，请检查本机 Chrome/渲染浏览器和素材格式。');
-      }
-    }
+    await writeFile(join(cwd,'index.html'),compositionHtml(parts,length,isDraft));
+    if(parts.every(s=>s.kind==='text'))return renderRehearsal(cwd,output,parts,ffmpeg);
+    if(version.plan.motion==='illustration')return renderMotion(cwd,output,parts,ffmpeg);
+    return renderVertical(cwd,output,parts,ffmpeg);
   }
   const total = Math.round(scenes.reduce((seconds,s)=>seconds+s.duration,0)*1000)/1000;
   if (draftCache) {
@@ -163,7 +126,7 @@ export async function renderVideoVersion({ version, directory, assetPath, draftC
     const opening = scenes[0].duration;
     const jobs = [[scenes.slice(0, 1), opening, 'opening'], [scenes.slice(1).map(part => ({ ...part, start: Math.round((part.start - opening) * 1000) / 1000 })), Math.round((total-opening)*1000)/1000, 'shared']];
     for (const [parts, length, dst] of jobs) {
-      const hash = createHash('sha256').update(JSON.stringify(['quick-picture-v4', parts, length])).digest('hex').slice(0, 32);
+      const hash = createHash('sha256').update(JSON.stringify(['vertical-picture-v5', parts, length])).digest('hex').slice(0, 32);
       const name = hash + '.mp4';
       const cached = join(draftCache, name);
       try { await access(cached); }
@@ -198,5 +161,5 @@ export async function renderVideoVersion({ version, directory, assetPath, draftC
   if (!output.audio || output.width !== 1080 || output.height !== 1920 || Math.abs(output.duration - total) > 0.12) {
     throw new Error('输出未通过时长、分辨率和音轨检查。');
   }
-  await writeFile(join(directory, 'captions.srt'), renderSubtitles(version.plan, version.variant));
+  await writeFile(join(directory, 'captions.srt'), version.plan.textOnly?renderSubtitles(version.plan, version.variant):subtitleFile(captionCues(scenes)));
 }

@@ -27,8 +27,7 @@ export function castingFor(label,rec,style,list,mode='',id=''){
   const actual=style==='A'?'product':mode||suggested;
   return {mode:actual,person:actual==='product'?null:person,niche,suggested};
 }
-// In the current LibTV workflow the draft is silent and accepts product references only.
-// Pick a visual role for the presenter without assuming face matching or lip sync.
+// A visible person does not imply speech. Use shot evidence to decide on delivery.
 export function autoCast(label,rec,style,people,id='',focus=''){
   const {niche,person}=matchPerson(label,people,id);
   const wear=niche==='wear'||rec.kind==='穿搭展示';
@@ -49,7 +48,7 @@ export function autoCast(label,rec,style,people,id='',focus=''){
   return {mode,person:mode==='product'?null:person,automatic:true};
 }
 export function presentation(cast){
-  if(cast.automatic&&cast.mode==='face')return ['人物引入','开头人物自然看向商品，随后切商品动作。人物不说话，后期加旁白。'];
+  if(cast.automatic&&cast.mode==='face')return ['人物引入','开头人物引出问题，随后切到商品动作。按各镜的声音安排表演。'];
   return modes[cast.mode];
 }
 

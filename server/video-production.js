@@ -1,6 +1,6 @@
 import {inspectProfiles} from './material-profile.js';
-import {compatible} from '../dist/material-choice.js';
-import {assembleHybrid,renderHybrid} from './libtv-mix.js';
+import {compatible,planningAssets} from '../dist/material-choice.js';
+import {assembleHybrid,assembleTimeline,renderHybrid} from './libtv-mix.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
 import { scan, previewGroups } from './material-scan.js';
@@ -104,11 +104,30 @@ export function createVideoProduction({
     profiling.set(taskId,job);
     return job;
   }
+  // Read-only migration for old crops. Never write inferred labels back
+  // to historic projects. Cache work in memory for the current process.
+  const cropChecks=new Map();
+  async function reviewedMedia(taskId,p,product){
+    const id=String(product?.sourceProductId||product?.buyinEvidence?.productId||'');
+    return Promise.all((p.libtvMedia||[]).map(async a=>{
+      if(a.productId&&a.productId!==id)return {...a,conflict:'关联商品已更换'};
+      if(a.profile||a.category!=='单包正面'||!a.region||!id||a.productId!==id||
+        a.ext!=='.jpg'||!validId(a.id)||process.platform!=='darwin')return a;
+      const key=taskId+'/'+a.id;
+      if(!cropChecks.has(key)){
+        const check=inspectProfiles([assetPath(taskId,a)],{crop:true}).then(([profile])=>profile)
+          .catch(()=>{cropChecks.delete(key);return null;});
+        cropChecks.set(key,check);
+      }
+      const profile=await cropChecks.get(key);
+      return profile?{...a,profile}:{...a,conflict:'单品裁图待复检'};
+    }));
+  }
   async function summary(taskId, brief, product) {
     await enrich(taskId);
     const p = await load(taskId);
     p.assets=await review(product,p.assets,a=>assetPath(taskId,a));
-    p.libtvMedia=(p.libtvMedia||[]).map(a=>({...a,conflict:a.productId&&a.productId!==String(product?.sourceProductId||product?.buyinEvidence?.productId||'')?'关联商品已更换':''}));
+    p.libtvMedia=await reviewedMedia(taskId,p,product);
     const quick = p.quickDraft;
     return { ...p, galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
       quickDraft: quick ? { id: quick.id, referenceId:quick.references?.[0]?.id, facts: quick.facts,
@@ -262,7 +281,8 @@ export function createVideoProduction({
     planning.add(taskId);
     try {
       await enrich(taskId);
-      const assets=await review(product,(await load(taskId)).assets,a=>assetPath(taskId,a));
+      const saved=await load(taskId);
+      const assets=planningAssets(await review(product,saved.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,saved,product),product);
       const scripts=await createScripts(product,assets,input,references,profile,generate);
       const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
         input:{casting:input.casting,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
@@ -307,7 +327,7 @@ export function createVideoProduction({
             if(plan.shots.hookA.duration!==plan.shots.hookB.duration) throw new Error('两个开头需保持相同时长。');
             plan.total=Math.round(videoTimeline('A',plan).reduce((n,s)=>n+s.duration,0)*10)/10;
             if(plan.total>90) throw new Error('草稿最长 90 秒，请缩短镜头。');
-            const assets=await review(product,p.assets,a=>assetPath(taskId,a));
+            const assets=planningAssets(await review(product,p.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,p,product),product);
             const pictures = {};
             if(input.textOnly!==true && input.motion){
               const names={photo:'商品图动效',illustration:'原创场景动画',seedance:'AI 场景'};
@@ -411,12 +431,13 @@ export function createVideoProduction({
   }
   const retrieving=new Set();
   async function libtvAction(taskId,product,input,presenters){
-    if(input?.action==='mix'){
+    if(input?.action==='mix'||input?.action==='assemble'){
       if(active.size)throw new DiscoveryError(409,'已有视频在制作中。');
       active.add(taskId);
       try{
-        const selection=assembleHybrid(await summary(taskId,null,product),input);
-        const version={id:randomUUID(),variant:'A',kind:'libtv',status:'running',createdAt:date(),title:selection.plan.title};
+        const assemble=input.action==='assemble'?assembleTimeline:assembleHybrid;
+        const selection=assemble(await summary(taskId,null,product),input);
+        const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
         await modify(taskId,p=>{p.versions.unshift(version);});
         const mark=(status,error='')=>modify(taskId,p=>{
           Object.assign(p.versions.find(v=>v.id===version.id),{status,error,finishedAt:date()});

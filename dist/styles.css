@@ -844,3 +844,42 @@ dialog:has(.picker-log) .dialog-head { position:sticky; top:0; background:white;
 .shoot-plan .script-note{display:inline-block;margin:3px 0}
 [data-storyboard-confirm]>.field{margin:12px 0}
 @media(max-width:600px){.shoot-plan{padding:12px}.shoot-strip{flex-wrap:wrap}}
+
+/* The same shot list drives editing, canvas handoff and local assembly. */
+.brief-workspace [hidden]{display:none!important}
+.brief-workspace details>summary{cursor:pointer}
+.guide-product{display:flex;gap:14px;align-items:center;min-width:0;padding:12px 0}
+.guide-product>a{display:flex;flex:none;background:white;border-radius:8px;overflow:hidden}
+.guide-product div{min-width:0;overflow-wrap:anywhere}
+.guide-product p,.direction-reason,.legacy-note,.local-preview>summary,.cost-options>summary,.brief-card [data-saved]{font-size:.86rem;color:var(--muted);line-height:1.65;margin:4px 0}
+.direction-plan{padding:12px 16px;margin:14px 0}
+.direction-plan .guide-product{padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.direction-plan .shoot-strip{margin:10px 0 0}
+.direction-plan .shoot-strip button{flex:1 1 90px}
+.direction-plan .shoot-strip b,.direction-plan .shoot-strip small{white-space:normal}
+.brief-inputs .guide-product{border-bottom:1px solid var(--line)}
+.brief-setup .route-settings{margin:0;padding:0}
+.direction-reason{margin:8px 0 14px}
+.brief-workspace .local-preview{border-top:1px solid var(--line);margin-top:12px;padding:10px 0}
+.brief-workspace .local-preview>summary{font-weight:600;color:var(--primary)}
+.brief-workspace .script-shot{padding:14px 0}
+.brief-workspace .script-shot .script-note:empty{display:none}
+.brief-workspace .script-shot textarea{min-height:54px}
+.brief-workspace .ai-board [data-prompt]{line-height:1.75;font-size:.9rem;min-height:195px}
+.brief-workspace .libtv-settings label{min-width:0}
+.brief-workspace .libtv-settings select,.final-cut select{max-width:100%;border-radius:6px}
+.brief-workspace .final-cut [data-takes]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px;margin:12px 0}
+.final-cut [data-takes] label{display:grid;align-content:start;justify-items:start;gap:7px;min-width:0}
+.final-cut [data-takes] video{width:100%;max-height:280px;background:#171b26;border-radius:8px}
+.final-cut select{padding:8px;border:1px solid var(--line);font:inherit}
+.final-cut .script-actions{margin-top:16px}
+.final-cut>label{display:block;line-height:1.7}
+.brief-workspace .guide-product b{font-size:.94rem}
+.brief-workspace .brief-media small{font-weight:400;color:var(--muted)}
+.brief-workspace .script-actions,.brief-workspace .brief-between{min-width:0}
+.brief-workspace .ai-board summary,.brief-workspace .brief-supplement summary{overflow-wrap:anywhere}
+@media(max-width:650px){
+  .brief-workspace .guide-product{gap:10px}
+  .brief-workspace .guide-product>a{max-width:62px}
+  .brief-workspace .ai-board summary>span,.brief-workspace .brief-supplement summary>span{display:block;float:none;margin:6px 0 0}
+}

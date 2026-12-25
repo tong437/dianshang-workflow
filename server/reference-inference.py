@@ -141,7 +141,13 @@ def vision(prompts=PROMPTS):
         scores = texts @ (vec/np.linalg.norm(vec))
         first, second = np.argsort(-scores)[:2]
         label = list(prompts)[first] if scores[first] >= .18 and scores[first]-scores[second] > .004 else "未确定"
-        results.append(signals(image, list(prompts)[first]) if prompts is SHOT_TYPES else label)
+        if sys.argv[1] == "--crop-profiles" and list(prompts)[first] == "单品包装":
+            # Reserve this exception for high-confidence, close-framed
+            # packaging. The OCR and same-SKU checks run independently.
+            single = scores[first] >= .24 and scores[first] - scores[second] >= .015
+            results.append(signals(image, "单品包装" if single else "未确认包装"))
+        else:
+            results.append(signals(image, list(prompts)[first]) if prompts is SHOT_TYPES else label)
     return results
 
 
@@ -157,7 +163,9 @@ def thumbs():
     return out
 
 
-if sys.argv[1] == "--profiles":
+if sys.argv[1] in ("--profiles", "--crop-profiles"):
+    if sys.argv[1] == "--crop-profiles":
+        SHOT_TYPES["单品包装"] = "front view of one sealed retail package with a printed brand and product label filling the frame"
     folder = Path(".")
     print(json.dumps(vision(SHOT_TYPES), ensure_ascii=False))
     sys.exit(0)

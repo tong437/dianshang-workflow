@@ -1,3 +1,4 @@
+import {captionCues} from './vertical-video.js';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -62,8 +63,7 @@ async function initCanvas(data){
     const pull=ease((t-.12)*2.1),shift=ease((t-.18)*1.8);
     const packY=wrong?258:mode==='high'?236-185*shift:78;
     c.save();
-    rounded(66,445,948,885,52);c.clip();
-    c.translate(66,445);c.translate(-20*t,-25*t);c.scale(1+.045*t,1+.045*t);
+    c.translate(-22,385);c.scale(1.16,1.16);c.translate(-20*t,-25*t);c.scale(1+.045*t,1+.045*t);
     rounded(0,0,975,930,0,grad(0,0,700,800,'#c5dfed','#f4f8ee'));
     for(let i=0;i<7;i++){
       rounded(i*164-46,0,3,880,0,'#ffffff98');rounded(0,i*164-45,1060,3,0,'#ffffff98');
@@ -117,111 +117,25 @@ async function initCanvas(data){
       }
       c.restore();
     }
-    const note=drawer?'抽屉备选':wrong?'避开杯口':mode==='high'?'抬高挂点':mode==='hook'?'墙面能挂吗？':'模拟取纸';
-    rounded(628,65,252,72,36,wrong?'#ffdaae':'#f8fffe');
-    text(note,754,114,33,navy,650,225,'center');
     c.restore();
-  }
-  function words(s,max){
-    const rows=[];
-    while(s.length>max){
-      let cut=Math.min(max,Math.ceil(s.length/Math.ceil(s.length/max)));
-      const idx=s.slice(0,max).search(/[，。？！、]/);
-      if(idx>=cut-4&&s.length-idx<=max+1)cut=idx+1;
-      if(/[，。？！、]/.test(s[cut]))cut++;
-      rows.push(s.slice(0,cut));s=s.slice(cut);
-    }
-    if(s)rows.push(s);
-    return rows;
   }
   window.draw=(s,i,n)=>{
-    const t=i/n,travel=ease(t),intro=ease(i/11);
-    const illustrated=s.motion==='illustration'&&s.design.room&&s.key!=='middle';
-    const dark=s.key==='hookB'||s.key==='close';
-    const fg=dark?white:navy;
-    c.fillStyle=dark?grad(0,0,940,1680,'#071c47','#1141a0'):grad(0,0,960,1600,'#edf8ff','#c8e6ff');
-    c.fillRect(0,0,1080,1920);
-    oval(962-180*travel,883,650,704,dark?'#2068ca60':'#dbf8ed');
-    oval(38+157*t,1020,430,458,dark?'#647bf133':'#80bbff3a');
-    rounded(72,121,14,45,7,dark?aqua:blue);
-    text(s.productLabel,106,158,36,fg,650,600);
-    text(String(s.index+1).padStart(2,'0')+'  /  '+String(s.count).padStart(2,'0'),978,158,34,fg,550,168,'right');
-    const title=words(s.design.title,11);
-    c.save();c.globalAlpha=.4+.6*intro;c.translate(0,23*(1-intro));
-    title.slice(0,2).forEach((line,j)=>text(line,66,(title.length>1?281:338)+96*j,title.length>1?81:90,fg,780,922));
-    c.restore();
-    if(s.sceneFile){
-      rounded(66,406,948,958,34,'#09192d');
-      picture(s.crop,695,567,300,355,1,0,0,20);
-      text('商品主图',845,966,31,white,500,260,'center');
-      text('AI 场景',845,1100,35,aqua,600,270,'center');
-    }else if(illustrated)room(s.design.room,t);
-    else if(s.motion==='photo'&&s.index===2&&s.index<s.count-1){
-      // A moving inspection window relates the close-up to the full product.
-      c.save();rounded(64,414,944,924,48,navy);
-      rounded(92,452,888,855,30);c.clip();
-      const x=(s.crop?.x||0)*image.width,y=(s.crop?.y||0)*image.height;
-      const w=(s.crop?.w||1)*image.width,h=(s.crop?.h||1)*image.height;
-      const source=Math.min(w,h)*.64;
-      const sx=x+(w-source)*(.16+.66*travel),sy=y+(h-source)*(.08+.34*travel);
-      c.drawImage(image,sx,sy,source,source,92,452,888,888);c.restore();
-      rounded(135,494,217,63,31,navy);text('包装局部',243,537,30,white,650,188,'center');
-      rounded(718,1012,216,252,18,white);
-      picture(s.crop,726,1020,200,236,1,.5,.5,12);
-      const scale=Math.min(200/w,236/h);
-      c.lineWidth=5;c.strokeStyle=aqua;
-      c.strokeRect(826+(sx-x-w/2)*scale,1138+(sy-y-h/2)*scale,source*scale,source*scale);
-    }else if(s.motion==='photo'&&s.index===3&&s.index<s.count-1&&s.design.room==='high'){
-      const up=195*ease((t-.16)*1.7);
-      rounded(63,411,948,933,48,navy);
-      for(let j=0;j<28;j++){
-        const yy=499+27*j;
-        rounded(116,yy,j%5?22:57,3,1,'#a6dbff');
-      }
-      rounded(229,692-up,531,593,24,white);
-      picture(s.crop,238,701-up,513,575,1,.5,.5,19);
-      const end=945-up;
-      path([[854,1088],[854,end],[826,end+30],[854,end],[882,end+30]],null,aqua,10);
-      text('向上',851,692-up,37,aqua,650,140,'center');
-      text('示意',851,739-up,37,white,650,140,'center');
-    }else{
-      c.save();
-      c.shadowColor='#0b408c27';c.shadowBlur=46;c.shadowOffsetY=26;
-      rounded(88,405,902,968,52,'#ffffffee');c.restore();
-      const z=s.key==='hookB'?1.36-.33*travel:s.key==='close'?1.13-.13*travel:s.layout==='detail'?1.08+.17*travel:1+.08*travel;
-      picture(s.crop,103,420,872,938,z,s.index%2?.7-.4*t:.28+.41*t,.38,42);
-      {
-        const x=79,y=1240-14*Math.sin(t*4);
-        oval(x,y,31,31,aqua);oval(x-9,y-11,8,8,'#ffffffaa');
-      }
+    const t=i/n;
+    c.fillStyle=grad(0,0,0,1920,'#c5dfed','#f4f8ee');c.fillRect(0,0,1080,1920);
+    if(s.design.room&&s.key!=='middle')room(s.design.room,t);
+    else picture(s.crop,0,0,1080,1920,1+.04*ease(t),.5,.5,0);
+    const cue=s.captions.find(line=>i/30>=line.from&&i/30<line.end);
+    if(cue){
+      c.save();c.font='600 54px "PingFang SC",sans-serif';c.textAlign='center';c.lineJoin='round';
+      c.strokeStyle='#000d';c.lineWidth=7;c.strokeText(cue.text,529,1530,900);
+      c.fillStyle=white;c.fillText(cue.text,529,1530,900);c.restore();
     }
-    const spoken=words(s.caption,16);
-    const pos=Math.min(spoken.length-1,Math.floor((i/30)/Math.max(1,s.spokenDuration||s.duration)*spoken.length));
-    spoken.forEach((line,j)=>{
-      const active=pos===j;
-      text(line,70,spoken.length>2?1460+j*74:1482+j*81,spoken.length>2?52:57,
-        active?(dark?aqua:blue):fg,active?720:550,923);
-    });
-    const name=s.sceneFile?'AI 生成场景':illustrated?'挂位动画示意':'商品图展示';
-    text(name+'   ·   '+(s.previewOnly?'审片草稿，授权待核实':'审片草稿'),73,1735,30,dark?'#cfddfb':'#45637b',500,910);
-    rounded(72,1782,911,8,4,dark?'#ffffff44':'#9dbada');
-    rounded(72,1782,911*(s.index+t)/s.count,8,4,dark?aqua:blue);
     return canvas.toDataURL('image/jpeg',.93).split(',')[1];
   };
 }
 
 async function encode(cwd,output,parts,ffmpeg,page){
   const args=['-loglevel','error','-y','-f','image2pipe','-vcodec','mjpeg','-framerate','30','-i','pipe:0'];
-  const layers=[];
-  let final='0:v',i=0;
-  for(const part of parts.filter(p=>p.sceneFile)){
-    args.push('-i',part.sceneFile);
-    i++;
-    layers.push('['+i+':v]scale=522:928:force_original_aspect_ratio=decrease,pad=522:928:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=20,trim=duration='+part.duration+',setpts=PTS-STARTPTS+'+part.start+'/TB[l'+i+']');
-    layers.push('['+final+'][l'+i+']overlay=92:420:eof_action=pass:enable=between(t\\,'+part.start+'\\,'+(part.start+part.duration)+')[o'+i+']');
-    final='o'+i;
-  }
-  if(layers.length)args.push('-filter_complex',layers.join(';'),'-map','['+final+']');
   args.push('-an','-c:v','libx264','-pix_fmt','yuv420p','-crf','17','-preset','veryfast','-threads','3',output);
   const child=spawn(ffmpeg,args,{cwd,stdio:['pipe','ignore','pipe'],timeout:360000});
   let log='';
@@ -236,7 +150,7 @@ async function encode(cwd,output,parts,ffmpeg,page){
       const mime=part.picture.endsWith('.png')?'png':part.picture.endsWith('.webp')?'webp':'jpeg';
       await page.evaluate(initCanvas,'data:image/'+mime+';base64,'+bytes.toString('base64'));
       const n=Math.round(part.duration*30);
-      const scene={...part,design:shotDesign(part)};
+      const scene={...part,design:shotDesign(part),captions:captionCues([{...part,start:0}])};
       for(let i=0;i<n;i+=4){
         const frames=await page.evaluate(({scene,i,n})=>
           Array.from({length:Math.min(4,n-i)},(_,k)=>window.draw(scene,i+k,n)),{scene,i,n});

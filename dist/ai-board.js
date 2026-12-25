@@ -1,7 +1,8 @@
+import {productIssue} from './product-story.js';
 import {directRows,shootPlan,segmentNote,packNote} from './shoot-plan.js';
 import {photoUrl} from './casting.js';
 import {castDirection,castLine} from './casting.js';
-import {selectShot} from './material-choice.js';
+import {selectShot,compatible,canReference,chooseBase} from './material-choice.js';
 import { productFormat } from './studio.js';
 import { styles,styleOf,editPlan,materialAdvice,cutText } from './video-style.js';
 import { videoTimeline } from './video-plan.js';
@@ -66,52 +67,77 @@ function evidence(shot,structure){
 
 export function buildBoard(concept,assets,structure,variant='A'){
   const {plan}=concept;
+  let item=plan.item;
+  const original=assets.find(a=>a.id===item?.anchor&&!a.conflict);
+  if(item&&(!item.anchor||original&&!canReference(original))){
+    const better=chooseBase(assets.filter(a=>canReference(a)&&compatible(original,a)));
+    if(better)item={...item,anchor:better.id,color:better.profile.color||item.color,spec:better.profile.spec||item.spec};
+  }
   const type=plan.casting?.mode==='product'?'A':styleOf(plan.videoStyle);
   const direction=plan.casting?.mode==='face'?
     [plan.casting.person?.look,'人物入镜时保持同一发型和服装，按各镜安排视线。'].filter(Boolean).join(' '):castDirection(plan.casting);
-  const scene=(type==='A'?'竖屏 9:16，柔和自然光，固定商品方向。保留原图包装，文字后期叠加。':plan.casting&&plan.continuity?.trim()?'竖屏 9:16，生活实拍感，同一套道具。':setting(plan))+direction;
+  const scene=(type==='A'?'竖屏 9:16，柔和自然光，固定商品方向。保留原图包装。':plan.casting&&plan.continuity?.trim()?'竖屏 9:16，生活实拍感，同一套道具。':setting(plan))+direction;
   const rows=videoTimeline(variant,plan).map(({key,label,start,duration},i)=>{
     const shot=plan.shots[key];
     const role=type==='A'&&!shot.fact&&intent(shot)==='使用场景'?'商品全貌':intent(shot);
-    const asset=assets.find(a=>a.id===shot.pictureId&&!a.conflict&&a.kind!=='voice');
+    let asset=assets.find(a=>a.id===shot.pictureId&&!a.conflict&&a.kind!=='voice');
+    if(item&&!shot.manualPicture&&(!asset||asset.kind==='image'&&!canReference(asset)))asset=assets.find(a=>a.id===item.anchor)||asset;
     const preview=asset?.rights==='preview',video=asset?.kind==='video';
     const {action,framing,camera}=movement(shot,key,role);
     const end=round(start+duration);
     const cropped=asset?.crop&&(asset.crop.w<1||asset.crop.h<1);
     const detail=role.includes('细节'),check=role==='核对资料';
     const unsuitable=detail&&asset?.category!==role&&asset?.category!=='商品特写';
-    const mode=check?'后期信息卡':video?'实拍剪辑':unsuitable?'补拍细节':role==='使用场景'?
+    const mode=check?'实物核对':video?'实拍剪辑':unsuitable?'补拍细节':role==='使用场景'?
       (asset?.category==='使用场景'?'场景图参考':'动作示意'):asset?'商品图参考':'待补商品图';
     const issues=[];
     if(!asset)issues.push('未绑定画面');
     if(video&&asset.duration<duration)issues.push('片段时长不足');
-    if(check)issues.push('核对事实来源，文字留给后期');
+    if(shot.fact)issues.push('核对事实来源');
     if(unsuitable&&!video)issues.push('缺少对应细节图，禁止推测纹理或标签');
-    if(asset?.profile?.flags.length)issues.push(...asset.profile.flags);
+    if(asset?.profile?.flags?.length)issues.push(...asset.profile.flags);
     if(asset?.category==='营销海报'||cropped)issues.push('避开促销区');
     if(preview&&!asset.screened)issues.push('待核对图片文字');
     if(role==='使用场景'&&!video&&asset?.category!=='使用场景')issues.push('缺少实际动作画面');
     if(shot.narration.replace(/[，。！？、,.!? ]/g,'').length>duration*4.6)issues.push('口播偏长');
-    const rule=check?'只留干净背景与排版空位，已核对信息后期叠加。':
+    const rule=check?'给商品正面自然近景，信息仅由旁白和字幕表达。':
       video?'保留原有画面，按真实动作剪辑。':
       unsuitable?'先补齐对应细节，保持真实材质和印刷内容。':
       role==='使用场景'?(asset?.category==='使用场景'?'借鉴原图空间关系，保持商品外形。':'只演示位置和手势，必要时用无标识道具，商品正面留给后期。'):
       asset?'依据商品图保留轮廓和配色，不转到未展示的一面。':'预留商品位置，待补真实外观。';
     const prompt=scene+framing+'，'+camera+'，'+duration+' 秒。'+action+'。'+rule+
       (i===plan.order.length?'末尾定格半秒。':'动作结束后短暂停留再切。')+'画面不加字幕、价格、浮标，不重绘商标或包装文字。';
-    return {key,label,start,end,duration,role,mode,framing,camera,action,prompt,issues,asset,
+    const cue=structure?.beats?.find(b=>b.i===shot.reference?.beat&&Number.isInteger(b.i));
+    return {key,label,start,end,duration,role,mode,framing,camera,action,prompt,issues,asset,cue,method:shot.method,
       reference:evidence(shot,structure),line:shot.narration,usage:video?'视频剪辑':check?'仅供核对':
         asset?.category===role?'对应'+role:asset?'外观参考':'无图'};
   });
   const beats=(structure?.beats||[]).filter(b=>Number.isFinite(b.start)&&Number.isFinite(b.end)&&b.end>b.start);
   if(plan.casting)directRows(rows,plan);
   const edit=editPlan(type,rows,beats);
-  const shoot=plan.casting?shootPlan({rows,casting:plan.casting,product:plan.productLabel,edit},assets,plan.continuity||''):null;
+  const issueList=[];
+  const base=assets.find(a=>a.id===item?.anchor&&!a.conflict);
+  if(plan.item){
+    if(item.anchor&&!base)issueList.push('基准图已失效，请重新选图编排');
+    for(const r of rows){
+      const issue=productIssue(item,r.line,plan.verified)||productIssue(item,r.action+'。'+(r.acting||''),plan.verified,true,r.source==='video');
+      if(issue)issueList.push(r.label+' · '+issue);
+      const performance=r.action+'。'+(r.acting||'');
+      if(r.source==='ai'&&(r.direct?/闭口|闭合|不说话|不开口|遮住嘴/.test(performance):
+          /对镜说|对口型|张嘴|开口讲|开口说|边说边/.test(performance)))
+        issueList.push(r.label+' · 嘴部动作与声音安排不符');
+      if(r.asset?.kind==='image'&&!compatible(base,r.asset))issueList.push(r.label+' · 画面与基准款式不一致');
+      if(r.source==='ai'&&r.asset?.kind==='image'&&!canReference(r.asset))r.issues.push('该图仅可本地参考');
+    }
+    const sceneIssue=productIssue(item,plan.continuity,plan.verified,true);
+    if(sceneIssue)issueList.push(sceneIssue);
+  }
+  const shoot=plan.casting?shootPlan({rows,casting:plan.casting,product:plan.productLabel,edit,item},assets,plan.continuity||''):null;
   if(shoot){
     edit.groups=shoot.groups;
     edit.summary=shoot.summary;
     for(const r of rows){
-      if(r.source==='ai')r.prompt=scene+shoot.lock+' '+r.acting+' '+r.action+'。不添加字幕、促销字样或配音。';
+      if(r.source==='ai')r.prompt=scene+shoot.lock+' '+r.acting+' '+r.action+(r.direct?'。同步普通话原句「'+r.line+'」，口型和停顿同步。':'。人物不说话，画外音后配。')+'全屏实景，不添加排版或字幕。';
     }
   }
   const rhythm=(edit.median?'主对标 '+beats.length+' 个片段，中位时长 '+edit.median+' 秒。':'')+edit.summary;
@@ -120,7 +146,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
     if(!shoot&&type==='A')row.prompt=scene+'按以下剪辑点展示商品，仅使用有原图依据的角度。'+row.action+'。';
     row.prompt+='\n成片时间轴\n'+cutText(row);
   }
-  return {shoot,casting:plan.casting,title:concept.title,product:plan.productLabel,scene,variant,rows,rhythm,edit,guidance,type,total:rows.at(-1)?.end||0,
+  return {shoot,casting:plan.casting,item,issues:[...new Set(issueList)],arc:plan.arc,promise:plan.promise,title:concept.title,product:plan.productLabel,scene,variant,rows,rhythm,edit,guidance,type,total:rows.at(-1)?.end||0,
     provider:concept.provider==='deepseek'?'DeepSeek 脚本与本地编排':'本地编排',
     preview:rows.some(r=>r.asset?.rights==='preview')};
 }
@@ -137,7 +163,7 @@ export function boardText(board){
   if(board.edit.reference)lines.push(board.edit.reference);
   lines.push('','## 生成分段建议','每段时间从零起算，连续动作保持相同机位和道具。只作生成规划。');
   if(board.shoot){
-    lines.push('连续性　'+board.shoot.lock,'口播按成片时间录制。人物图须单独确认授权，LibTV 草稿当前为无声。');
+    lines.push('连续性　'+board.shoot.lock,'对镜台词仅用原片同步人声，旁白镜头保持闭口，人物图需授权。');
     for(const g of board.shoot.segments)lines.push('',segmentNote(g),packNote(g),g.continuity,...g.problems,...g.parts,
       ...g.lines.map(l=>l.at+' 秒 · '+l.voice+'　'+l.text),...g.refs.map(x=>'对标线索　'+x));
   }else for(const g of board.edit.groups)lines.push('',g.from+'–'+g.end+' 秒',...g.parts);
@@ -167,11 +193,24 @@ export function planHtml(board,assets,taskId){
   const shoot=board.shoot;
   if(!shoot)return '';
   const spoken=board.rows.filter(r=>r.direct).length;
+  if(board.item){
+    const issues=[...new Set([...board.issues,...shoot.segments.flatMap(g=>g.problems)])];
+    const base=assets.find(a=>a.id===shoot.baseId);
+    const subject=[board.item.subject,board.item.color&&board.item.color+'色系',board.item.spec].filter(Boolean).join(' · ');
+    return `<div class="shoot-plan direction-plan">
+      <div class="guide-product">${thumbnail(base,taskId)}
+        <div><b>${h(subject)}</b><p>${h(board.item.limit)}</p></div>
+      </div>
+      <div class="brief-between"><strong>${h(shoot.summary)}</strong><small>${spoken?'对镜 '+spoken+' 句 · ':''}画外音 ${board.rows.length-spoken} 句</small></div>
+      <div class="shoot-strip">${shoot.segments.map(g=>`<button type="button" data-range="${g.index}" data-source="${g.source}" title="${h(segmentNote(g))}"><b>${h(g.label)}</b><small>${g.from}–${g.end} 秒</small></button>`).join('')}</div>
+      ${issues.length?`<p class="script-note">${h(issues.join(' · '))}</p>`:''}
+    </div>`;
+  }
   return `<div class="shoot-plan">
     <div class="brief-between"><strong>制作安排 · ${board.variant} 版</strong><span>${spoken} 句对镜 · ${board.rows.length-spoken} 句旁白</span></div>
     <p class="shoot-total">${board.total} 秒成片 · ${h(shoot.summary)}</p>
     <div class="shoot-strip">${shoot.segments.map(g=>`<button type="button" data-range="${g.index}" data-source="${g.source}" title="${h(segmentNote(g))}" style="flex:${g.length}"><b>${g.label}</b><small>${g.from}–${g.end}s</small></button>`).join('')}</div>
-    <p class="board-meta">${h(shoot.lock)}${spoken?' 对镜台词用于表演规划，当前无声草稿不生成口型。':''}</p>
+    <p class="board-meta">${h(shoot.lock)}${spoken?' 对镜段须通过有声预检，回收后保留原声。':''}</p>
     ${[...new Set(shoot.segments.flatMap(g=>g.problems))].map(s=>`<span class="script-note">${h(s)}　</span>`).join('')}
     ${shoot.segments.map(g=>`<details data-piece="${g.index}"><summary>${h(segmentNote(g))}</summary>
       <div class="shoot-pics">${g.portraits.map(k=>`<a target="_blank" rel="noopener" href="${photoUrl(k)}"><img src="${photoUrl(k)}" alt="人物参考"></a>`).join('')}
