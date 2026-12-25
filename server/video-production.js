@@ -265,8 +265,8 @@ export function createVideoProduction({
       const assets=await review(product,(await load(taskId)).assets,a=>assetPath(taskId,a));
       const scripts=await createScripts(product,assets,input,references,profile,generate);
       const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
-        input:{videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
-          useDeepSeek:!!input.useDeepSeek,seconds:Number(input.seconds)||0,assetId:input.assetId||'',
+        input:{casting:input.casting,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+          useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||0,assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
         references:references.map(({id,title,url})=>({id,title,url}))};
       await modify(taskId,p=>{p.storyboard=draft;});
@@ -298,6 +298,7 @@ export function createVideoProduction({
             if(!Array.isArray(input.order)||input.order.length!==plan.order.length||
               new Set(input.order).size!==plan.order.length||!input.order.every(k=>plan.order.includes(k))) throw new Error('镜头顺序不完整。');
             plan.order=input.order;
+            if(typeof input.continuity==='string')plan.continuity=input.continuity.trim().slice(0,120);
             for(const [key,shot] of Object.entries(plan.shots)){
               const duration=Number(input.shots[key]?.duration);
               if(!Number.isFinite(duration)||duration<1.5||duration>20) throw new Error('每镜时长应为 1.5 到 20 秒。');
@@ -323,6 +324,9 @@ export function createVideoProduction({
             for (const slot of [...videoTimeline('A', generated.plan), videoTimeline('B', generated.plan)[0]]) {
               const edit = input.shots[slot.key];
               const shot = generated.plan.shots[slot.key];
+              if(typeof edit.acting==='string')shot.acting=edit.acting.trim().slice(0,100);
+              if(['direct','voice',''].includes(edit.delivery))shot.delivery=edit.delivery;
+              if(['ai','still',''].includes(edit.sourceMode))shot.sourceMode=edit.sourceMode;
               const voice = typeof edit.narration === 'string' ? edit.narration.trim() : '';
               if (!voice || [...voice].length > (slot.key.startsWith('hook') ? 18 : 36)) throw new Error(slot.label + '口播为空或过长。');
               const evidence = typeof edit.evidence === 'string' ? edit.evidence.trim() : '';
@@ -406,7 +410,7 @@ export function createVideoProduction({
     throw new DiscoveryError(404, '文件不存在或尚未完成。');
   }
   const retrieving=new Set();
-  async function libtvAction(taskId,product,input){
+  async function libtvAction(taskId,product,input,presenters){
     if(input?.action==='mix'){
       if(active.size)throw new DiscoveryError(409,'已有视频在制作中。');
       active.add(taskId);
@@ -437,7 +441,7 @@ export function createVideoProduction({
           })});
       }finally{retrieving.delete(taskId);}
     }
-    return libtv(taskId,input,{
+    return libtv(taskId,input,{presenters,
       load:()=>summary(taskId,null,product),
       path:asset=>assetPath(taskId,asset),
       remember:project=>modify(taskId,p=>{

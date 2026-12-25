@@ -5,7 +5,7 @@ export function analyzeButton(work,html) {
 
 const seconds = n => Number(n.toFixed(2))+'s';
 
-export function openBreakdown(work,{html,href,showDialog,localPost,dialog,after}){
+export function openBreakdown(work,{html,href,showDialog,localPost,dialog,after,onReport}){
   showDialog('对标拆解',`<div class="analysis-view dialog-body">
     <h3>${html(work.title)}</h3>
     <div class="studio-row">${href(work.url,'查看原作 ↗')}<span data-state role="status"></span></div>
@@ -37,6 +37,7 @@ export function openBreakdown(work,{html,href,showDialog,localPost,dialog,after}
       ${warnings.length?`<p class="analysis-warning">${html(warnings.join(' '))}</p>`:''}
       <div class="analysis-strip">${r.timeline.map((w,i)=>w.thumb?`<button type="button" data-at="${i}" aria-label="定位到 ${seconds(w.start)}">
         <img alt="" src="data:image/jpeg;base64,${html(w.thumb)}">${seconds(w.time)}</button>`:'').join('')}</div>
+      ${r.guide?`<div class="creation-guide"><strong>出镜与互动 · ${html(r.guide.confidence)}</strong><p>${html(r.guide.evidence)}。共 ${r.guide.total} 段，${r.guide.known} 段有画面线索。</p><p>${html(r.guide.complexity)}。${html(r.guide.sound)}。</p></div>`:''}
       <h3>结构与拍法</h3><p>本地推断，点击可定位原片证据。相邻短镜头合并展示。</p>
       ${cards(r.cards,r)}
       <div class="analysis-ai"><h3>DeepSeek 编导解读</h3>
@@ -69,6 +70,7 @@ export function openBreakdown(work,{html,href,showDialog,localPost,dialog,after}
       const result=await localPost('/api/references/analysis',{url:work.url,action});
       if(!view.isConnected) return;
       display(result);
+      if(result.guide)onReport?.(result.guide);
       status.textContent='本机已保存 · '+new Date(result.created).toLocaleString('zh-CN');
     } catch(error){
       label.textContent=error.message+(last?' 仍显示上次报告。':'');

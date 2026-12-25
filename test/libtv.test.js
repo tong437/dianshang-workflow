@@ -19,7 +19,7 @@ function fixture(){
     if(args[0]==='project') return {projectMeta:{uuid:'abcdefgh1234'}};
   };
   const invoke=createLibTV({run,prepare:async()=>{}});
-  return {calls,schema,submit:(changes={})=>invoke('one',{...payload,...changes},deps)};
+  return {calls,schema,state,deps,submit:(changes={})=>invoke('one',{...payload,...changes},deps)};
 }
 test('LibTV checks the exact Mini model, prepares only selected images and never runs or duplicates the job',async()=>{
   const {calls,submit}=fixture();
@@ -117,4 +117,80 @@ test('mixed draft keeps six timed shots and uses the correct frame only when no 
   assert.throws(()=>assembleHybrid(state,{...input,lines:[]}),/六段/);
   state.libtvMedia[1].conflict='wrong product';
   assert.throws(()=>assembleHybrid(state,input),/已回收/);
+});
+
+import {actionTrial} from '../dist/libtv.js';
+import {canCrop,canReference} from '../dist/material-choice.js';
+import {cropIssue} from '../server/libtv-media.js';
+import {profile} from '../server/material-profile.js';
+
+test('single action trials keep saved cuts and do not leak product or marketing copy',()=>{
+  for(const [product,action] of [['手电筒','弱暖灯'],['针织帽和手套','一顶针织帽'],['护手油','不开盖']]){
+    const board={product:'大促'+product,edit:{cuts:[{start:0,end:4.1,shot:'桌面空镜'}]}};
+    const prompt=libtvPrompt(board,actionTrial);
+    assert.ok(prompt.includes(action));
+    assert.match(prompt,/第一秒开始动作/);
+    assert.doesNotMatch(prompt,/桌面空镜|大促|挂抽/);
+    assert.match(libtvPrompt(board,-1),/桌面空镜/);
+  }
+});
+test('advertising source can be cropped locally but cannot be submitted unchanged',()=>{
+  const a={kind:'image',rights:'preview',profile:{usable:true,model:false,flags:['广告文字']}};
+  assert.ok(canCrop(a));
+  assert.equal(canReference(a),false);
+  assert.equal(canCrop({...a,alternate:true}),false);
+  assert.equal(canCrop({...a,profile:{...a.profile,flags:['疑似水印']}}),false);
+  const raw={colors:['蓝'],white:0,label:'商品全貌'};
+  const clipped=profile(raw,{regions:[{x:.927,y:.014,width:.071,height:.039,text:'醒日'}]});
+  assert.match(cropIssue(clipped),/边缘/);
+  assert.equal(cropIssue(profile(raw,{regions:[]})),'');
+  assert.match(cropIssue(profile({...raw,label:'手部展示'},{regions:[]})),/手部/);
+});
+
+function withPerson(){
+  const f=fixture();
+  const photos=['front','side'];
+  const person={id:'tester',version:2,photos};
+  f.state.storyboard.input={casting:{mode:'half',person}};
+  f.deps.presenters={resolve:async()=>({person}),image:async()=>({bytes:Buffer.from('local')})};
+  Object.assign(f.schema.properties,{portrait:true,enablePortraitCheck:{default:1}});
+  return {...f,portrait:{...person,mode:'half'}};
+}
+
+test('preflight checks the combined image count, prepares references locally and makes no remote changes',async()=>{
+  const {submit,portrait,schema,calls,state}=withPerson();
+  const info=await submit({action:'preflight',confirmed:false,portrait});
+  assert.deepEqual(info.prepared,{images:2,portraits:2,seconds:10,resolution:'720p'});
+  assert.deepEqual(calls.map(c=>c[0]),['account','model']);
+  assert.equal(state.libtvDrafts.length,0);
+  schema.properties.modeType.items.image2video=[1,3];
+  await assert.rejects(submit({action:'preflight',portrait}),/Mini 参数/);
+  schema.properties.modeType.items.image2video=[1,9];
+  schema.properties.enablePortraitCheck.default=0;
+  await assert.rejects(submit({action:'preflight',portrait}),/真人校验/);
+  assert.ok(calls.every(c=>['account','model'].includes(c[0])));
+});
+
+test('portrait draft requires separate consent, current version and exact picture keys, never auto-runs',async()=>{
+  const {submit,portrait,calls}=withPerson();
+  await assert.rejects(submit({portrait}),/授权/);
+  const send=changes=>submit({portraitConfirmed:true,portrait:{...portrait,...changes}});
+  await assert.rejects(send({version:1}),/不符/);
+  await assert.rejects(send({photos:['x','y']}),/已更换/);
+  await assert.rejects(send({mode:'hands'}),/人物图/);
+  assert.equal(calls.length,0);
+  await send();await send();
+  assert.deepEqual(calls.filter(c=>c[0]==='upload').map(c=>c[1]),['参考图1','参考图2','人物正面','人物侧面']);
+  assert.equal(calls.at(-1).filter(k=>k==='--left').length,4);
+  assert.equal(calls.flat().includes('--run'),false);
+  assert.equal(calls.flat().includes('enablePortraitCheck=0'),false);
+});
+
+test('an unscreened historical poster crop or a last frame alone cannot be used as the product',async()=>{
+  const {state,submit,calls}=fixture();
+  state.assets[0].category='营销海报';
+  state.libtvMedia=[{...state.assets[0],id:'pack',category:'单包正面',parent:'img'},{...state.assets[0],id:'frame',category:'场景末帧'}];
+  await assert.rejects(submit({ids:['pack']}),/旧裁图/);
+  await assert.rejects(submit({ids:['frame']}),/末帧/);
+  assert.equal(calls.length,0);
 });

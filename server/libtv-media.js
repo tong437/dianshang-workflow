@@ -1,3 +1,5 @@
+import {inspectProfiles} from './material-profile.js';
+import {canCrop,canReference} from '../dist/material-choice.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
@@ -36,20 +38,35 @@ export async function saveDerived({entries,folder,path,commit}) {
   }
 }
 
-export async function collectLibTV({state,input,path,commit,productId,run=cli}){
+export function cropIssue(p){
+  if(!p)return '本地识别失败，请重新检查原图。';
+  if(p.edgeText)return '裁图边缘仍有文字，请避开残留广告字并保留完整商品。';
+  if(p.flags.length)return '裁图检测到'+p.flags.join('、')+'，请重新框选。';
+  if(p.multi)return '裁图可能含多个款式，请只保留一种。';
+  if(!p.model)return '裁图识别为'+p.category+'，请换用主体清晰、没有人物或手部遮挡的单品图。';
+  return '';
+}
+
+export async function collectLibTV({state,input,path,commit,productId,run=cli,inspect=inspectProfiles}){
   const files=state.libtvMedia||[];
   const folder=await mkdtemp(join(tmpdir(),'wb-clip-'));
   try {
     if(input.action==='crop'){
       const original=state.assets.find(a=>a.kind==='image'&&a.id===input.id&&!a.conflict);
       const {x,y,w,h}=input.crop||{};
-      if(!original||![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<=0||h<=0||x+w>1.000001||y+h>1.000001)
-        throw invalid('请选择本任务中的商品图并框出单包区域。');
+      if(!original||!canCrop(original)||![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<=0||h<=0||x+w>1.000001||y+h>1.000001)
+        throw invalid('请选择本任务中的商品图并框出商品区域。');
       const region={x,y,w,h};
       const prior=files.find(a=>a.parent===original.id&&JSON.stringify(a.region)===JSON.stringify(region));
-      if(prior)return {entries:[prior]};
+      if(prior&&(canReference(original)||prior.profile?.model))return {entries:[prior]};
       const pack=fresh('image','单包正面',{parent:original.id,region,productId});
       await prepareImage({...original,crop:region},path(original),join(folder,pack.id+'.jpg'));
+      if(original.profile){
+        try{[pack.profile]=await inspect([join(folder,pack.id+'.jpg')]);}
+        catch{throw invalid('本地识别失败，裁图尚未保存，请稍后重试。');}
+        const reason=cropIssue(pack.profile);
+        if(reason)throw invalid(reason);
+      }
       await saveDerived({entries:[pack],folder,path,commit});
       return {entries:[pack]};
     }

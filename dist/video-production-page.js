@@ -1,3 +1,5 @@
+import {pickerHtml} from './presenters.js';
+import {routes,mountRoutes} from './creative-route.js';
 import {chooseBase,usage,productClues} from './material-choice.js';
 import { galleryPending } from './product-source.js';
 import { styles,materialAdvice } from './video-style.js';
@@ -83,24 +85,19 @@ function optionsFor(assets, id, voice) {
     `<option value="${escape(asset.id)}" ${id === asset.id ? 'selected' : ''}>${escape(asset.name)}${asset.duration ? ' · ' + asset.duration.toFixed(1) + ' 秒' : ''}</option>`).join('');
 }
 
-function quickEditor(state, draft, task, productLabel) {
+function quickEditor(state, draft, task, productLabel,people) {
   const pictures = state.assets.filter(a=>!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
   const conflicts = state.assets.filter(a=>a.conflict);
   const recent = state.quickDraft?.motion==='seedance'?null:state.quickDraft;
   const choices = state.referenceChoices || [];
   const selected = choices.filter(item => item.selected);
   const refId = task.mainId ?? draft?.input.referenceId ?? (selected.length === 1 ? selected[0].id : recent?.referenceId || '');
+  const same=!!draft&&draft.input.referenceId===refId;
   const facts = draft?.facts ?? recent?.facts ?? task.profile?.facts ?? [];
   const clues=productClues(state.assets);
   return `<form data-brief-view="setup" class="brief-setup" data-quick-draft>
     <section class="panel brief-card brief-direction">
-      <h2>创作方向</h2>
-      <label class="field">视频类型<select name="videoStyle">${Object.entries(styles).map(([key,s])=>`<option value="${key}" ${(draft?.input.videoStyle||'B')===key?'selected':''}>${key} · ${s.name}</option>`).join('')}</select></label>
-      <p data-material-advice class="style-advice"></p>
-      <div class="brief-pair">
-        <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
-        <label class="field">目标时长<select name="seconds">${[0,15,20,30,45].map(n=>`<option value="${n}" ${draft?.input.seconds===n?'selected':''}>${n?'约 '+n+' 秒':'自动安排'}</option>`).join('')}</select></label>
-      </div>
+      <h2>选对标，定方案</h2>
       <div class="field">
         <div class="brief-between"><label for="brief-ref">主对标 <span class="muted-text">可选 · 已入库 ${choices.length} 条</span></label><span class="brief-ref-tools" data-reference-tools></span></div>
         <select id="brief-ref" name="referenceId">
@@ -108,19 +105,41 @@ function quickEditor(state, draft, task, productLabel) {
           ${choices.map(ref=>`<option value="${escape(ref.id)}" ${refId===ref.id?'selected':''}>${escape(ref.title)}</option>`).join('')}
         </select>
       </div>
-      <label class="field">创意要求<textarea rows="3" name="focus" maxlength="160" placeholder="想拍给谁看？例如，给租房的人看，演示小厨房里怎么省空间。">${escape(draft?.input.focus)}</textarea></label>
+      <div class="creation-guide">
+        <strong data-guide-title></strong><p data-guide-summary></p>
+        <details data-guide-details hidden><summary></summary><p data-guide-evidence></p><ul data-guide-actions></ul>
+          <p>依据本机抽帧或文稿推测，不能据此确定人物身份或对口型。对标原片不上传。</p>
+        </details>
+      </div>
+      <div>
+        <div class="brief-between"><strong>创作路线</strong><button type="button" class="text-link" data-route-auto hidden>恢复推荐</button></div>
+        <input type="hidden" name="route" value="${escape(same?draft.input.route||'':'')}">
+        <div class="creation-options">${Object.entries(routes).map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
+        <p data-route-note></p>
+      </div>
+      <div class="brief-pair">
+        <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
+        <label class="field">目标时长<select name="seconds">${[0,15,20,30,45].map(n=>`<option value="${n}" ${draft?.input.seconds===n?'selected':''}>${n?'约 '+n+' 秒':'自动安排'}</option>`).join('')}</select></label>
+      </div>
+      <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="想拍给谁看？例如，给租房的人看，演示小厨房里怎么省空间。">${escape(draft?.input.focus)}</textarea></label>
       <div class="brief-generate">
         <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? true) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
-        <button class="button primary" data-start-production>${draft?'重新生成三个方案':'生成三个原创方案'}</button>
+        <button class="button primary" data-start-production>${draft?'重新生成方案':'生成创作方案'}</button>
       </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
-        <p>发送商品短名、事实正文、人群场景、创意要求、目标时长、参考时序、分类和推测的动作景别、素材类别、审片标记和时长。不会附带对标原文、文件或作品链接。</p></details>
+        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、参考时序、分类和推测的动作景别、素材类别、审片标记和时长。不会附带人物姓名、外观描述、人物图、对标原文、文件或作品链接。</p></details>
       <p class="muted-text" data-local-note hidden>本地编排使用预设选题，创意要求仅在使用 DeepSeek 时生效。</p>
-      ${draft?'<p class="script-note">重新生成会替换三个方案，请先导出要保留的修改。</p>':''}
+      ${draft?'<p class="script-note">重新生成会替换当前方案，请先导出要保留的修改。</p>':''}
       <p data-writing role="status"></p>
     </section>
     <aside class="panel brief-card brief-inputs">
+      ${pickerHtml(same?draft:null,people)}
       <h2>补充资料 <small>选填</small></h2>
+      <details class="brief-supplement" data-style-options>
+        <summary>分镜风格 <span data-style-label></span></summary>
+      <label class="field">分镜风格<select name="videoStyle"><option value="">自动</option>${Object.entries(styles).map(([key,s])=>`<option value="${key}" ${same&&draft.input.route&&draft.input.videoStyle===key?'selected':''}>${key} · ${s.name}</option>`).join('')}</select></label>
+      <p data-material-advice class="style-advice"></p>
+      </details>
       <details class="brief-supplement" data-facts>
         <summary>商品资料 <span data-fact-count></span></summary>
         <p>仅作备选。先讲场景，能回答观众疑问时才选用一条。</p>
@@ -181,7 +200,7 @@ function readPlan(form) {
   }])) };
 }
 
-export async function mountVideoProduction(panel, task, {openLibrary=false,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
+export async function mountVideoProduction(panel, task, {openSetup=false,openLibrary=false,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
   if (!panel || !task) return;
   const base = '/api/video-production/' + encodeURIComponent(task.id);
   let state;
@@ -220,6 +239,27 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
       }catch{}
     }catch(e){sourceError=e.message;}
   }
+  let people=[];
+  try{people=await request('/api/presenters');}
+  catch{panel.textContent='人物库读取失败，请刷新后再试。';return;}
+  if(!panel.isConnected)return;
+  const focusListener=async()=>{
+    if(!panel.isConnected){window.removeEventListener('focus',focusListener);return;}
+    try{
+      const next=await request('/api/presenters');
+      if(!panel.isConnected||JSON.stringify(people)===JSON.stringify(next))return;
+      people=next;
+      const form=panel.querySelector('[data-quick-draft]');
+      if(!form)return;
+      const {castPerson}=form.elements;
+      form.querySelector('.cast-picker').outerHTML=pickerHtml(null,people);
+      form.elements.castPerson.value=people.some(p=>!p.archived&&p.id===castPerson.value)?castPerson.value:'';
+      form.refreshPicker(people);
+      say('人物库已更新，已有分镜保持原版本。');
+    }catch{say('未能刷新人物库，请重新加载。');}
+  };
+  window.addEventListener('focus',focusListener);
+  panel.addEventListener('presenters-return',focusListener);
   let storyboard=state.storyboard;
   const workspace=panel.closest('.brief-workspace');
   const nav=workspace.querySelector('.brief-nav');
@@ -256,17 +296,17 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     const fields=form.elements;
     const tools=form.querySelector('[data-reference-tools]');
     const transcript=form.querySelector('[data-transcript]');
-    function updateStyle(){
-      const type=fields.videoStyle.value;
+    function updateStyle(type){
       const assets=fields.assetId?.value?state.assets.filter(a=>a.id===fields.assetId.value):state.assets;
       form.querySelector('[data-material-advice]').textContent=materialAdvice(type,assets,fields.referenceId.value);
       fields.referenceId.required=type==='C';
       fields.referenceId.options[0].textContent=type==='C'?'请选择主对标':'自由创作，不使用对标';
     }
-    fields.videoStyle.onchange=updateStyle;
-    if(fields.assetId)fields.assetId.onchange=updateStyle;
+    const syncGuide=mountRoutes(form,{people,configured:state.deepseekConfigured,onStyle:updateStyle,draft:storyboard,
+      readGuide:id=>request(base+'/guide/'+encodeURIComponent(id))});
+    if(fields.assetId)fields.assetId.onchange=form.paintRoute;
     function updateRef(){
-      updateStyle();
+      syncGuide();
       tools.innerHTML=referenceTools(fields.referenceId.value);
       transcript.hidden=!fields.referenceId.value;
       form.querySelector('[data-transcript-state]').textContent=fields.referenceTranscript.value.trim()?'已填写':'自动读取';
@@ -275,20 +315,14 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
       const count=[0,1].filter(i=>fields['fact'+i].value.trim()&&fields['basis'+i].value.trim()).length;
       form.querySelector('[data-fact-count]').textContent=count?'已填 '+count+' 条':'未填写';
     }
-    function updateMode(){
-      const enabled=fields.useDeepSeek.checked;
-      form.querySelector('[data-cost]').hidden=!enabled;
-      form.querySelector('[data-local-note]').hidden=enabled;
-      fields.focus.disabled=!enabled;
-    }
     fields.referenceId.onchange=()=>{
       panel.dispatchEvent(new CustomEvent('main-reference',{bubbles:true,detail:{task,id:fields.referenceId.value}}));
-      fields.referenceTranscript.value='';
+      fields.referenceTranscript.value='';fields.route.value='';fields.videoStyle.value='';
       updateRef();
       panel.querySelector('[data-script-editor]')?.refresh?.();
     };
     fields.referenceTranscript.oninput=updateRef;
-    fields.useDeepSeek.onchange=updateMode;
+
     const clues=productClues(state.assets);
     form.querySelectorAll('[data-clue]').forEach(button=>button.onclick=()=>{
       const c=clues[Number(button.dataset.clue)];
@@ -300,7 +334,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
       updateFacts();
     });
     form.querySelector('[data-facts]').oninput=updateFacts;
-    updateMode();updateFacts();updateRef();
+    updateFacts();updateRef();
   }
   const body = (draft = state.plan, next=view) => {
     pendingGallery=false;
@@ -310,7 +344,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     const manualOpen=panel.querySelector('.production-advanced')?.open;
     panel.innerHTML=`<p data-production-status role="status"></p>
       ${sourceError?`<p class="script-note">百应详情取图未完成，仍保留其他来源 · ${escape(sourceError)} <button class="button secondary small" data-source-picture ${galleryPending(sourceError)?'data-open-gallery':''}>${galleryPending(sourceError)?'打开百应并补采图集':'重试'}</button></p>`:''}
-      ${quickEditor(state,storyboard,task,productLabel)}
+      ${quickEditor(state,storyboard,task,productLabel,people)}
       <section class="panel brief-card" data-brief-view="library" hidden>
         <div class="brief-between"><h2>任务素材库</h2>${state.canSource?'<button class="button secondary small" data-source-picture>重新查找同款图</button>':''}</div>
         ${sourceLink}${scanSummary(state,task.id)}
@@ -354,7 +388,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     mountScripts(panel,storyboard,state,task);
     const scriptButton=nav.querySelector('[data-brief-go="script"]');
     scriptButton.disabled=!storyboard;
-    scriptButton.title=storyboard?'':'请先生成三个原创方案';
+    scriptButton.title=storyboard?'':'请先生成创作方案';
     show(next==='script'&&!storyboard?'setup':next);
     const revise = panel.querySelector('[data-quick-revise]');
     revise?.elements.namedItem('variant').addEventListener('change', event => {
@@ -439,10 +473,10 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
             throw new Error('商品卖点和依据需一起填写，未知则都留空。');
           }
           const assetId=data.get('assetId')||'';
-          const input = { videoStyle:data.get('videoStyle'),assetId, facts, seconds:Number(data.get('seconds')),focus:form.elements.focus.value, productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
+          const input = { ...form.routeSettings(),assetId, facts, seconds:Number(data.get('seconds')),focus:data.get('focus')||'', productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
           const info=form.querySelector('[data-writing]');
           form.querySelector('[data-start-production]').textContent='正在生成…';
-          info.textContent=input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排三份脚本…':'正在分析可用素材与参考节奏…';
+          info.textContent=input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
           storyboard=await request(base+'/storyboard','POST',input);
           state = await request(base);
           body(draft,'script');
@@ -482,7 +516,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     } catch (error) {
       say(error.message);
       const hint=form.querySelector('[data-writing],[data-script-error]');
-      if(form.matches('[data-quick-draft]')) form.querySelector('[data-start-production]').textContent=storyboard?'重新生成三个方案':'生成三个原创方案';
+      if(form.matches('[data-quick-draft]')) form.paintRoute();
       if(hint) {hint.textContent=error.message;say('');hint.scrollIntoView({block:'nearest'});}
       panel.querySelector('[data-script-editor]')?.refresh?.();
     }
@@ -530,7 +564,7 @@ export async function mountVideoProduction(panel, task, {openLibrary=false,readB
     }
   });
   const currentRef=task.mainId??storyboard?.input.referenceId;
-  body(state.plan,openLibrary?'library':state.busy&&state.versions.some(v=>v.status==='running')?'versions':
+  body(state.plan,openLibrary?'library':openSetup?'setup':state.busy&&state.versions.some(v=>v.status==='running')?'versions':
     storyboard&&currentRef===storyboard.input.referenceId?'script':'setup');
   poll();
   let retryDetail=false;

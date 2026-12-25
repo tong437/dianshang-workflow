@@ -29,7 +29,8 @@ export function profile(raw,ocr){
   const spec=text.match(/\b[A-Z]{1,6}-\d{3,8}\b|\d+(?:\.\d+)?\s*(?:ml|毫升|抽|件装|粒装|片装)/i)?.[0]?.replace(/\s/g,'').toLowerCase()||'';
   const color=face||raw.label==='手部展示'||environment?'':raw.colors.length===1?raw.colors[0]:'';
   const usable=!blocked&&!multi&&category!=='营销海报'&&raw.label!=='质地'&&!(face&&!color);
-  return {version:1,category,flags,words:words.slice(0,18).map(t=>t.slice(0,60)),color,spec,multi,environment,
+  const edgeText=regions.some(r=>r.y<.04||r.y+r.height>.96||r.x<.025||r.x+r.width>.975);
+  return {version:1,edgeText,category,flags,words:words.slice(0,18).map(t=>t.slice(0,60)),color,spec,multi,environment,
     usable,model:usable&&!flags.length&&!face&&!environment&&raw.label!=='手部展示'&&(white||words.length<3)};
 }
 export async function inspectProfiles(files){
