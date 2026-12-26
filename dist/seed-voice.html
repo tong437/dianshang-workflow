@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/xiaoyou.png"><title>小悠配音台 · Seed Audio 1.5</title>
+<link rel="stylesheet" href="/seed-voice.css">
+<script type="module" src="/seed-voice.js"></script>
+</head>
+<body>
+<header><div class="wrap nav"><div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>小悠配音台</div>
+<button id="check" class="chip"><span id="dot"></span><span id="connection">检查 LibTV 连接</span></button></div></header>
+<main class="wrap">
+<div class="heading"><h1>配音制作</h1><span>LibTV　/　Seed Audio 1.5</span></div>
+<div class="grid">
+<section class="editor card">
+<div class="line"><h2><label for="script">口播稿</label></h2><button id="example" class="text">填入试戴示例</button></div>
+<textarea id="script" maxlength="600" placeholder="在这里输入完整口播稿。用标点和换行安排停顿，整篇一次生成。"></textarea>
+<div class="line meta"><span id="saved"></span><span id="counter"></span></div>
+<div id="player" hidden>
+<div class="line"><h3 id="playing"></h3><div class="tools"><a id="wav" download="小悠配音.wav">下载 WAV</a><a id="srt" download="小悠字幕.srt">下载 SRT</a></div></div>
+<audio id="audio" preload="metadata"></audio>
+<div class="transport"><button id="play" aria-label="播放">▶</button><canvas id="wave" height="112" width="1600" tabindex="0" role="slider" aria-label="试听进度" aria-valuemin="0"></canvas><output id="time"></output></div>
+<div id="cues"></div>
+<details><summary id="match"></summary><p id="transcript"></p></details>
+</div>
+</section>
+<section class="settings card">
+<h2>声音设置</h2>
+<div class="portrait"><img src="/xiaoyou.png" alt="小悠"><div><strong>小悠</strong><p>邻家甜美女声 · 普通话</p></div></div>
+<label for="ref">音色参考</label><select id="ref"><option value="">按风格生成</option></select>
+<label for="mood">表达方式</label>
+<div class="options" id="mood" role="group" aria-label="表达方式">
+<button data-mood="natural" aria-pressed="true">自然分享</button><button data-mood="bright" aria-pressed="false">惊喜推荐</button><button data-mood="gentle" aria-pressed="false">轻柔讲解</button>
+</div>
+<div class="line"><label for="rate">语速</label><output id="speed"></output></div>
+<input type="range" id="rate" min="80" max="130" value="100">
+<div class="line meta"><span>0.8×</span><button class="text" id="reset">恢复原速</button><span>1.3×</span></div>
+<p class="hint">要求单人干声、无配乐。音色与背景声需试听核对。新生成会发送文案并使用 LibTV 积分。</p>
+<button class="primary" id="generate">生成配音</button>
+<button id="again" class="text" hidden>重新生成一版（使用积分）</button>
+</section></div>
+<div id="message" role="status" hidden></div>
+<section class="history card"><div class="line"><h2>配音记录 <small id="count"></small></h2><button class="text" id="refresh">刷新记录</button></div>
+<div id="records"></div></section>
+</main></body></html>
