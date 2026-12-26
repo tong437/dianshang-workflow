@@ -70,9 +70,12 @@ export function seedStudio({directory=join(homedir(),'.config','affiliate-workbe
   }
   async function get(id){
     if(!validId(id))throw invalid('配音编号无效。');
+    // A read can open the running snapshot before the final atomic rename,
+    // then resolve after the worker has already cleared active.
+    const runningAtRead=active===id;
     const job=await readFile(join(dir(id),'job.json'),'utf8').then(JSON.parse).catch(()=>null);
     if(!job||job.id!==id)throw new DiscoveryError(404,'配音记录不存在。');
-    if(job.state==='running'&&active!==id)job.state='interrupted';
+    if(job.state==='running'&&!runningAtRead&&active!==id)job.state='interrupted';
     return job;
   }
   async function list(){

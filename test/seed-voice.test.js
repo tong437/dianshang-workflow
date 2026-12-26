@@ -46,7 +46,7 @@ async function setup(t){
     assert.notEqual(j.state,'running');
     return j;
   };
-  return {studio,calls,done,mock};
+  return {studio,calls,done,mock,directory};
 }
 test('小悠的默认指令明确单人、邻家甜美、纯人声，拒绝越界输入',()=>{
   const {prompt}=seedSpec(draft);
@@ -54,6 +54,24 @@ test('小悠的默认指令明确单人、邻家甜美、纯人声，拒绝越�
   for(const bad of [{text:''},{text:'。'},{text:'a'.repeat(601)},{rate:300},{mood:'toString'},{reference:'../other'}])
     assert.throws(()=>seedSpec({...draft,...bad}));
 });
+test('配音完成时并发轮询不会误报中断，重启后仍可识别未完成记录',async t=>{
+  const {studio,done,directory}=await setup(t);
+  const job=await studio.start(draft);
+  const poll=async()=>{
+    for(let i=0;i<50;i++){
+      const {state}=await studio.get(job.id);
+      if(state!=='running')return state;
+    }
+    return (await done(job)).state;
+  };
+  const results=await Promise.all(Array.from({length:8},poll));
+  assert.ok(results.every(state=>state==='ready'),results.join(','));
+  const record=join(directory,job.id,'job.json');
+  await writeFile(record,JSON.stringify(job));
+  const restarted=seedStudio({directory});
+  assert.equal((await restarted.get(job.id)).state,'interrupted');
+});
+
 test('整篇只提交一次，生成须确认，引用仅限已校验的已完成音频',async t=>{
   const {studio,calls,done,mock}=await setup(t);
   await assert.rejects(studio.start({...draft,approved:false}),/积分/);
