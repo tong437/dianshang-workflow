@@ -1,6 +1,7 @@
 import {everydayVariant} from './shoot-plan.js';
 import {castLine} from './casting.js';
 import {castSummary} from './presenters.js';
+import {mountVoice} from './voice-studio.js';
 import {mountCut} from './production-cut.js';
 import {checkMaterials,chooseBase,planningAssets,compatible,canReference} from './material-choice.js';
 import { libtvPrompt,mountLibTV } from './libtv.js';
@@ -246,6 +247,7 @@ export function mountScripts(panel,draft,state,task){
       <details class="ai-board" ${current?'hidden':''}><summary>AI 分镜预览 <span data-board-title></span></summary>
         <div data-board></div>
       </details>
+      <details class="ai-board voice-studio" data-voice-panel hidden></details>
       <details class="ai-board" data-libtv></details>
       <details class="ai-board final-cut" data-cut hidden></details>
       <form data-storyboard-confirm>
@@ -257,7 +259,7 @@ export function mountScripts(panel,draft,state,task){
         </div>
         ${rows}
         <div class="brief-between"><p data-ready></p><small data-saved></small></div>
-        <details class="local-preview"><summary>本地预演 · 检查台词和节奏</summary>
+        <details class="local-preview"><summary>本地预演 · 使用逐镜配音检查台词和节奏</summary>
         <div class="motion-panel">
           ${p.item?.supplement?'<p class="script-note">本地预演用基准图占位，仅检查口播节奏。请在 LibTV 分段核对另一面的图案与配色。</p>':''}
           <div class="motion-choice">
@@ -290,7 +292,9 @@ export function mountScripts(panel,draft,state,task){
     if(mode.selectedIndex<0)mode.value='photo';
     mode.onchange=()=>{data.motion=mode.value==='seedance'?'photo':mode.value;refresh();save();};
     const edit=()=>form.payload();
-    const opts={taskId:task.id,token:data.token,media:state.libtvMedia??=[],concept:data.selected,readEdit:edit,sourceAssets:state.assets};
+    const opts={taskId:task.id,token:data.token,media:state.libtvMedia??=[],concept:data.selected,guide:draft.voiceGuides?.[data.selected],readEdit:edit,sourceAssets:state.assets};
+    const cut=host.querySelector('[data-cut]');
+    opts.voice=mountVoice(host.querySelector('[data-voice-panel]'),opts,state,()=>cut.onvoicechange?.());
     const syncCut=mountCut(host.querySelector('[data-cut]'),opts);
     const syncLibTV=mountLibTV(host.querySelector('[data-libtv]'),{...opts,frames,assets:pictures,projects:state.libtvDrafts??=[],
       onMedia:(action,entry)=>{
@@ -391,6 +395,7 @@ export function mountScripts(panel,draft,state,task){
       const different=panel.querySelector('[name=referenceId]').value!==draft.input.referenceId;
       const blocked=invalid||different||total>90||!!board.issues?.length;
       const poster=current&&board.rows.some(r=>r.asset?.kind==='image'&&!canReference(r.asset));
+      opts.voice.update(board,blocked||busy);
       syncCut(board,blocked||busy);
       syncLibTV(board,blocked||busy);
       const proof=board.shoot?.segments.some(g=>g.source==='proof');

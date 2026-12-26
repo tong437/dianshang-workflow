@@ -21,7 +21,7 @@ export function frameNote(index){
   return '\n第 '+index+' 张图是上一段末帧。只延续画面布局、道具和光线，商品以第一张为准。';
 }
 
-export function mountCut(root,{taskId,token,concept,media,readEdit}){
+export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
   let active=false,signature='',board,blocked;
   const uri='/api/video-production/'+encodeURIComponent(taskId);
   const q=s=>root.querySelector('[data-'+s+']');
@@ -35,7 +35,16 @@ export function mountCut(root,{taskId,token,concept,media,readEdit}){
     const localIssue=board.rows.find(r=>['still','card'].includes(r.source)&&
       (!r.asset||r.asset.profile?.flags?.length||r.asset.category==='营销海报'));
     q('legacy').hidden=!old;
-    const issue=blocked?'请先处理分镜中的提示':proof?'还需同款实拍':localIssue?'请替换未核对的原图':
+    const track=voice?.confirmed();
+    const picker=q('narrator');
+    const option=picker.querySelector('[value="track"]');
+    option.disabled=!track;
+    if(!track)delete option.dataset.id;
+    if(track&&option.dataset.id!==track.id){
+      option.dataset.id=track.id;
+      picker.value='track';
+    }
+    const issue=picker.value==='track'&&!track?'配音已更改，请重新确认或改选本机旁白':blocked?'请先处理分镜中的提示':proof?'还需同款实拍':localIssue?'请替换未核对的原图':
       partial?'还有 '+partial+' 段画面待回收或选择':duplicates?'同一视频不能重复使用':broken?'前一段与衔接末帧不符，请换回对应片段':
       old&&!q('review').checked?'请核对所选旧试片':board.shoot.groups.some(g=>g.direct)&&!q('lips').checked?'请先检查对镜台词和口型':'';
     q('assemble').disabled=active||!!issue;
@@ -45,7 +54,7 @@ export function mountCut(root,{taskId,token,concept,media,readEdit}){
   async function submit(){
     if(active||!update())return;
     const payload={action:'assemble',previewToken:token,concept,edit:readEdit(),variant:board.variant,
-      reviewed:q('review').checked,lipReviewed:q('lips').checked,narrator:q('narrator').value,clips:[...root.querySelectorAll('[data-take]')].map(el=>el.value)};
+      reviewed:q('review').checked,lipReviewed:q('lips').checked,narrator:q('narrator').value,trackId:voice?.confirmed()?.id,clips:[...root.querySelectorAll('[data-take]')].map(el=>el.value)};
     active=true;update();q('mix-note').textContent='正在准备当前版本…';
     try{
       const r=await fetch(uri+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -67,7 +76,7 @@ export function mountCut(root,{taskId,token,concept,media,readEdit}){
     root.innerHTML=summary+'<div data-takes></div>'+
       '<label data-legacy hidden><input type="checkbox" data-review> 已核对旧试片的款式、人物、动作和当前分镜一致</label>'+
       '<label data-sync-review hidden><input type="checkbox" data-lips> 已回看对镜片段，核对原声、台词和口型</label>'+
-      '<div class="script-actions"><label>画外音 <select data-narrator><option value="local">本机旁白</option><option value="captions">仅保留字幕</option></select></label>'+
+      '<div class="script-actions"><label>画外音 <select data-narrator><option value="track" disabled>已确认的连续配音</option><option value="local" selected>本机逐镜旁白</option><option value="captions">仅保留字幕</option></select></label>'+
       '<button type="button" class="button primary" data-assemble>合成竖屏审片稿</button></div>'+
       '<p class="board-meta">按当前时间轴剪去余量，保留对镜原声，输出 1080 × 1920 和 SRT。只在本机合成。</p><p role="status" data-mix-note></p>';
     q('sync-review').hidden=!next.shoot.groups.some(g=>g.direct);
@@ -95,6 +104,8 @@ export function mountCut(root,{taskId,token,concept,media,readEdit}){
       previewTake();
     }
     q('assemble').onclick=submit;
+    q('narrator').onchange=update;
+    root.onvoicechange=update;
     q('review').onchange=q('lips').onchange=update;
     root.ontoggle=()=>{if(!root.open)root.querySelectorAll('video').forEach(v=>v.pause());};
     update();

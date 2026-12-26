@@ -21,6 +21,7 @@ const staticFiles = new Map([
   ['/shoot-plan.js', ['shoot-plan.js','text/javascript; charset=utf-8']],
   ['/casting.js', ['casting.js','text/javascript; charset=utf-8']],
   ['/presenters.js', ['presenters.js','text/javascript; charset=utf-8']],
+  ['/voice-studio.js', ['voice-studio.js', 'text/javascript; charset=utf-8']],
   ['/production-cut.js', ['production-cut.js', 'text/javascript; charset=utf-8']],
   ['/product-story.js', ['product-story.js', 'text/javascript; charset=utf-8']],
   ['/creative-route.js', ['creative-route.js', 'text/javascript; charset=utf-8']],
@@ -111,7 +112,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         response.writeHead(200,{'Content-Type':mime,'Cache-Control':'private, max-age=3600','Cross-Origin-Resource-Policy':'same-origin'});
         return response.end(bytes);
       }
-      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(guide|libtv|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
+      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(guide|libtv|voices|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
       if (video) {
         const [, id, section, fileId, name] = video;
         const method = request.method;
@@ -131,7 +132,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             if(!ref)throw new DiscoveryError(409,'主对标已变化，请重新编排。');
             return breakdowns.frames(ref.url);
           };
-          return json(response,200,await production.libtvAction(id,product,await readJson(request),presenters,readFrames));
+          return json(response,200,await production.libtvAction(id,product,await readJson(request,65536),presenters,readFrames));
         }
         const source=productSource(product);
         if(source&&buyin.productHistory&&(!section||section==='materials')){
@@ -247,7 +248,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           const refs = task.brief?.referenceSnapshot || [];
           return json(response, 202, await production.start(id, selection, task.brief, refs));
         }
-        if (fileId && ['assets', 'versions'].includes(section) && ['GET', 'HEAD'].includes(method)) {
+        if (fileId && ['assets', 'versions','voices'].includes(section) && ['GET', 'HEAD'].includes(method)) {
           if (section === 'versions' && name === 'final.mp4' && url.searchParams.has('download')) {
             response.setHeader('Content-Disposition', 'attachment; filename="video-' + fileId + '.mp4"');
           }

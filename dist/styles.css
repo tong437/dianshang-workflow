@@ -941,3 +941,15 @@ dialog:has(.picker-log) .dialog-head { position:sticky; top:0; background:white;
 [data-visual-result] details{margin-top:10px}
 [data-visual-result] li{padding:5px 0}
 [data-visual-result] small{display:block;line-height:1.6}
+
+/* 配音制作 */
+.voice-studio .voice-body {display:grid; gap:12px; padding:16px 0 4px; min-width:0}
+.voice-studio [hidden] {display:none!important}
+.voice-studio .voice-controls {display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.voice-studio .voice-controls .field {flex:1 1 140px;min-width:0}
+.voice-studio textarea {width:100%;resize:vertical;font:inherit;line-height:1.7;min-height:126px}
+.voice-studio audio {width:100%}
+.voice-studio .voice-cues {display:flex;flex-wrap:wrap;gap:6px;max-height:165px;overflow:auto;margin:12px 0}
+.voice-studio .voice-cues button {border:1px solid #d5e2de;border-radius:7px;padding:7px;color:#344843;background:#f6faf8;cursor:pointer}
+.voice-studio .voice-cues .playing,.voice-studio .voice-cues button:hover {background:#126551;color:white}
+.voice-current {color:#126551;font-weight:600;min-height:24px;margin:6px 0;text-align:center}
