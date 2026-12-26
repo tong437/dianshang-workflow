@@ -4,8 +4,8 @@ import { buildFrameEvidence, createReferenceMedia, normalizeDouyinWork, getDouyi
 import { prepareQuickStoryboard } from '../server/video-quick-draft.js';
 import { assistVideoPlan } from '../server/video-deepseek.js';
 
-const url = 'https://www.douyin.com/video/1234500000000000003';
-const workId = '1234500000000000003';
+const url = 'https://www.douyin.com/video/7682072326107623290';
+const workId = '7682072326107623290';
 const cdn = 'https://v26-web.douyinvod.com/video/test.mp4';
 const short = 'https://v.douyin.com/ShortCode/';
 

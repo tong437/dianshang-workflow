@@ -64,6 +64,12 @@ export function buildFrameEvidence({ duration, cuts, frames, step = 1.25 }) {
   });
 }
 
+// Use samples strictly inside the shot. A short shot can have fewer than three.
+export function windowFrames(start,end,count,step=1.25){
+  const first=Math.ceil(start/step),last=Math.min(count,Math.ceil(end/step))-1;
+  return first>last?[]:[...new Set([first,Math.floor((first+last)/2),last])];
+}
+
 export async function readVideo(file, detailed=false) {
   let info = await inspectClip(file);
   if (!info.video || !info.duration) info = await inspectClip(file);
@@ -76,10 +82,11 @@ export async function readVideo(file, detailed=false) {
   const [detected, caption, frameResult] = await Promise.allSettled([
     exec(ffmpeg, [...args, '-i', file, '-t', String(duration), '-an', '-vf', "scale=320:-2,select='gt(scene,0.30)',showinfo", '-f', 'null', '-'], { timeout: 28_000, maxBuffer: 2_000_000 }),
     exec(ffmpeg, [...args, '-loglevel', 'error', '-i', file, '-t', String(duration), '-map', '0:s:0', '-f', 'srt', 'pipe:1'], { timeout: 12_000, maxBuffer: 40_000 }),
-    process.platform === 'darwin' ? (async () => {
+    process.platform === 'darwin'||detailed ? (async () => {
       await exec(ffmpeg, [...args, '-loglevel', 'error', '-i', file, '-t', String(duration), '-an',
         '-vf', 'fps=4/5:start_time=0,scale=720:-2', '-q:v', '4', join(dir, 'frame-%03d.jpg')], { timeout: 28_000 });
       const frames = (await readdir(dir)).filter(n => /^frame-\d+\.jpg$/.test(n)).sort().map(n => join(dir, n));
+      if(process.platform!=='darwin')return [];
       return JSON.parse((await exec('/usr/bin/swift', [ocrScript, ...frames], { timeout: detailed?140_000:65_000, maxBuffer: 1000000 })).stdout);
     })() : []
   ]);
@@ -99,13 +106,20 @@ export async function readVideo(file, detailed=false) {
     const names = (await readdir(dir)).filter(n=>/^frame-\d+\.jpg$/.test(n)).sort();
     const windows = starts.map((start,i)=>{
       const end=starts[i+1]??duration;
-      const frame=Math.min(names.length-1,Math.round((start+Math.min(0.9,(end-start)/2))/step));
-      return {start,end,frame,lines:[...new Set(scenes.filter(s=>s.start<end&&s.end>start)
+      const indices=windowFrames(start,end,names.length,step);
+      return {start,end,indices,lines:[...new Set(scenes.filter(s=>s.start<end&&s.end>start)
         .flatMap(s=>s.end-s.start>5 ? frames.filter(f=>f.frame*step>=start&&f.frame*step<end).flatMap(f=>f.lines) : s.lines))].slice(0,8)};
     });
-    const result=await infer(dir,ffmpeg,file,duration,info.audio,names.length?windows.map(w=>names[w.frame]):[]).catch(()=>({}));
+    const indices=windows.flatMap(w=>w.indices);
+    const result=await infer(dir,ffmpeg,file,duration,info.audio,indices.map(i=>names[i])).catch(()=>({}));
+    const samples=new Map(indices.map((frame,i)=>[frame,{frame,time:frame*step,...result.vision?.[i],thumb:result.thumbs?.[i]||''}]));
     extra={speech:result.speech||[],speechAvailable:Array.isArray(result.speech),visionAvailable:!!result.vision?.length,
-      windows:windows.map((w,i)=>({...w,time:w.frame<0?null:w.frame*step,visual:result.vision?.[i]||'',thumb:result.thumbs?.[i]||''}))};
+      windows:windows.map(({indices,...w})=>{
+        const frames=indices.map(i=>samples.get(i));
+        const middle=frames[Math.floor(frames.length/2)];
+        const visual=frames.find(f=>f.visual&&f.visual!=='未确定')?.visual;
+        return {...w,...middle,visual:visual||middle?.visual||'',frames};
+      })};
   }
   return {
     ...extra, duration, fullDuration: info.duration, hasAudio: info.audio, sampledFrames: frames.length,

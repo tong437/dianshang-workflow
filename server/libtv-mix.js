@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {join} from 'node:path';
 import {writeFile,mkdir} from 'node:fs/promises';
 import {renderVertical,captionCues,subtitleFile} from './vertical-video.js';
-import {canReference,compatible,planningAssets} from '../dist/material-choice.js';
+import {canReference,compatible,planningAssets,checkMaterials} from '../dist/material-choice.js';
 import {videoTimeline} from '../dist/video-plan.js';
 import {takeIssue} from '../dist/production-cut.js';
 import {prepareDraftMedia} from './video-quick-draft.js';
@@ -86,7 +86,9 @@ export function editedBoard(state,input){
     shot.caption=shot.narration;
   }
   if(plan.shots.hookA.duration!==plan.shots.hookB.duration)throw invalid('两个开头应等长。');
-  const assets=planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict&&(!a.profile||a.profile.usable));
+  const all=planningAssets(state.assets,state.libtvMedia);
+  try{checkMaterials(plan,all);}catch(e){throw invalid(e.message);}
+  const assets=all.filter(a=>!a.alternate&&!a.conflict&&(!a.profile||a.profile.usable));
   const board=buildBoard(idea,assets,draft.structure,variant);
   if(board.total>90||!board.shoot)throw invalid('当前时间轴无效或超过 90 秒。');
   if(board.issues.length)throw invalid(board.issues[0]);

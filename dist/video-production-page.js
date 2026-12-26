@@ -1,4 +1,5 @@
 import {pickerHtml} from './presenters.js';
+import {materialReview,bindMaterialReview} from './material-review.js';
 import {routes,mountRoutes} from './creative-route.js';
 import {thumbnail} from './ai-board.js';
 import {materialGap,chooseBase,usage,productClues,canReference,compatible,planningAssets} from './material-choice.js';
@@ -108,6 +109,7 @@ function quickEditor(state, draft, task, productLabel,people) {
       </div>
       <div class="creation-guide">
         <strong data-guide-title></strong><p data-guide-summary></p>
+        <div data-guide-selection aria-live="polite" hidden></div>
         <details data-guide-details hidden><summary></summary><p data-guide-evidence></p><ul data-guide-actions></ul>
           <p>依据本机抽帧或文稿推测，不能据此确定人物身份或对口型。对标原片不上传。</p>
         </details>
@@ -120,22 +122,27 @@ function quickEditor(state, draft, task, productLabel,people) {
       </details>
       <div class="brief-pair">
         <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
-        <label class="field">目标时长<select name="seconds">${[0,15,20,30,45].map(n=>`<option value="${n}" ${draft?.input.seconds===n?'selected':''}>${n?'约 '+n+' 秒':'自动安排'}</option>`).join('')}</select></label>
+        <label class="field">目标时长<select name="seconds">${[30,35,40].map(n=>`<option value="${n}" ${([30,35,40].includes(draft?.input.seconds)?draft.input.seconds:35)===n?'selected':''}>${n} 秒</option>`).join('')}</select></label>
       </div>
-      <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="想拍给谁看？例如，给租房的人看，演示小厨房里怎么省空间。">${escape(draft?.input.focus)}</textarea></label>
+      <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="例如，像朋友分享试戴感受。跟拍时仅润色口播，保留动作顺序。">${escape(draft?.input.focus)}</textarea></label>
       <div class="brief-generate">
         <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
         <button class="button primary" data-start-production>${draft?'重新生成方案':'生成创作方案'}</button>
       </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
-        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、参考时序、分类和推测的动作景别、素材类别、审片标记和时长。不会附带人物姓名、外观描述、人物图、对标原文、文件或作品链接。</p></details>
-      <p class="muted-text" data-local-note hidden>本地编排使用预设选题，创意要求仅在使用 DeepSeek 时生效。</p>
+        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。不会附带人物姓名、人物图、对标原文、文件或作品链接。</p></details>
+      <p class="muted-text" data-local-note hidden>本地编排优先匹配主对标动作。勾选 DeepSeek 后可按要求润色。</p>
       ${draft?'<p class="script-note">重新生成会替换当前方案，请先导出要保留的修改。</p>':''}
       <p data-writing role="status"></p>
     </section>
     <aside class="panel brief-card brief-inputs">
       ${pickerHtml(same?draft:null,people)}
       <div class="guide-product" data-product-base></div>
+      <div data-borrow-settings hidden>
+        <label class="reference-reviewed"><input type="checkbox" name="borrowSide" ${draft?.input.borrowSide===false?'':'checked'}>借用主对标补充画面</label>
+        <p class="board-meta">从每段选一帧参考动作和拍摄角度，人物和商品用自己的。对标帧默认留在本机，可在 LibTV 分段中单独勾选。</p>
+      </div>
+      ${materialReview(planningAssets(state.assets,state.libtvMedia),draft?.input.materials,task.id)}
       <details class="brief-supplement" data-style-options>
         <summary>分镜风格 <span data-style-label></span></summary>
       <label class="field">分镜风格<select name="videoStyle"><option value="">自动</option>${Object.entries(styles).map(([key,s])=>`<option value="${key}" ${same&&draft.input.route&&draft.input.videoStyle===key?'selected':''}>${key} · ${s.name}</option>`).join('')}</select></label>
@@ -297,6 +304,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     const fields=form.elements;
     const tools=form.querySelector('[data-reference-tools]');
     const transcript=form.querySelector('[data-transcript]');
+    const updateMaterials=bindMaterialReview(form,usable,task.id,storyboard?.input.materials);
     function updateStyle(type){
       const assets=fields.assetId?.value?usable.filter(a=>a.id===fields.assetId.value):usable;
       const requested=[fields.productLabel.value,fields.fact0.value,fields.fact1.value].join(' ');
@@ -304,6 +312,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       const conflict=!baseImage&&chooseBase(assets);
       const possible=assets.filter(a=>a.kind==='image'&&canReference(a)&&compatible(baseImage,a));
       const ready=baseImage&&canReference(baseImage);
+      form.querySelector('[data-borrow-settings]').hidden=type!=='C'||fields.route.value==='director'||!fields.referenceId.value;
+      updateMaterials(baseImage,type);
       const appearance=baseImage?[baseImage.category==='单包正面'?'单品裁图':baseImage.category,baseImage.profile?.color&&baseImage.profile.color+'色系',baseImage.profile?.spec].filter(Boolean).join(' · '):'';
       form.querySelector('[data-product-base]').innerHTML=thumbnail(baseImage,task.id)+'<div><b>'+escape(appearance||'待补基准图')+'</b><p>'+
         escape(ready?'同款参考图 '+possible.length+' 张'+(baseImage.rights==='preview'?' · 待授权':''):
@@ -486,6 +496,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
           }
           const assetId=data.get('assetId')||'';
           const input = { ...form.routeSettings(),assetId, facts, seconds:Number(data.get('seconds')),focus:data.get('focus')||'', productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
+          input.materials=form.readMaterials?.();
+          input.borrowSide=form.elements.borrowSide.checked;
           const info=form.querySelector('[data-writing]');
           form.querySelector('[data-start-production]').textContent='正在生成…';
           info.textContent=input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';

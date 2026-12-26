@@ -8,7 +8,7 @@ import { createScripts } from '../server/video-director.js';
 import { buildBoard,boardText } from '../dist/ai-board.js';
 import { editPlan,materialAdvice } from '../dist/video-style.js';
 
-const productId='1234500000000000000',promotionId='1234500000000000001';
+const productId='3465596642357579043',promotionId='3737450454943138280';
 const title='维达悬挂抽纸';
 const card={productId,title,shop:'测试店',keyword:'选品广场 · 个护家清'};
 test('preserve exact string IDs from the same result and keep the mobile link separate',async()=>{

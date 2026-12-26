@@ -5,7 +5,7 @@ import { referenceSnapshot, pilotScenes } from '../dist/pilot.js';
 import { createWorkbenchServer } from '../server/index.js';
 
 const headers = ['来源', '平台', '作品ID', '描述', '作者', '媒体类型', '发布时间', '点赞数', '平台评论数', '作品链接'];
-const id = '1234500000000000003';
+const id = '7682072326107623290';
 const dy = 'https://www.douyin.com/video/' + id;
 const note = 'https://www.xiaohongshu.com/explore/66ee11111111111111111111';
 const row = ['维达 悬挂抽纸', 'douyin', id, '同系列候选', '作者 A', 'video', new Date('2026-12-01T14:00:00Z'), 75, 0, dy];

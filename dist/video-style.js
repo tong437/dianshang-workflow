@@ -2,7 +2,7 @@ import {chooseBase,compatible} from './material-choice.js';
 export const styles={
   A:{name:'商品展示',target:2,advice:'优先 2–3 张同款图，正面、侧面或细节各有用途。只有 1 张也可做正面展示，无需视频。',brief:'以真实商品外观为主，先整体再局部，最后回到购买选择。只用图中有的角度，单图不做转背面、开箱或手部实测。'},
   B:{name:'生活场景种草',target:1,advice:'1–2 张商品图确定外观。手部动作复杂时，可加 1 段 3–6 秒授权视频，简单动作用文字。',brief:'先交代具体生活困难，再用一个人的手部动作展示解决思路。同一空间内完成，动作示意不得冒充实测。'},
-  C:{name:'对标结构原创',target:1,advice:'1–2 张商品图配 1 条 CreatorHub 主对标。默认只拆结构，复杂运镜可另选 1–2 段已授权短片。',brief:'迁移主对标的悬念、展示、转折节奏和景别变化，替换人物场地和文案。不得复述他人体验、照抄台词或沿用价格。'}
+  C:{name:'按主对标重拍',target:1,advice:'1–2 张商品图配 1 条 CreatorHub 主对标。优先保留原片动作与顺序，效果验证镜头需同款实拍。',brief:'迁移主对标的悬念、展示、转折节奏和景别变化，替换人物场地和文案。不得复述他人体验、照抄台词或沿用价格。'}
 };
 export const styleOf=value=>Object.hasOwn(styles,value)?value:'B';
 const round=n=>Math.round(n*10)/10;
@@ -103,6 +103,7 @@ export function editPlan(value,rows,beats){
 
 function insert(r){
   if(r.source==='ai'){
+    if(r.cue&&r.follow)return '沿用本镜动作，靠近操作位置，保持主体和道具连续';
     if(/帽沿|帽子|衣领/.test(r.action))return '沿帽沿和衣领的交界轻推，不改变当前朝向和佩戴位置';
     if(/键盘|电脑|瓶身|瓶子/.test(r.action))return '跟到手指停住的位置，保留瓶身与桌面的接触';
     if(/侧袋|筒身|背包/.test(r.action))return '手部近景，保留手和袋口的相对位置，灯仍关闭';

@@ -24,6 +24,75 @@ export function canReference(a){
   return !a.alternate&&!a.conflict&&!['营销海报','真人展示'].includes(a.category)&&
     (!a.profile||!!(a.profile.model&&!a.profile.multi&&!a.profile.flags?.length));
 }
+
+// A catalogue page is evidence, never a second model input. Only bind a
+// distinct, clean image after the operator confirms the exact variant.
+export function sideCandidate(a,base){
+  return !!(base&&a&&a.kind==='image'&&a.id!==base.id&&a.id!==base.parent&&a.parent!==base.id&&
+    (!a.parent||a.parent!==base.parent)&&a.profile?.usable&&a.profile.model&&
+    ['owned','licensed','preview'].includes(a.rights)&&canReference(a)&&compatible(base,a));
+}
+
+export function verifiedMaterials(assets,base,selection){
+  const {reverseId,sku,proofIds,confirmed}=selection;
+  const other=assets.find(a=>a.id===reverseId);
+  if(!base?.profile?.usable||base.id!==selection.baseId||base.conflict||base.alternate)
+    throw Error('基准图已变化，请重新核对商品资料。');
+  if(reverseId&&(!canReference(base)||!sideCandidate(other,base)))
+    throw Error('两面需要不同的同款干净商品图，请核对颜色、规格和图片。');
+  if(confirmed!==true||typeof sku!=='string'||!sku.trim()||sku.length>32||/[<>\p{Cc}]/u.test(sku)||
+    variantIssue(base.profile,sku)||variantIssue(other?.profile,sku))throw Error('请核对款式名称、颜色和规格。');
+  if(!Array.isArray(proofIds)||!proofIds.length||proofIds.length>8||new Set(proofIds).size!==proofIds.length)
+    throw Error('请选择 1–8 张同款商品资料图。');
+  const selected=proofIds.map(id=>assets.find(a=>a.id===id));
+  if(selected.some(a=>!a||a.kind!=='image'||a.conflict||a.alternate||a.category==='场景末帧')||
+    new Set([base,other,...selected].map(a=>a?.productId).filter(Boolean).map(String)).size>1||
+    selected.some(a=>a.profile?.model&&!compatible(base,a)))
+    throw Error('关联图与当前商品不一致，请重新核对。');
+  return {baseId:base.id,reverseId:other?.id,sku:sku.trim(),proofIds,confirmed:true};
+}
+
+// Use a matching listing only to support a reversible design. The other
+// work's colours, kit, product claims and talent never establish SKU facts.
+export function reversibleEvidence(assets,base,facts=[],selection){
+  if(!base?.profile?.usable||!canReference(base)||!base.profile.color)return;
+  const dual=/双面双色|一帽两戴|翻面即换色/;
+  const contrary=/单面款|仅单面|只能单面|不能翻面|(?:并非|非|不支持|不是|没有|不可)(?:双面|一帽两戴|翻面)/;
+  if(facts.some(text=>contrary.test(text))||contrary.test(selection?.sku))return;
+  if(facts.some(text=>dual.test(text)))return {ids:[],basis:'已核实商品资料'};
+  const photos=assets.filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&a.id!==base.id&&
+    (selection?.proofIds.includes(a.id)||base.productId&&a.productId===base.productId)&&
+    !a.profile?.words?.some(w=>contrary.test(w))&&a.profile?.words?.some(w=>dual.test(w)));
+  const confirmed=photos.find(a=>selection?.proofIds.includes(a.id));
+  if(confirmed)return {ids:[confirmed.id],basis:'已选商品资料图'};
+  const listing=photos.filter(a=>a.productId&&a.productId===base.productId&&a.rights==='preview'&&
+    (!a.profile.color||a.profile.color===base.profile.color));
+  if(listing.length>=2)return {ids:listing.slice(0,2).map(a=>a.id),basis:'同一商品的两张详情图 · 款式待核'};
+}
+
+export function checkMaterials(plan,assets){
+  const selection=plan.item?.materials;
+  const supplement=plan.item?.supplement;
+  if(!selection&&!supplement)return;
+  const base=assets.find(a=>a.id===plan.item.anchor);
+  const sides=selection?verifiedMaterials(assets,base,selection):{baseId:plan.item.anchor};
+  if(supplement){
+    const evidence=reversibleEvidence(assets.filter(a=>a===base||supplement.ids.includes(a.id)),base,plan.verified,selection);
+    if(!evidence||evidence.ids.length!==supplement.ids.length)throw Error('换面依据已变化，请重新核对商品资料。');
+  }
+  if(!sides.reverseId&&!supplement)return;
+  let switched=false;
+  for(const key of ['hookA','hookB',...plan.order]){
+    const shot=plan.shots[key];
+    if(shot.side==='reverse'){
+      if(!switched&&shot.method!=='换面展示')throw Error('另一面应从换面镜头开始。');
+      switched=true;
+    }else if(switched)throw Error('换面前后顺序已变更，请重新编排。');
+    if(shot.pictureId!==(switched&&sides.reverseId?sides.reverseId:sides.baseId))throw Error('本镜与已核实的两面图不符，请恢复对应图片。');
+    if(switched&&supplement&&shot.sourceMode==='still')throw Error('换面需按对标重拍，不能用基准面静图代替另一面。');
+  }
+  if(!switched)throw Error('缺少另一面的展示镜头。');
+}
 // Describe what can actually be fixed with the available material.
 export function materialGap(assets){
   const images=assets.filter(a=>a.kind==='image'&&!a.alternate&&!a.conflict);
@@ -109,7 +178,7 @@ export function planningAssets(assets=[],media=[],product){
   return [...selected,...derived.map(a=>({...a,name:'单品裁图'+(a.profile?.color?' · '+a.profile.color+'色':''),screened:true}))];
 }
 
-const identityColors=/冰蓝|天蓝|浅蓝|深蓝|宝蓝|藏蓝|玫红|大红|酒红|墨绿|浅绿|米白|纯白|纯黑|浅灰|深灰|奶白|[红蓝绿黑白黄灰粉紫橙棕]色/g;
+const identityColors=/冰渊蓝|壤丘金|红运灰|石墨灰|云霜紫|冰蓝|天蓝|浅蓝|深蓝|宝蓝|藏蓝|玫红|大红|酒红|墨绿|浅绿|米白|纯白|纯黑|浅灰|深灰|奶白|[红蓝绿黑白黄灰粉紫橙棕]色/g;
 export function variantOf(value=''){
   const normalized=value.normalize('NFKC').replaceAll('毫升','ml').replace(/\s/g,'').toLowerCase();
   const colors=[...new Set([...(normalized.match(identityColors)||[]),

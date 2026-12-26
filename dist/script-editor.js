@@ -2,9 +2,9 @@ import {everydayVariant} from './shoot-plan.js';
 import {castLine} from './casting.js';
 import {castSummary} from './presenters.js';
 import {mountCut} from './production-cut.js';
-import {chooseBase,planningAssets,compatible,canReference} from './material-choice.js';
+import {checkMaterials,chooseBase,planningAssets,compatible,canReference} from './material-choice.js';
 import { libtvPrompt,mountLibTV } from './libtv.js';
-import { buildBoard,boardHtml,planHtml,boardText,matchPicture } from './ai-board.js';
+import { buildBoard,boardHtml,planHtml,boardText,matchPicture,thumbnail } from './ai-board.js';
 import { videoTimeline } from './video-plan.js';
 
 const h = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,17 +49,20 @@ export function scriptText(concept){
 // transcript in the local reference library, not in every shot or prompt.
 export function handoffText(board,concept){
   const {rows,variant,shoot,item,casting}=board;
-  const name=[item.subject,item.color&&item.color+'色系',item.spec].filter(Boolean).join(' · ');
-  const out=['# '+concept.title+' · '+variant+' 版 · '+board.total+' 秒',name,board.promise,
+  const name=[item.subject,item.materials?.sku||item.color&&item.color+'色系',item.spec].filter(Boolean).join(' · ');
+  const out=['# '+concept.title+' · '+variant+' 版 · '+board.total+' 秒',name,concept.plan.sourceSpan?'主对标选段　'+concept.plan.sourceSpan:board.promise,
     '',rows.some(r=>r.cue)?'原片结构　'+board.arc:board.arc,
     ...(concept.transfer&&concept.transfer!==board.promise?['本片改编　'+concept.transfer]:[]),castLine(casting),shoot.lock,'',shoot.summary];
   const issues=[...new Set([...board.issues,...shoot.segments.flatMap(g=>g.problems)])];
+  if(item.materials)out.push('本品依据　已核对 '+item.materials.proofIds.length+' 张资料图'+(item.materials.reverseId?' · 两面分别绑定，剪辑换面':''));
+  if(item.supplement)out.push('换面试排　'+item.supplement.basis+'。借用主对标 '+item.supplement.time+' 秒的试戴角度。另一面按本款图案与底色互换预排，生成前须核对。');
   if(issues.length)out.push('待核对　'+issues.join(' · '));
   out.push('','## 口播与分镜');
   for(const r of rows){
     const shot=concept.plan.shots[r.key];
     out.push('','### '+r.start+'–'+r.end+' 秒 · '+r.label+' · '+r.voice,r.line);
     if(r.cue)out.push('对标　'+referenceMoment(r));
+    if(r.side)out.push('本款　'+(r.side==='reverse'?(item.supplement?'另一面待核 · 沿用基准图色系':'另一面'):'基准面')+' · '+(r.asset?.name||'待补图'));
     out.push(r.mode+'　'+r.framing+' · '+r.camera+' · '+r.action);
     if(shot.fact)out.push('依据　'+shot.evidence);
     if(r.source!=='ai')out.push('素材　'+(r.asset?.name||'待补同款素材'));
@@ -70,15 +73,44 @@ export function handoffText(board,concept){
     const images=g.images.map(id=>rows.find(r=>r.asset?.id===id)?.asset?.name||name);
     out.push('','### '+g.from+'–'+g.end+' 秒 · '+(g.direct?'对镜原声':'无声画面')+(g.trim?' · 尾部剪去 '+g.trim+' 秒':''),
       images.length?'同款商品图　'+images.join('、'):'先补齐干净同款图，再准备此段。',
+      ...(g.guide?['主对标补图　'+g.guide.time+' 秒 · '+g.guide.topic+'（默认仅在本地比对）']:[]),
       ...(g.portraits.length?['人物参考　'+g.portraits.map((_,i)=>i?'侧面':'正面').join('、')]:[]),
       '',libtvPrompt(board,i));
   }
   return out.join('\n');
 }
 
-function referenceMoment({cue,method}){
+function referenceMoment({cue,method,adjustment}){
   const at=Number.isFinite(cue.start)&&cue.end>cue.start?cue.start+'–'+cue.end+' 秒':'第 '+(cue.i+1)+' 段';
-  return [at,method,cue.action&&'画面推测为'+cue.action,cue.pace].filter(Boolean).join(' · ');
+  return [at,method,adjustment,cue.evidence?.basis||cue.action&&'画面推测为'+cue.action,cue.pace].filter(Boolean).join(' · ');
+}
+
+function comparison(shot,structure){
+  const cue=structure?.beats?.find(b=>b.i===shot.reference?.beat);
+  if(!cue||!shot.follow)return '';
+  const info=cue.evidence||{};
+  const when=Number.isFinite(cue.start)?cue.start+'–'+cue.end+' 秒':'第 '+(cue.i+1)+' 段';
+  const poses=[...new Set((info.samples||[]).map(f=>f.pose).filter(Boolean))];
+  const caption=info.ocr?.join(' / ');
+  const lines=[['画面推测',poses.join(' → ')||cue.action],['原声',info.voice],['字幕',info.subtitle],['画面文字',caption],
+    ...(info.insights||[]).map(n=>['解读 · '+n.name,n.text])];
+  return `<div class="shot-source"><b>主对标　${h(when)}</b>
+    <div class="source-frames" data-source-frames="${cue.i}"></div>
+    <strong>${h([info.topic||shot.method,info.basis].filter(Boolean).join(' · '))}</strong>
+    ${lines.filter(([,value])=>value).map(([k,v])=>`<p><small>${h(k)}</small>　${h(v)}</p>`).join('')}
+    ${!info.voice&&!caption&&shot.sourceExcerpt?'<p>'+h(shot.sourceExcerpt)+'</p>':''}
+    ${shot.adjustment?'<p class="source-change">'+h(shot.adjustment)+'</p>':''}
+    </div>`;
+}
+
+async function referenceFrames(draft,taskId){
+  const id=draft.input.referenceId;
+  if(!draft.structure.analysisCreated||!id)return;
+  const response=await fetch('/api/video-production/'+encodeURIComponent(taskId)+'/guide/'+encodeURIComponent(id)+'/frames');
+  if(!response.ok)throw Error();
+  const result=await response.json();
+  if(result.created!==draft.structure.analysisCreated)throw Error();
+  return result.windows;
 }
 
 export function mountScripts(panel,draft,state,task){
@@ -86,7 +118,9 @@ export function mountScripts(panel,draft,state,task){
   if(!host||!draft) return;
   let busy=state.busy, variant='A',previewCast=null;
   const key='studio-scripts/'+task.id;
-  const pictures=planningAssets(state.assets,state.libtvMedia).filter(a=>a.kind!=='voice'&&!a.conflict&&!a.alternate&&(!a.profile||a.profile.usable));
+  const all=planningAssets(state.assets,state.libtvMedia);
+  const pictures=all.filter(a=>a.kind!=='voice'&&!a.conflict&&!a.alternate&&(!a.profile||a.profile.usable));
+  const frames=referenceFrames(draft,task.id).catch(()=>null);
   const images=pictures.filter(a=>a.kind==='image');
   let data={token:draft.previewToken,selected:draft.renderedIndex||0,concepts:structuredClone(draft.concepts)};
   try{
@@ -98,7 +132,7 @@ export function mountScripts(panel,draft,state,task){
   const signature=gallery.map(a=>a.id+':'+a.category+':'+a.profile?.version).join('|');
   if(gallery.length&&!draft.input.assetId&&signature!==data.gallery){
     for(const c of data.concepts)for(const shot of Object.values(c.plan.shots)){
-      if(shot.manualPicture||shot.pictureId&&pictures.some(a=>a.id===shot.pictureId)&&
+      if(shot.side||shot.manualPicture||shot.pictureId&&pictures.some(a=>a.id===shot.pictureId)&&
         (!gallery.some(a=>a.id===shot.pictureId)||data.autoImage&&!data.gallery&&!gallery.some(a=>a.profile)))continue;
       const anchor=pictures.find(a=>a.id===c.plan.item?.anchor);
       const image=matchPicture(shot,gallery.filter(a=>compatible(anchor,a)));
@@ -119,9 +153,13 @@ export function mountScripts(panel,draft,state,task){
     const assets=shot=>'<option value="">待补画面</option>'+pictures.map(a=>`<option value="${h(a.id)}" ${a.id===shot.pictureId?'selected':''}>${h(a.name)}${a.kind==='video'?' · '+a.duration+' 秒':''}</option>`).join('');
     const rows=['hookA','hookB',...p.order].map(k=>{
       const s=p.shots[k], i=p.order.indexOf(k);
-      return `<article class="script-shot" data-key="${k}">
+      const source=comparison(s,draft.structure);
+      return `<article class="script-shot${source?' compare-shot':''}" data-key="${k}">
+        ${source}
         <header><strong>${h(s.label)}</strong><b data-clock></b>
           ${i>=0?`<span class="shot-moves"><button type="button" data-move="-1" aria-label="前移一镜" ${i===0?'disabled':''}>↑</button><button type="button" data-move="1" aria-label="后移一镜" ${i===p.order.length-1?'disabled':''}>↓</button></span>`:''}</header>
+        ${s.follow?`<div class="follow-cue"><span data-bound-picture></span><div><strong>本片动作${s.side==='reverse'?' · 另一面':s.side?' · 基准面':''}</strong>　<span data-follow-action>${h(s.direction)}</span>
+          <small data-shot-basis></small></div></div>`:''}
         <div class="script-fields">
           <label class="field"><textarea data-edit="narration" aria-label="${h(s.label)}口播与字幕" required maxlength="${i<0?18:36}" rows="2">${h(s.narration)}</textarea></label>
           <label class="shot-duration"><input type="number" min="1.5" max="20" step="0.1" required data-edit="duration" value="${s.duration}" aria-label="${h(s.label)}时长（秒）">秒</label>
@@ -143,6 +181,7 @@ export function mountScripts(panel,draft,state,task){
             <label class="field">商品图或实拍<select data-edit="pictureId">${assets(s)}</select></label>
             <label class="field">${s.fact?'已核实事实 · 修改请更新来源':'文案依据'}<input data-edit="evidence" maxlength="280" value="${h(s.evidence)}"></label>
           </div>
+          ${s.sourceExcerpt?`<p class="muted-text">本地转写或画面文字（待核对）　${h(s.sourceExcerpt)}</p>`:''}
           ${s.reference?`<p class="muted-text">参考　${h(s.reference.notes)}${s.method?' → '+h(s.method):''}</p>`:''}<p class="board-meta" data-action-plan></p>
         </details>
         <p class="script-note" data-rate></p>
@@ -157,8 +196,10 @@ export function mountScripts(panel,draft,state,task){
       ${!p.casting?`<div class="brief-between"><small data-try-status>${previewCast?'试排保存在本机。':'可沿用旧稿查看出镜安排。'}</small>
         <button type="button" class="button secondary small" data-try-cast>${previewCast?'退出试排':'按所选人物试排'}</button></div>`:''}
       ${data.concepts.length>1?`<div class="script-choices">${data.concepts.map((item,i)=>`<button type="button" data-idea="${i}" aria-pressed="${i===data.selected}"><small>方案 ${i+1}　${item.provider==='deepseek'?'DeepSeek':'本地'}</small><strong>${h(item.title)}</strong><span>${h(item.promise)}</span></button>`).join('')}</div>`:''}
-      ${draft.input.useDeepSeek&&data.concepts.some(item=>item.provider==='local')?`<p class="script-note">${h(draft.director.message)}</p>`:''}
+      ${draft.input.useDeepSeek&&(p.sourceSpan||data.concepts.some(item=>item.provider==='local'))?`<p class="script-note">${h(draft.director.message)}</p>`:''}
       <p class="direction-reason">${h(c.transfer||c.promise)}</p>
+      ${p.item?.materials?`<div class="bound-review"><b>已核对 · ${h(p.item.materials.sku)}</b>${p.item.materials.proofIds.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>资料仅供核对</small></div>`:''}
+      ${p.item?.supplement&&!p.item.materials?`<div class="bound-review"><b>双面依据</b>${p.item.supplement.ids.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>${h(p.item.supplement.basis)}</small></div>`:''}
       <details class="brief-explain">
         <summary>${draft.structure.beats?.length?'对标逻辑与出镜':'创作依据与出镜'} · ${h(p.arc||draft.structure.lead)}</summary>
         <p>${h(draft.structure.label)}${draft.references.length?' · '+h(draft.references[0].title.slice(0,40)):''}</p>
@@ -192,6 +233,7 @@ export function mountScripts(panel,draft,state,task){
         <div class="brief-between"><p data-ready></p><small data-saved></small></div>
         <details class="local-preview"><summary>本地预演 · 检查台词和节奏</summary>
         <div class="motion-panel">
+          ${p.item?.supplement?'<p class="script-note">本地预演用基准图占位，仅检查口播节奏。请在 LibTV 分段核对另一面的图案与配色。</p>':''}
           <div class="motion-choice">
             <label class="field">画面制作<select data-motion>
               <option value="photo">商品图动效 · 本地</option>
@@ -224,7 +266,7 @@ export function mountScripts(panel,draft,state,task){
     const edit=()=>form.payload();
     const opts={taskId:task.id,token:data.token,media:state.libtvMedia??=[],concept:data.selected,readEdit:edit,sourceAssets:state.assets};
     const syncCut=mountCut(host.querySelector('[data-cut]'),opts);
-    const syncLibTV=mountLibTV(host.querySelector('[data-libtv]'),{...opts,assets:pictures,projects:state.libtvDrafts??=[],
+    const syncLibTV=mountLibTV(host.querySelector('[data-libtv]'),{...opts,frames,assets:pictures,projects:state.libtvDrafts??=[],
       onMedia:(action,entry)=>{
         if(action==='crop'&&entry&&!pictures.some(a=>a.id===entry.id)){
           const pack=planningAssets(state.assets,[entry]).find(a=>a.id===entry.id);
@@ -234,7 +276,7 @@ export function mountScripts(panel,draft,state,task){
               const shot=p.shots[row.dataset.key];
               const picker=row.querySelector('[data-edit=pictureId]');
               picker.add(new Option(pack.name,pack.id));
-              if(!shot.manualPicture&&(!shot.pictureId||shot.pictureId===pack.parent)){
+              if(!shot.side&&!shot.manualPicture&&(!shot.pictureId||shot.pictureId===pack.parent)){
                 shot.pictureId=picker.value=pack.id;shot.pictureName=pack.name;
               }
             }
@@ -244,8 +286,17 @@ export function mountScripts(panel,draft,state,task){
         refresh();
       }});
     let board;
+    frames.then(windows=>{
+      for(const box of host.querySelectorAll('[data-source-frames]')){
+        const cue=draft.structure.beats.find(b=>b.i===+box.dataset.sourceFrames);
+        const samples=windows?.[box.dataset.sourceFrames]?.filter(f=>f.time>=cue.start&&f.time<cue.end);
+        box.innerHTML=samples?.length?samples.map(f=>`<figure><img loading="lazy" src="data:image/jpeg;base64,${h(f.thumb)}" alt="原片 ${h(f.time)} 秒"><figcaption>${h(f.time)} s</figcaption></figure>`).join(''):
+          windows===null?'拆解已更新或不可用，请重新编排。':'本段无关键帧';
+      }
+    });
     function updateBoard(){
       board=buildBoard(cast&&!p.casting?{...c,plan:{...p,casting:cast}}:c,pictures,draft.structure,variant);
+      try{checkMaterials(p,all);}catch(e){board.issues.unshift(e.message);}
       host.querySelector('[data-alternative]').hidden=!data.previous?.[data.selected]&&!(board.shoot?.segments.some(g=>g.source==='proof')&&everydayVariant(c));
       const shoot=host.querySelector('[data-shoot]');
       const opened=[...shoot.querySelectorAll('[data-piece][open]')].map(el=>el.dataset.piece);
@@ -284,6 +335,13 @@ export function mountScripts(panel,draft,state,task){
         s.pictureName=file?.name||'';
         s.visual=!file?'待补商品画面':file.kind==='video'?'授权视频 · 请核对画面':({scenario:'商品全貌',detail:'商品特写',reason:'可见细节',check:'同款原图'}[s.layout]||'商品图');
         const planned=board.rows.find(r=>r.key===k);
+        if(s.follow&&planned){
+          row.querySelector('[data-follow-action]').textContent=planned.action;
+          row.querySelector('[data-bound-picture]').innerHTML=thumbnail(planned.asset,task.id);
+          row.querySelector('[data-shot-basis]').textContent=[planned.voice,planned.framing,
+            s.side==='reverse'&&p.item?.supplement&&'借用对标换面 · 本款另一面配色待核',
+            p.item?.materials?.sku||(planned.asset?.category==='单包正面'?'单品裁图':planned.asset?.category)||'待补商品图',s.fact&&s.evidence].filter(Boolean).join(' · ');
+        }
         row.querySelector('[data-visual]').textContent=[planned?.voice,planned?.source&&planned.mode,issue||file?.name||s.visual].filter(Boolean).join(' · ');
         row.querySelector('[data-action-plan]').textContent=planned?[planned.action,planned.acting].filter(Boolean).join(' · '):'';
         if(planned?.acting&&row.querySelector('[data-edit=acting]'))row.querySelector('[data-edit=acting]').placeholder=planned.acting;
@@ -328,7 +386,7 @@ export function mountScripts(panel,draft,state,task){
       const k=el.closest('[data-key]').dataset.key;
       const s=p.shots[k];
       if(field==='pictureId')s.manualPicture=true;
-      if(field==='direction'){s.manualDirection=true;s.camera='';s.framing='';}
+      if(field==='direction'){const note=el.closest('[data-key]').querySelector('[data-follow-action]');if(note)note.textContent=el.value;s.manualDirection=true;s.camera='';s.framing='';}
       if(field==='duration'&&!el.validity.valid){refresh();return;}
       s[field]=field==='duration'?+el.value:el.value;
       if(field==='duration'&&k.startsWith('hook')){

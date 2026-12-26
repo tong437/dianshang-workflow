@@ -58,7 +58,7 @@ export async function prepareImage(asset, file, output) {
 export function createLibTV({run=cli,prepare=prepareImage}={}) {
   const running=new Set();
   let login=false;
-  return async function libtv(taskId,input,{load,remember,path,presenters}) {
+  return async function libtv(taskId,input,{load,remember,path,presenters,readFrames}) {
     const action=input?.action;
     if(!['login','check','preflight','draft'].includes(action)) fail(400,'未知的 LibTV 操作。');
     if(login || running.has(taskId)) fail(409,'LibTV 正在处理，请稍候。');
@@ -68,7 +68,7 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
     try {
       folder=await mkdtemp(join(tmpdir(),'workbench-libtv-'));
       const call=(...args)=>run(args,folder);
-      let selected,hash,take,rangeLabel;
+      let selected,hash,take,rangeLabel,guideImage,guide;
       const portraits=[];
       const sync=input.delivery==='sync';
       const sound=sync?'on':'off';
@@ -107,13 +107,28 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
           if(JSON.stringify(photos)!==JSON.stringify(g.images))fail(409,'商品图已变化，请按本段分镜重新预检。');
           const frames=selected.filter(a=>a.category==='场景末帧');
           const previous=board.shoot.segments[g.index-1];
-          if(frames.length&&(frames.length!==1||selected.at(-1)!==frames[0]||!previous?.ai||
+          if(frames.length&&(g.reset||frames.length!==1||selected.at(-1)!==frames[0]||!previous?.ai||
               frames[0].take!==takeDescription(board,previous)))fail(409,'衔接帧必须来自紧邻的上一段同版本画面。');
-          const expected=libtvPrompt(board,input.group,{sync:true})+(frames.length?frameNote(selected.length):'');
+          if(input.attachGuide===true){
+            const {references,structure}=state.storyboard;
+            const source=board.item.guideSource;
+            guide=g.guides?.find(f=>f.time===input.guideTime);
+            if(!guide||!source?.id||!source.created||source.id!==references?.[0]?.id||
+               source.created!==structure.analysisCreated||!readFrames||
+               draft&&input.guideConfirmed!==true)fail(400,'请核对本段对标帧和上传授权。');
+            const media=await readFrames(references[0]);
+            const frame=media?.windows?.[guide.beat]?.find(f=>f.time===guide.time);
+            if(media?.created!==source.created||!frame?.thumb)fail(409,'对标帧已更新或缺失，请重新编排。');
+            guideImage=Buffer.from(frame.thumb,'base64');
+            if(guideImage.length<4||guideImage.readUInt16BE(0)!==0xffd8)fail(409,'对标帧不可用，请重新拆解。');
+          }
+          const expected=libtvPrompt(board,input.group,{sync:true,attachGuide:!!guideImage,guideTime:guide?.time})+(frames.length?frameNote(selected.length):'');
           if(prompt!==expected)fail(409,'生成指令与当前分镜不一致，请在分镜中调整后重新预检。');
           take=takeDescription(board,g);rangeLabel=g.from+'–'+g.end+' 秒 · '+board.variant;
         }
         const refs=[previewToken,prompt,seconds,resolution,sound,take,selected.map(a=>[a.id,a.crop])];
+        if(input.attachGuide===true&&!guideImage)fail(400,'当前分镜不支持补充对标帧。');
+        if(guideImage)refs.push(createHash('sha256').update(guideImage).digest('hex'));
         if(input.portrait!=null){
           const {id,version,mode,photos}=input.portrait;
           if(!presenters||!['face','half'].includes(mode)||!Array.isArray(photos)||!photos.length||
@@ -137,7 +152,7 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
       const p=schema?.properties;
       const supports=(field,value)=>p?.[field]?.enum?.some(v=>(v.value??v)===value);
       if(sync&&!supports('enableSound','on'))fail(409,'当前 Mini 未确认支持有声生成。请把对镜台词改为画外音后重新预检。');
-      const n=(selected?.length||1)+portraits.length;
+      const n=(selected?.length||1)+portraits.length+Number(!!guideImage);
       const range=p?.modeType?.items?.image2video;
       // The CLI lists Seedance but returns StarVideo in schema.modelName. Match the stable key.
       if(schema?.modelKey!=='star-video2-mini'||!supports('ratio','9:16')||
@@ -154,6 +169,10 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
         await prepare(asset,path(asset),join(folder,name+'.jpg'));
         names.push(name);
       }
+      if(guideImage){
+        await writeFile(join(folder,'动作参考.jpg'),guideImage,{mode:0o600});
+        names.push('动作参考');
+      }
       for(const [i,key] of portraits.entries()){
         const name=i?'人物侧面':'人物正面';
         const {bytes}=await presenters.image(key);
@@ -163,12 +182,12 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
         names.push(name);
       }
       // Preflight shares real preparation and capability checks, but stops before any write to LibTV.
-      if(!draft)return {...connection,prepared:{...(sync?{delivery:'sync'}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
+      if(!draft)return {...connection,prepared:{...(sync?{delivery:'sync'}:{}),...(guide?{guide}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
       const created=await call('project','create','工作台短片 '+new Date().toISOString().slice(0,19),'--team-id','0');
       const uuid=created?.projectMeta?.uuid||created?.uuid||created?.projectUuid||created?.data?.uuid;
       if(typeof uuid!=='string'||!/^[-\w]{8,80}$/.test(uuid))fail(502,'没有读到画布编号，请先在 LibTV 查看个人项目。');
       const prevFrame=selected.find(a=>a.category==='场景末帧');
-      project={uuid,hash,take,rangeLabel,
+      project={uuid,hash,take,rangeLabel,...(guide?{guide}:{}),
         ...(take?{promptDigest:createHash('sha256').update(input.prompt.trim()).digest('hex'),frameFrom:prevFrame?.parent}:{}),delivery:sync?'sync':'voice',slot:[0,1,2].includes(input.slot)?input.slot:null,seconds:input.seconds,resolution:input.resolution,createdAt:new Date().toISOString(),ready:false};
       await remember(project);
       for(const [i,name] of names.entries()){

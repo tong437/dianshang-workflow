@@ -83,6 +83,8 @@ test('reuse only completed results on the same task and never start generation',
   assert.equal(calls.length,0);
   const waiting=await collectLibTV({...opts,run:async()=>({data:{taskInfo:{loading:true,progressPercent:48}}})});
   assert.equal(waiting.progress,48);
+  const idle=await collectLibTV({...opts,run:async()=>({data:{type:'video',params:{},url:[]}})});
+  assert.deepEqual(idle,{notStarted:true});
   state.libtvMedia=['image','video'].map(kind=>({project:uuid,job:'1',kind}));
   assert.deepEqual((await collectLibTV(opts)).entries,state.libtvMedia);
   assert.deepEqual(calls,[['node','商品短片','-p',uuid]]);
