@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
-import {writeFile,mkdir} from 'node:fs/promises';
+import {writeFile,mkdir,copyFile} from 'node:fs/promises';
 import {renderVertical,captionCues,subtitleFile} from './vertical-video.js';
 import {canReference,compatible,planningAssets,checkMaterials} from '../dist/material-choice.js';
 import {videoTimeline} from '../dist/video-plan.js';
@@ -156,14 +156,14 @@ export function narrationTimeline(rows){
 
 export async function renderHybrid({version,selection,directory,path,speech}){
   await mkdir(directory,{recursive:true,mode:0o700});
-  const {variant='A',captionsOnly=false}=selection;
+  const {variant='A',captionsOnly=false,track}=selection;
   const {plan,assets}=await prepareDraftMedia({...selection,original:path,variants:[variant],directory,speech,
-    skipVoice:shot=>captionsOnly||!!shot.native});
+    skipVoice:shot=>!!track||captionsOnly||!!shot.native});
   const ffmpeg=await ffmpegPath();
   const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:180000});
   const rows=videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}));
   const spoken=narrationTimeline(rows);
-  const cues=captionCues(spoken);
+  const cues=track?.meta.cues||captionCues(spoken);
   const parts=selection.parts||rows.map(r=>({id:r.pictureId,from:r.start,duration:r.duration,layout:r.layout}));
   const filename=id=>assets[id].id+assets[id].ext;
   const scenes=parts.map(p=>({start:p.from,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
@@ -180,15 +180,18 @@ export async function renderHybrid({version,selection,directory,path,speech}){
     filters.push('['+(i+1)+':a]atrim=start='+(row.native?.offset||0)+':duration='+row.duration+
       ',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,adelay='+Math.round(row.start*1000)+':all=1[a'+i+']');
   }
-  if(audio.length){
+  if(track){
+    await copyFile(track.path,join(directory,'voice.wav'));
+    args.push('-i','voice.wav','-map','0:v','-map','1:a','-af','apad','-c:a','aac','-b:a','160k');
+  }else if(audio.length){
     filters.push(audio.map((_,i)=>'[a'+i+']').join('')+'amix=inputs='+audio.length+':normalize=0,apad,atrim=duration='+total+'[voice]');
     args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[voice]','-c:a','aac','-b:a','160k');
   }else args.push('-map','0:v','-an');
   await run(...args,'-c:v','copy','-t',String(total),'-movflags','+faststart','final.mp4');
   const info=await inspectClip(join(directory,'final.mp4'));
-  if(info.audio!==!!audio.length||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
+  if(info.audio!==!!(track||audio.length)||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
     throw new Error('成片未通过时长、音轨或尺寸检查。');
   await writeFile(join(directory,'captions.srt'),subtitleFile(cues));
-  const audioSource=[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
-  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,assets,audioSource,info},null,2));
+  const audioSource=track?track.meta.model+' 连续配音':[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
+  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,voiceTrack:track?.meta,assets,audioSource,info},null,2));
 }

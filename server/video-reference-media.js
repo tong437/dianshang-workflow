@@ -1,3 +1,4 @@
+import {volumePeaks} from './voice-direction.js';
 import { infer } from './reference-inference.js';
 import { execFile } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -113,7 +114,10 @@ export async function readVideo(file, detailed=false) {
     const indices=windows.flatMap(w=>w.indices);
     const result=await infer(dir,ffmpeg,file,duration,info.audio,indices.map(i=>names[i])).catch(()=>({}));
     const samples=new Map(indices.map((frame,i)=>[frame,{frame,time:frame*step,...result.vision?.[i],thumb:result.thumbs?.[i]||''}]));
-    extra={speech:result.speech||[],speechAvailable:Array.isArray(result.speech),visionAvailable:!!result.vision?.length,
+    const peaks=info.audio?await exec(ffmpeg,[...args,'-loglevel','error','-i',file,'-t',String(duration),
+      '-vn','-ar','16000','-ac','1','-f','s16le','pipe:1'],{encoding:'buffer',timeout:15000,maxBuffer:6500000})
+      .then(({stdout})=>volumePeaks(stdout)).catch(()=>[]):[];
+    extra={peaks,speech:result.speech||[],speechAvailable:Array.isArray(result.speech),visionAvailable:!!result.vision?.length,
       windows:windows.map(({indices,...w})=>{
         const frames=indices.map(i=>samples.get(i));
         const middle=frames[Math.floor(frames.length/2)];

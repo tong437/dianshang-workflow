@@ -1,6 +1,8 @@
 import {inspectProfiles} from './material-profile.js';
 import {checkMaterials,compatible,planningAssets} from '../dist/material-choice.js';
-import {assembleHybrid,assembleTimeline,renderHybrid} from './libtv-mix.js';
+import {rhythm,directVoice} from './voice-direction.js';
+import {voiceStudio,cloudReady,trackContext,readTrack} from './voice-track.js';
+import {assembleHybrid,assembleTimeline,renderHybrid,editedBoard} from './libtv-mix.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
 import { scan, previewGroups } from './material-scan.js';
@@ -35,6 +37,8 @@ export function createVideoProduction({
   directory = join(homedir(), '.config', 'affiliate-workbench', 'video-production'),
   libtv = createLibTV(), render = renderVideoVersion, speech, generate, pictures, vision, fetchPicture=obtainProductImage, reviewPicture=reviewProductImage
 } = {}) {
+  const studio=voiceStudio({speech});
+  const voices=id=>join(directory,id,'voices');
   const active = new Set();
   const locks = new Map();
   const planning = new Set();
@@ -129,7 +133,7 @@ export function createVideoProduction({
     p.assets=await review(product,p.assets,a=>assetPath(taskId,a));
     p.libtvMedia=await reviewedMedia(taskId,p,product);
     const quick = p.quickDraft;
-    return { ...p, galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
+    return { ...p, cloudVoice:cloudReady(), galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
       quickDraft: quick ? { id: quick.id, referenceId:quick.references?.[0]?.id, facts: quick.facts,
         motion:quick.plan.motion, openingA: quick.plan.shots.hookA.narration, openingB: quick.plan.shots.hookB.narration } : null,
       versions: p.versions.map(({ plan, assets, references, ...version }) => ({
@@ -284,7 +288,8 @@ export function createVideoProduction({
       const saved=await load(taskId);
       const assets=planningAssets(await review(product,saved.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,saved,product),product);
       const scripts=await createScripts(product,assets,input,references,profile,generate,vision);
-      const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
+      const voiceGuides=scripts.concepts.map(c=>rhythm(references[0]?.mediaAnalysis,c.plan.sourceSpan));
+      const draft={...scripts,voiceGuides,previewToken:randomUUID(),createdAt:date(),
         input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
           useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
@@ -420,6 +425,10 @@ export function createVideoProduction({
   async function getFile(taskId, section, id, name) {
     if (!validId(id)) throw new DiscoveryError(404, '文件不存在。');
     const p = await load(taskId);
+    if(section==='voices'&&!name&&/^[a-f0-9]{64}$/.test(id)){
+      const path=join(voices(taskId),id,'voice.wav');
+      if(await stat(path).catch(()=>null))return {path,mime:'audio/wav'};
+    }
     if (section === 'assets') {
       const asset = [...p.assets,...(p.libtvMedia||[])].find(file => file.id === id);
       if (asset) return { path: assetPath(taskId, asset), mime: asset.mime };
@@ -433,12 +442,27 @@ export function createVideoProduction({
   }
   const retrieving=new Set();
   async function libtvAction(taskId,product,input,presenters,readFrames){
+    if(input?.action==='voice'||input?.action==='voice-plan'){
+      const state=await summary(taskId,null,product);
+      const {board,plan}=editedBoard(state,input);
+      if(board.rows.some(r=>r.direct))throw invalid('连续配音需要所有镜头使用画外音。');
+      if(input.action==='voice-plan')return directVoice(board,plan,state.storyboard.voiceGuides?.[input.concept]);
+      const context=trackContext(board,input.previewToken,input.concept);
+      try{return await studio.preview(voices(taskId),context,board.total,input.settings);}
+      catch(e){throw e instanceof DiscoveryError?e:invalid('本地配音失败，请检查婷婷语音和 FFmpeg。');}
+    }
     if(input?.action==='mix'||input?.action==='assemble'){
       if(active.size)throw new DiscoveryError(409,'已有视频在制作中。');
       active.add(taskId);
       try{
         const assemble=input.action==='assemble'?assembleTimeline:assembleHybrid;
-        const selection=assemble(await summary(taskId,null,product),input);
+        const state=await summary(taskId,null,product);
+        const selection=assemble(state,input);
+        if(input.narrator==='track'){
+          const {board}=editedBoard(state,input);
+          if(input.action!=='assemble'||board.rows.some(r=>r.direct))throw invalid('连续配音仅适用于全画外音分镜。');
+          selection.track=await readTrack(voices(taskId),input.trackId,trackContext(board,input.previewToken,input.concept));
+        }
         const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
         await modify(taskId,p=>{p.versions.unshift(version);});
         const mark=(status,error='')=>modify(taskId,p=>{
