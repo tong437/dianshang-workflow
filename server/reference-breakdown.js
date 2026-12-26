@@ -1,4 +1,6 @@
 import {routeGuide} from './video-director.js';
+import {cachedPoses} from './reference-inference.js';
+import {reviewChoices} from './reference-sequence.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -59,7 +61,7 @@ export function breakdown(media){
     cards.push({name:truncated?'截取末段':'收尾',text:cta>=0?'引导购买，原片优惠与渠道需另行核对':ending.role,
       at:cta>=0?cta:timeline.length-1});
   }
-  return {guide:routeGuide({mediaAnalysis:media}),timeline,cards,cutCount:media.scenes.length,created:media.created,notes:media.notes,
+  return {guide:routeGuide({mediaAnalysis:media}),timeline,cards,reviewChoices,cutCount:media.scenes.length,created:media.created,notes:media.notes,
     duration:media.duration,fullDuration:media.fullDuration,hasAudio:media.hasAudio,cutScan:media.cutScan,
     speech:media.speech,speechAvailable:media.speechAvailable,visionAvailable:media.visionAvailable,
     sampledFrames:media.sampledFrames,itemId:media.itemId};
@@ -68,8 +70,10 @@ export function breakdown(media){
 async function interpret(report,transport){
   const key=process.env.DEEPSEEK_API_KEY?.trim();
   if(!key) throw new DiscoveryError(400,'未配置 DeepSeek，仍可查看本地报告。');
-  const evidence=report.timeline.map(({start,end,voice,subtitle,visual,lines},i)=>({i,start,end,voice,subtitle,visual,ocr:lines.slice(0,4)}));
-  if(!evidence.some(e=>e.voice||e.subtitle||e.ocr.length)) throw new DiscoveryError(400,'没有可供解读的文字证据，请查看关键帧。');
+  const evidence=report.timeline.map(({start,end,voice,subtitle,visual,lines,frames,reviewed},i)=>({
+    i,start,end,voice,subtitle,visual,ocr:lines.slice(0,4),reviewed,
+    poseHints:frames?.filter(f=>f.pose).map(({time,pose})=>({time,pose}))}));
+  if(!evidence.some(e=>e.voice||e.subtitle||e.ocr.length||e.reviewed)) throw new DiscoveryError(400,'没有可供解读的文字证据，请查看关键帧。');
   try {
     const res=await transport('https://api.deepseek.com/chat/completions',{
       method:'POST',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
@@ -87,8 +91,9 @@ async function interpret(report,transport){
 }
 
 export function createBreakdowns({directory=join(homedir(),'.config','affiliate-workbench','reference-analysis'),
-  read=createReferenceMedia({analyze:file=>readVideo(file,true)}),transport=fetch}={}){
+  read=createReferenceMedia({analyze:file=>readVideo(file,true)}),transport=fetch,classify=cachedPoses}={}){
   const pending=new Map();
+  const poses=new Map();
   function filename(url){
     const work=normalizeDouyinWork(url);
     if(!work) return null;
@@ -97,24 +102,49 @@ export function createBreakdowns({directory=join(homedir(),'.config','affiliate-
   async function load(url){
     const path=filename(url);
     if(!path) return;
-    try{return JSON.parse(await readFile(path,'utf8'));}
+    try{
+      const media=JSON.parse(await readFile(path,'utf8'));
+      // Upgrade old single-frame reports in memory, without fetching the original.
+      const single=media.windows.filter(w=>w.thumb&&!w.frames);
+      if(single.length){
+        const key=path+media.created;
+        if(!poses.has(key)){
+          if(poses.size>=12)poses.delete(poses.keys().next().value);
+          poses.set(key,classify(path).catch(()=>[]));
+        }
+        const hints=await poses.get(key);
+        single.forEach((w,i)=>{
+          w.frames=[{time:w.time,thumb:w.thumb,visual:w.visual,pose:hints[i]?.pose||''}];
+        });
+      }
+      return media;
+    }
     catch(e){if(e.code!=='ENOENT') throw e;}
   }
-  async function analyze({url,action}){
+  async function analyze({url,action,created,edits}){
     const path=filename(url);
     if(!path) throw new DiscoveryError(400,'仅支持抖音视频链接。');
     if(pending.has(path)) {
-      if(action==='interpret') throw new DiscoveryError(409,'正在分析，请稍后重试。');
+      if(['interpret','review'].includes(action)) throw new DiscoveryError(409,'正在分析，请稍后重试。');
       return pending.get(path);
     }
-    if(pending.size && action!=='interpret') {
+    if(pending.size && !['interpret','review'].includes(action)) {
       const old=await load(url);
       if(old && action!=='refresh') return breakdown(old);
       throw new DiscoveryError(409,'正在拆解另一条作品，请稍后再试。');
     }
     const job=(async()=>{
       let media=await load(url);
-      if(action==='interpret'){
+      if(action==='review'){
+        if(!media||!created||media.created!==created)throw new DiscoveryError(409,'原片已重新拆解，请刷新后再核对。');
+        if(!Array.isArray(edits)||!edits.length||edits.length>media.windows.length)throw new DiscoveryError(400,'请选择要校正的镜头。');
+        for(const edit of edits){
+          const w=media.windows[edit?.i];
+          if(!Number.isInteger(edit?.i)||!w||!['',...reviewChoices].includes(edit.action))
+            throw new DiscoveryError(400,'镜头或动作无效。');
+          w.reviewed=edit.action;
+        }
+      }else if(action==='interpret'){
         if(!media) throw new DiscoveryError(404,'请先生成本地报告。');
         media.notes=await interpret(breakdown(media),transport);
       }else{
@@ -138,8 +168,14 @@ export function createBreakdowns({directory=join(homedir(),'.config','affiliate-
   async function forPlan(url){
     const media=await load(url);
     if(!media) return;
-    const {notes,...rest}=media;
-    return {...rest,windows:media.windows.map(({thumb,...w})=>w)};
+    const {notes=[],...rest}=media;
+    return {...rest,windows:media.windows.map(({thumb,frames=[],...w},i)=>({...w,
+      frames:frames.map(({thumb,...f})=>({...f,available:!!thumb})),insights:notes.filter(n=>n.at===i)}))};
   }
-  return {analyze,forPlan};
+  async function frames(url){
+    const media=await load(url);
+    if(!media)return {windows:[]};
+    return {created:media.created,windows:media.windows.map(w=>w.frames?.filter(f=>f.thumb).map(({time,thumb})=>({time,thumb}))||[])};
+  }
+  return {analyze,forPlan,frames};
 }

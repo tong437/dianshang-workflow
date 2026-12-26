@@ -3,7 +3,7 @@ import {medianDuration} from './video-style.js';
 
 export const routes={
   quick:{label:'快速参考',note:'本地套用动作和节奏，生成一案。无需 DeepSeek。'},
-  smart:{label:'智能改编',note:'结合商品与对标，生成一案。可用 DeepSeek 改编口播。'},
+  smart:{label:'主对标跟拍',note:'先选高价值片段，按原顺序重拍。商品以本品为准，DeepSeek 只润色口播。'},
   director:{label:'原创编导',note:'从不同角度策划三案，分别编辑开头和正文。'}
 };
 const hand=/手持商品|手部操作|纸品演示|用水演示|拆箱展示/;
@@ -54,7 +54,7 @@ export function recommend(guide,label='',hasRef=true){
   const kind=wear&&apparel?'穿搭展示':talk?'人物分享':demo||use?'手部演示':apparel?'穿搭展示':detail||style==='A'?'商品展示':'生活场景';
   const reason=guide?.manual?'按填写的逐字稿编排，结合商品自动安排出镜。':match?match.at+' 推测有'+match.visual+'，可借用'+match.action+'的拍法。':
     guide?.total?'仅借用可用节奏，结合商品自动安排出镜。':hasRef?'尚无可用拆解。可先分析原作或按商品场景策划。':style==='A'?'以本品的完整外观和细节为主，保留原图收尾。':'自由创作，先从商品使用场景切入。';
-  return {kind,style,reason,spoken:!!guide?.speech&&!!guide.opensTalking&&guide.speechRatio>=50,demo:!!demo,talkDominant:!!talk&&guide.speechRatio>=50,beat:match?.i,route:!hasRef?'director':guide?.total&&!talk&&!wear&&!use&&detail&&!demo?'quick':'smart'};
+  return {kind,style,reason,spoken:!!guide?.speech&&!!guide.opensTalking&&guide.speechRatio>=50,demo:!!demo,talkDominant:!!talk&&guide.speechRatio>=50,beat:match?.i,route:!hasRef?'director':'smart'};
 }
 
 
@@ -88,6 +88,18 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     el('route-note').textContent=quick&&!guide?.total&&!guide?.manual&&!reading?'快速参考需要主对标。请先拆解视频或补充逐字稿。':routes[route].note;
     el('guide-title').textContent=reading?'正在读取本地拆解…':'建议拍法 · '+rec.kind;
     el('guide-summary').textContent=reading?'':failed?'本地拆解读取失败，请重新拆解或切换到自由创作。':rec.reason;
+    const follow=route!=='director'&&videoStyle==='C';
+    const chosen=follow&&guide?.selections?.[fields.seconds.value];
+    if(route==='smart'&&!follow)el('route-label').textContent='智能改编';
+    if(route==='smart'&&!follow)el('route-note').textContent='按所选风格创作。选择按主对标重拍可跟随原片动作。';
+    const preview=el('guide-selection');
+    preview.hidden=!chosen;
+    if(chosen){
+      el('guide-title').textContent='推荐跟拍 · 主对标 '+chosen.span;
+      el('guide-summary').textContent=chosen.summary;
+      preview.textContent=[chosen.warning,'根据转写和抽帧推测。沿用动作顺序，按本款素材和所选人物调整。'].filter(Boolean).join(' ');
+      if(chosen.people)rec.followPerson=true;
+    }
     el('guide-details').hidden=!guide?.total;
     if(guide?.total){
       el('guide-details').querySelector('summary').textContent=(guide.arc||guide.opening)+(guide.median?' · 中位时长 '+guide.median+' 秒':'');
@@ -111,7 +123,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     el('local-note').hidden=enabled||quick||!configured;
     fields.focus.disabled=!enabled;
     fields.focus.closest('label').hidden=!enabled;
-    el('start-production').textContent=(draft?'重新生成':'生成')+(route==='director'?'三个原创方案':quick?'快速分镜':'改编方案');
+    el('start-production').textContent=(draft?'重新生成':'生成')+(route==='director'?'三个原创方案':quick?'快速分镜':chosen?'跟拍分镜':'改编方案');
     onStyle(videoStyle);
     picker.render(rec,videoStyle);
   }
@@ -137,7 +149,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     fields.route.value=btn.dataset.routeChoice;paint();
   });
   el('route-auto').onclick=()=>{fields.route.value='';paint();};
-  fields.focus.oninput=fields.productLabel.oninput=fields.videoStyle.onchange=fields.useDeepSeek.onchange=paint;
+  fields.seconds.onchange=fields.focus.oninput=fields.productLabel.oninput=fields.videoStyle.onchange=fields.useDeepSeek.onchange=paint;
   form.previewCasting=()=>{
     if(reading)throw Error('正在读取对标，请稍后再试。');
     const cast=picker.value();
@@ -152,7 +164,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
   form.paintRoute=paint;
   form.addEventListener('report-ready',event=>{
     if(fields.referenceTranscript.value.trim()||event.detail.id!==fields.referenceId.value)return;
-    revision++;reading=false;failed=false;guide=event.detail.guide;paint();
+    void sync();
   });
   return sync;
 }

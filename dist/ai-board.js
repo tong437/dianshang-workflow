@@ -108,7 +108,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
     const prompt=scene+framing+'，'+camera+'，'+duration+' 秒。'+action+'。'+rule+
       (i===plan.order.length?'末尾定格半秒。':'动作结束后短暂停留再切。')+'画面不加字幕、价格、浮标，不重绘商标或包装文字。';
     const cue=structure?.beats?.find(b=>b.i===shot.reference?.beat&&Number.isInteger(b.i));
-    return {key,label,start,end,duration,role,mode,framing,camera,action,prompt,issues,asset,cue,method:shot.method,
+    return {key,label,start,end,duration,role,mode,framing,camera,action,prompt,issues,asset,cue,side:shot.side,follow:shot.follow,adjustment:shot.adjustment,method:shot.method,
       reference:evidence(shot,structure),line:shot.narration,usage:video?'视频剪辑':check?'仅供核对':
         asset?.category===role?'对应'+role:asset?'外观参考':'无图'};
   });

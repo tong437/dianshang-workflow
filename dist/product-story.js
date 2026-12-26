@@ -2,7 +2,7 @@ import {variantIssue} from './material-choice.js';
 
 // These are staging constraints, never verified product benefits.
 const formats=[
-  [/针织帽|毛线帽|冷帽/,'hat','试戴搭配','同一顶帽子的轮廓、正面图案、折边和颜色全程一致。只演示图中这一面。','半身看搭配，转头和理帽沿时保留图案。'],
+  [/针织帽|毛线帽|冷帽/,'hat','试戴展示','同一顶帽子的轮廓、正面图案和颜色全程一致。只演示图中这一面。','半身试戴，转头和理帽沿时保留图案。'],
   [/护手油|手部精粹油|手甲.*油/,'oil','手部护理','只出现一瓶，保持瓶身、标签和盖子形状，不开盖，不演示吸收或护理效果。','手与瓶子接触，交代取用位置和时机。'],
   [/手电筒|手电灯/,'torch','工具取用','保持筒身和灯头比例，灯保持关闭，禁止用模拟光束证明亮度、射程。','第一人称完成寻找和拿取，保持曝光不变。'],
   [/挂抽|悬挂.*纸|挂式抽纸/,'tissue','居家取纸','只展示同一包挂抽，挂孔在上、抽口在下，不展示整箱数量和虚构赠品。','从常用位置伸手，比划取纸路径与障碍物的距离。'],
@@ -34,7 +34,7 @@ export function productIssue(item,text='',verified=[],visual=false,realFootage=f
   if(visual&&!realFootage&&item.kind==='oil'&&/拧开|打开瓶盖|挤出|滴出|换瓶|两瓶|多瓶/.test(body))return '本款仅拍单瓶取放，不模拟开盖或用量';
   if(visual&&!realFootage&&item.kind==='torch'&&/打开灯|照亮|光束照|模拟光柱|点亮灯|射出光/.test(body))return '亮度演示请使用同款实拍';
   if(reject.test(normalized))return '请移除价格、促销、链接或效果承诺';
-  if(item.kind==='hat'&&/手套|套装|两件套|双面|两面戴|翻面/.test(body))return '单品图不能推断套装、赠品或另一面';
+  if(item.kind==='hat'&&(/手套|套装|两件套/.test(body)||!item.sides&&/双面|两面|翻面|另一面|换面|反面|翻过来/.test(body)))return '单品图不能推断套装、赠品或另一面';
   if(item.kind==='oil'&&/乌木雪松|乌木玫瑰|玫瑰香|雪松香/.test(body))return '请先核实当前款式的香型';
   if(item.kind==='tissue'&&/原生木浆|纯木浆|赠挂钩/.test(body))return '请核实纸品成分或赠品';
   if(claim.test(body.replace(/(?:往|向)上(?:轻轻)?一提/g,'')))return '请核实商品参数或功效，避免自行推断';

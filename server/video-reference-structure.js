@@ -26,7 +26,7 @@ export function extractReferenceStructure(reference = {}) {
   const supplied = typeof reference.transcript === 'string' ? reference.transcript.trim() : '';
   if(!supplied && media?.windows?.length){
     const subtitles=media.transcript?extractReferenceStructure({transcript:media.transcript}).beats:[];
-    const beats=media.windows.map(({start,end,lines,visual})=>{
+    const beats=media.windows.map(({start,end,lines=[],visual,frames=[],reviewed,insights=[]})=>{
       const grouped=list=>list.filter(x=>(x.start+x.end)/2>=start&&(x.start+x.end)/2<end)
         .map(x=>x.text).join(' ');
       const voice=grouped(media.speech||[]), subtitle=grouped(subtitles);
@@ -41,10 +41,11 @@ export function extractReferenceStructure(reference = {}) {
       if(role==='other' && /拆箱|商品|标签|包装/.test(visual)) role='product';
       const evidenceLines=[voice&&'原声转写：'+voice,subtitle&&'字幕：'+subtitle,lines[0]&&'画面文字：'+lines.join(' ').slice(0,220),
         visual&&visual!=='未确定'&&'画面推测：'+visual].filter(Boolean);
-      return {role,start,end,weight:end-start,voice,subtitle,visual,lines:evidenceLines,evidenceLines};
+      return {role,start,end,weight:end-start,voice,subtitle,visual,lines:evidenceLines,evidenceLines,
+        ocr:lines,reviewed,insights,samples:frames.map(({time,pose,visual,available})=>({time,pose,visual,available}))};
     });
     return {beats,source:'analysis',duration:media.duration,fullDuration:media.fullDuration,cutScan:media.cutScan,
-      sampledFrames:media.sampledFrames,hasAudio:media.hasAudio,cutCount:media.scenes.length,
+      sampledFrames:media.sampledFrames,hasAudio:media.hasAudio,cutCount:media.scenes?.length||0,
       label:'抖音原片 · 已载入本地拆解（'+(media.speech?.length||0)+' 段原声转写）'};
   }
   const transcript = (supplied || media?.transcript || '').slice(0, 8000);
@@ -73,7 +74,7 @@ export function extractReferenceStructure(reference = {}) {
     const start = stamp(...a.slice(1)), end = stamp(...b.slice(1));
     const text = rows.slice(idx+1).join(' ').replace(/<[^>]{1,100}>/g,'').slice(0,220);
     return text && end > start ? [{ role:classify(text), text, start, end, weight:end-start }] : [];
-  }).sort((a,b)=>a.start-b.start).slice(0,80);
+  }).sort((a,b)=>a.start-b.start);
   const beats = timed.length ? timed : transcript.split(/(?<=[。！？!?；;])|\n+/).filter(v=>v.trim()).slice(0,40)
     .map(s=>{const text=s.trim().slice(0,220);return {role:classify(text),text,weight:Math.max(1,[...text].length)}});
   return { source: timed.length ? 'timed' : 'transcript',

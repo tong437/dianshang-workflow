@@ -25,6 +25,7 @@ const staticFiles = new Map([
   ['/creative-route.js', ['creative-route.js', 'text/javascript; charset=utf-8']],
   ['/video-style.js', ['video-style.js', 'text/javascript; charset=utf-8']],
   ['/material-choice.js', ['material-choice.js', 'text/javascript; charset=utf-8']],
+  ['/material-review.js', ['material-review.js', 'text/javascript; charset=utf-8']],
   ['/ai-board.js', ['ai-board.js', 'text/javascript; charset=utf-8']],
   ['/libtv.js', ['libtv.js', 'text/javascript; charset=utf-8']],
   ['/script-editor.js', ['script-editor.js', 'text/javascript; charset=utf-8']],
@@ -124,7 +125,12 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           throw new DiscoveryError(404, '抖音商品任务不存在，请先保存商品任务。');
         }
         if(section==='libtv'&&!fileId&&method==='POST'){
-          return json(response,200,await production.libtvAction(id,product,await readJson(request),presenters));
+          const readFrames=async reference=>{
+            const ref=state.references?.find(r=>r.taskId===id&&r.id===reference.id&&r.url===reference.url);
+            if(!ref)throw new DiscoveryError(409,'主对标已变化，请重新编排。');
+            return breakdowns.frames(ref.url);
+          };
+          return json(response,200,await production.libtvAction(id,product,await readJson(request),presenters,readFrames));
         }
         const source=productSource(product);
         if(source&&buyin.productHistory&&(!section||section==='materials')){
@@ -137,11 +143,12 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             {commodityId:latest.commodityId,promotionId:latest.promotionId});
         }
         const savedRefs = (state.references || []).filter(ref => ref.taskId === id);
-        if(section==='guide'&&method==='GET'&&fileId&&!name){
+        if(section==='guide'&&method==='GET'&&fileId&&(!name||name==='frames')){
           const ref=savedRefs.find(r=>r.id===fileId);
           if(!ref)throw new DiscoveryError(404,'对标不在当前任务中。');
+          if(name==='frames')return json(response,200,await breakdowns.frames(ref.url));
           const mediaAnalysis=ref.transcript?.trim()?null:await breakdowns.forPlan(ref.url);
-          return json(response,200,routeGuide({transcript:ref.transcript,mediaAnalysis}));
+          return json(response,200,routeGuide({transcript:ref.transcript,mediaAnalysis},product));
         }
         if (!section && method === 'GET') {
           const summary=await production.summary(id, task.brief, product);

@@ -41,7 +41,7 @@ async function fixture({name='针织帽和手套',mode='half',ref=look,assets=[s
   return {state,board,idea,request,payload};
 }
 
-function mock(state){
+function mock(state,readFrames){
   const calls=[];
   const properties={portrait:true,enablePortraitCheck:{default:1},ratio:{enum:['9:16']},resolution:{enum:['480p']},
     enableSound:{enum:['off','on']},duration:{min:4,max:15},modeType:{items:{image2video:[1,9]}}};
@@ -51,11 +51,47 @@ function mock(state){
     if(args[0]==='project')return {uuid:'fake-studio'};
     if(!['account','upload','node'].includes(args[0]))throw Error('unexpected CLI action');
   };
-  const deps={load:async()=>state,path:a=>a.id,remember:async p=>state.libtvDrafts.unshift(p),
+  const deps={load:async()=>state,readFrames,path:a=>a.id,remember:async p=>state.libtvDrafts.unshift(p),
     presenters:{resolve:async()=>({person}),image:async()=>({bytes:Buffer.from('not a photo')})}};
   const send=createLibTV({run,prepare:async()=>{}});
   return {submit:input=>send('task',input,deps),calls,properties};
 }
+
+test('a chosen guide is fetched from the same segment and reference only, with separate consent and local preflight',async()=>{
+  const lines=['正面试戴','拨开头发','侧拉帽沿','耳侧指示','背面展示','反面','配色','上身','拍照','试戴','试戴','试戴'];
+  const ref=reference(lines.map(()=>'穿搭展示'),lines);
+  const media=ref.mediaAnalysis;
+  media.created='v1';
+  media.windows.forEach(w=>{w.frames=[{time:w.start+1,available:true},{time:w.start+2,available:true}];});
+  const {state,board,payload}=await fixture({ref,seconds:35,extra:{borrowSide:true,videoStyle:'C'}});
+  state.storyboard.references=[ref];
+  const files={created:media.created,windows:media.windows.map(w=>w.frames.map(f=>({...f,thumb:'/9j/2Q=='})))};
+  let reads=0;
+  const {submit,calls,properties}=mock(state,async r=>{reads++;assert.equal(r.url,ref.url);return files;});
+  const g=board.shoot.groups[0],choice=g.guides.at(-1);
+  assert.ok(choice.time!==g.guide.time);
+  const extra={...payload,attachGuide:true,guideTime:choice.time,prompt:libtvPrompt(board,0,{attachGuide:true,guideTime:choice.time})};
+  await assert.rejects(submit({...extra,action:'draft'}),/授权/);
+  await assert.rejects(submit({...extra,guideTime:board.shoot.groups[1].guide.time}),/对标帧/);
+  assert.equal(reads,0);
+  files.created='new';
+  await assert.rejects(submit(extra),/更新/);
+  files.created='v1';
+  await assert.rejects(submit({...extra,prompt:payload.prompt}),/指令/);
+  assert.equal(calls.length,0);
+  const local=await submit(payload);
+  assert.ok(!local.prepared.guide);
+  assert.equal(reads,2);
+  properties.modeType.items.image2video=[1,g.images.length+g.portraits.length];
+  await assert.rejects(submit(extra),/参数/);
+  properties.modeType.items.image2video=[1,9];
+  assert.deepEqual((await submit(extra)).prepared.guide,choice);
+  assert.ok(!calls.some(c=>c[0]==='upload'));
+  const {project}=await submit({...extra,action:'draft',guideConfirmed:true});
+  assert.deepEqual(project.guide,choice);
+  assert.equal(calls.filter(c=>c[0]==='upload'&&c[1]==='动作参考').length,1);
+  assert.ok(!calls.flat().includes('--run'));
+});
 
 test('qualified single crop drives the edit and every matching Mini segment, with no borrowed SKU or raw text',async()=>{
   const {board,idea}=await fixture();

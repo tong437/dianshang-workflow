@@ -1,5 +1,5 @@
 import {inspectProfiles} from './material-profile.js';
-import {compatible,planningAssets} from '../dist/material-choice.js';
+import {checkMaterials,compatible,planningAssets} from '../dist/material-choice.js';
 import {assembleHybrid,assembleTimeline,renderHybrid} from './libtv-mix.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
@@ -285,8 +285,8 @@ export function createVideoProduction({
       const assets=planningAssets(await review(product,saved.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,saved,product),product);
       const scripts=await createScripts(product,assets,input,references,profile,generate);
       const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
-        input:{casting:input.casting,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
-          useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||0,assetId:input.assetId||'',
+        input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+          useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
         references:references.map(({id,title,url})=>({id,title,url}))};
       await modify(taskId,p=>{p.storyboard=draft;});
@@ -337,6 +337,7 @@ export function createVideoProduction({
               plan.motion=input.motion;
               plan.title+=' · '+names[input.motion];
             }
+            if(plan.item?.supplement&&input.textOnly!==true)plan.title+=' · 另一面用基准图占位';
             if(input.textOnly===true) {
               plan.textOnly=true;
               plan.title+=' · 文字预演';
@@ -366,6 +367,7 @@ export function createVideoProduction({
               shot.visual=plan.textOnly?'文字预演':file.kind==='video'?'任务视频 · 需核对画面':'商品图 · '+shot.label;
               if(!plan.textOnly) pictures[file.id]=file;
             }
+            if(!plan.textOnly)checkMaterials(plan,assets);
             draft = { id: randomUUID(), references:saved.references, ...generated, pictures };
             saved.renderedIndex=input.concept;
             variants = ['A', 'B'];
@@ -430,7 +432,7 @@ export function createVideoProduction({
     throw new DiscoveryError(404, '文件不存在或尚未完成。');
   }
   const retrieving=new Set();
-  async function libtvAction(taskId,product,input,presenters){
+  async function libtvAction(taskId,product,input,presenters,readFrames){
     if(input?.action==='mix'||input?.action==='assemble'){
       if(active.size)throw new DiscoveryError(409,'已有视频在制作中。');
       active.add(taskId);
@@ -462,7 +464,7 @@ export function createVideoProduction({
           })});
       }finally{retrieving.delete(taskId);}
     }
-    return libtv(taskId,input,{presenters,
+    return libtv(taskId,input,{presenters,readFrames,
       load:()=>summary(taskId,null,product),
       path:asset=>assetPath(taskId,asset),
       remember:project=>modify(taskId,p=>{

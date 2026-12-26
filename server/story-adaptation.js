@@ -27,7 +27,7 @@ export function boundary(ctx){
   const hints=ctx.context.reference.beats.flatMap(b=>b.caution);
   if(!hints.length)return '';
   const guards=[];
-  if(hints.includes('款式'))guards.push(ctx.item.kind==='hat'?'只演示图中这顶帽子，套装与另一面未确认':'只用当前选款');
+  if(hints.includes('款式'))guards.push(ctx.item.supplement?'借用换面动作，另一面配色须按本品复核':ctx.item.sides?'仅按已核对的两面图切换，不展示套装':ctx.item.kind==='hat'?'只演示本款，不含套装，另一面外观须单独核图':'只用当前选款');
   if(hints.includes('效果'))guards.push('不沿用原作的实测或个人感受');
   if(hints.includes('规格'))guards.push('规格只认本品已核实资料');
   if(hints.includes('报价'))guards.push('不沿用报价');

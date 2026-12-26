@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {createBreakdowns,breakdown} from '../server/reference-breakdown.js';
 import {prepareQuickStoryboard} from '../server/video-quick-draft.js';
 
-const url='https://www.douyin.com/video/1234500000000000002';
-const media={itemId:'1234500000000000002',duration:10,fullDuration:20,hasAudio:true,scenes:[{},{}],
+const url='https://www.douyin.com/video/7682821959990682011';
+const media={itemId:'7682821959990682011',duration:10,fullDuration:20,hasAudio:true,scenes:[{},{}],
   speech:[{start:0,end:2,text:'一提两提到手几提？'},{start:4,end:6,text:'现在来测一下'}],
   windows:[{start:0,end:3,visual:'拆箱展示',lines:[],thumb:'abc'},
     {start:3,end:7,visual:'手部操作',lines:['湿水测试']},{start:7,end:10,lines:[],visual:'未确定'}]};
@@ -63,6 +63,7 @@ test('interpretation is opt-in, text only, uses existing timestamps and rejects 
   assert.equal(calls,1);
   assert.equal(report.notes.length,1);
   assert.equal((await service.forPlan(url)).notes,undefined);
+  assert.deepEqual((await service.forPlan(url)).windows[0].insights,[{name:'开头',text:'数量',at:0}]);
 });
 
 test('buy prompt before a short tail is attributed to the correct source segment',()=>{

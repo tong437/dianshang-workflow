@@ -39,6 +39,7 @@ export function autoCast(label,rec,style,people,id='',focus=''){
   else if(/第一人称|主观视角/.test(focus))mode='pov';
   else if(hands||/不露脸|不出镜/.test(focus))mode='hands';
   else if(wear)mode='half';
+  else if(rec.followPerson)mode=talk?'face':'half';
   else if(niche==='gear')mode='pov';
   else if(rec.demo&&(!talk||!rec.talkDominant))mode='hands';
   else if(talk)mode='face';
@@ -48,6 +49,8 @@ export function autoCast(label,rec,style,people,id='',focus=''){
   return {mode,person:mode==='product'?null:person,automatic:true};
 }
 export function presentation(cast){
+  if(cast.follow&&cast.mode==='half')return ['半身展示','同一人上半身入镜，按分镜完成动作，商品不遮脸。'];
+  if(cast.follow&&cast.mode==='face')return ['人物讲解','沿用所选人物，按分镜完成动作和讲解。'];
   if(cast.automatic&&cast.mode==='face')return ['人物引入','开头人物引出问题，随后切到商品动作。按各镜的声音安排表演。'];
   return modes[cast.mode];
 }

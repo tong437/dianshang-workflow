@@ -14,7 +14,7 @@ import { buildBoard,boardText,boardHtml,matchPicture } from '../dist/ai-board.js
 import { mergeObservedImages } from '../browser-extension/observe-images.js';
 import { readBuyinBrowserBatches } from '../server/buyin-snapshot.js';
 
-const id='1234500000000000000';
+const id='3465596642357579043';
 const [a,b,c,d]=['a','b','c','d'].map(k=>'https://p3.ecombdimg.com/'+k);
 const product={name:'维达悬挂抽纸',sourceProductId:id,buyinEvidence:{imageUrl:a,imageUrls:[b]}};
 test('same ID gallery survives extension and snapshot, rejects unrelated cards and unsafe URLs',()=>{

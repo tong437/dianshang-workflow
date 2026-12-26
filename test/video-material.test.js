@@ -8,7 +8,7 @@ import {generateScene,sceneRequest} from '../server/scene-generation.js';
 import {createVideoProduction} from '../server/video-production.js';
 import {shotDesign} from '../server/video-motion.js';
 
-const id='1234500000000000000';
+const id='3465596642357579043';
 const url='https://p9-aio.ecombdimg.com/obj/example';
 const product={name:'维达悬挂抽纸',sourceProductId:id,buyinEvidence:{imageUrl:url,productId:id}};
 test('only same-product source URLs are accepted and media is bounded',async()=>{

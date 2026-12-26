@@ -2,13 +2,16 @@
 // Use an exact, local description instead of matching by length or list index.
 export function takeDescription(board,g){
   return JSON.stringify([board.product,board.scene,board.shoot.lock,board.casting?.person?.id,board.casting?.person?.version,
-    board.variant,board.rows[0]?.line,g.from,g.end,g.source,g.parts,g.lines,g.images,g.portraits,g.direct,g.continuity,g.finish]);
+    board.variant,board.rows[0]?.line,g.from,g.end,g.source,g.parts,g.lines,g.images,g.portraits,g.direct,g.continuity,g.finish,
+    ...(g.guide?[board.item.guideSource,g.guide]:[])]);
 }
 
 export function takeIssue(board,g,a){
   if(!a||a.conflict||a.kind!=='video'||!a.project)return '请先回收本段画布视频';
   if(!Number.isFinite(a.duration)||a.duration+.06<g.length||!(a.height>a.width))return '需要足够时长的竖屏视频';
   if(a.take&&a.take!==takeDescription(board,g))return '片段对应旧分镜或其他版本';
+  if(g.side&&!a.take)return '两面试戴只能使用已绑定本镜商品图的回收视频';
+  if(g.reset&&a.frameFrom)return '换面镜头不能沿用上一面的末帧';
   if(g.direct&&(!a.audio||a.delivery!=='sync'||!a.take))return '对镜段需要与台词匹配的原声音轨';
   if(!g.direct&&a.delivery==='sync')return '画外音不能覆盖对镜口播';
   return '';

@@ -80,6 +80,25 @@ PROMPTS = {
 }
 
 
+# Compare poses separately from scene types. Each hint is a hypothesis
+# about one sampled frame, never evidence of a product claim.
+POSES = {
+    "背面展示": "back view of a person's head wearing a knit hat, facing away from the camera",
+    "耳侧指示": "person pointing with both hands to the sides of their beanie at their ears",
+    "侧拉帽沿": "a person stretching the edge of a knit hat out to one side with fingers",
+    "侧身展示": "side profile portrait of a person wearing a beanie looking sideways",
+    "正面试戴": "front view of a person wearing a beanie facing the camera with hands down",
+    "举手展示": "a person wearing a winter hat holding both gloved hands up to the camera",
+    "拉开纸张": "hands stretching a paper tissue sideways",
+    "抽取纸张": "fingers pulling a single white tissue from a tissue dispenser",
+    "手背涂抹": "fingers rubbing lotion onto the back of the other hand",
+    "手持瓶身": "a hand showing a cosmetic bottle to the camera",
+    "手持电筒": "close up of a person holding a flashlight",
+    "包装近照": "close up of the front of a product package",
+    "其他": "a video frame showing an unrelated activity",
+}
+
+
 PRODUCT_TYPES = {
     "商品全貌": "a clean catalog photograph of a packaged product on a plain background",
     "包装细节": "a close up of the side of product packaging with detailed printed information",
@@ -114,7 +133,7 @@ def signals(image, label):
     return dict(label=label,white=round(float(white),2),colors=colors)
 
 
-def vision(prompts=PROMPTS):
+def vision(prompts=PROMPTS, cached=None):
     import onnxruntime as ort
     from tokenizers import Tokenizer
     from PIL import Image, ImageOps
@@ -128,19 +147,32 @@ def vision(prompts=PROMPTS):
 
     tok = Tokenizer.from_file("tokenizer.json")
     tok.enable_padding(pad_id=0)
-    ids = np.asarray([e.ids for e in tok.encode_batch(list(prompts.values()))], dtype=np.int64)
+    captions = list(prompts.values())
+    if prompts is PROMPTS:
+        captions.extend(POSES.values())
+    ids = np.asarray([e.ids for e in tok.encode_batch(captions)], dtype=np.int64)
     texts = model("text").run(None, {"input_ids": ids})[0]
     texts /= np.linalg.norm(texts, axis=1, keepdims=True)
     visual = model("vision")
     results = []
-    for name in sys.argv[2:]:
-        image = Image.open(folder / name).convert("RGB").resize((224,224),Image.Resampling.BICUBIC)
+    for name in (cached if cached is not None else sys.argv[2:]):
+        source = io.BytesIO(base64.b64decode(name)) if cached is not None else folder / name
+        image = Image.open(source).convert("RGB").resize((224,224),Image.Resampling.BICUBIC)
         pixels = (np.asarray(image)/255 - [0.48145466,0.4578275,0.40821073]) / [0.26862954,0.26130258,0.27577711]
         inp = pixels.transpose(2,0,1)[None].astype("float32")
         vec = visual.run(None, {"pixel_values":inp})[0][0]
         scores = texts @ (vec/np.linalg.norm(vec))
-        first, second = np.argsort(-scores)[:2]
+        first, second = np.argsort(-scores[:len(prompts)])[:2]
         label = list(prompts)[first] if scores[first] >= .18 and scores[first]-scores[second] > .004 else "未确定"
+        if prompts is PROMPTS:
+            pose_scores = scores[len(prompts):]
+            top, other = np.argsort(-pose_scores)[:2]
+            gap = float(pose_scores[top] - pose_scores[other])
+            pose = list(POSES)[top]
+            if pose == "其他" or pose_scores[top] < max(.20, scores[first] - .012) or gap < .003:
+                pose = ""
+            results.append(dict(visual=label, pose=pose))
+            continue
         if sys.argv[1] == "--crop-profiles" and list(prompts)[first] == "单品包装":
             # Reserve this exception for high-confidence, close-framed
             # packaging. The OCR and same-SKU checks run independently.
@@ -162,6 +194,12 @@ def thumbs():
         out.append(base64.b64encode(buf.getvalue()).decode())
     return out
 
+
+if sys.argv[1] == "--cached":
+    with open(sys.argv[2], encoding="utf-8") as f:
+        windows = json.load(f)["windows"]
+    print(json.dumps(vision(cached=[w["thumb"] for w in windows if w.get("thumb")]), ensure_ascii=False))
+    sys.exit(0)
 
 if sys.argv[1] in ("--profiles", "--crop-profiles"):
     if sys.argv[1] == "--crop-profiles":

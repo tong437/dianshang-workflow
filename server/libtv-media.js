@@ -76,7 +76,10 @@ export async function collectLibTV({state,input,path,commit,productId,run=cli,in
     const args=['-p',project.uuid];
     const {data}=await run(['node','商品短片',...args],folder);
     const task=data?.taskInfo;
-    if(!task||task.loading)return {waiting:true,progress:Number(task?.progressPercent)||0};
+    // A canvas can be saved successfully while generation-time review
+    // prevents LibTV from creating any task. Don't poll that as a render.
+    if(!task)return {notStarted:true};
+    if(task.loading)return {waiting:true,progress:Number(task.progressPercent)||0};
     if(task.status!==2||!task.taskId||!data.url?.length||data.type!=='video')throw invalid('画布没有可回收的视频，请核对生成结果。');
     const prior=files.filter(a=>a.project===project.uuid&&a.job===task.taskId);
     if(prior.length===2&&prior.every(a=>!a.conflict))return {entries:prior};
