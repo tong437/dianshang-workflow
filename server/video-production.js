@@ -276,17 +276,17 @@ export function createVideoProduction({
     })().catch(error => console.error('video production:', error.message)).finally(() => active.delete(taskId));
     return versions.map(({ id, variant }) => ({ id, variant }));
   }
-  async function previewQuick(taskId,input,product,references,profile) {
+  async function previewQuick(taskId,input,product,references,profile,vision) {
     if(planning.has(taskId)) throw new DiscoveryError(409,'该项目正在生成脚本，请稍候。');
     planning.add(taskId);
     try {
       await enrich(taskId);
       const saved=await load(taskId);
       const assets=planningAssets(await review(product,saved.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,saved,product),product);
-      const scripts=await createScripts(product,assets,input,references,profile,generate);
+      const scripts=await createScripts(product,assets,input,references,profile,generate,vision);
       const draft={...scripts,previewToken:randomUUID(),createdAt:date(),
         input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
-          useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
+          useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
         references:references.map(({id,title,url})=>({id,title,url}))};
       await modify(taskId,p=>{p.storyboard=draft;});

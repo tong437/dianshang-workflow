@@ -172,3 +172,19 @@ test('the writing brief uses tagged evidence, no raw review text, subtitles or f
   assert.equal(rows.find(r=>r.cue.i===4).line,'再转过去，看看脑后这块。');
   assert.doesNotMatch(rows.map(r=>r.line).join(''),/耳机|私自|送的/);
 });
+
+test('a buyer question can connect the opening and ending while the product reveal stays locked',async()=>{
+  const draft=await run(analysis(),{materials,useDeepSeek:true},async ({sequence})=>{
+    const first=sequence[0],last=sequence.at(-1);
+    return [{lines:[
+      {beat:first.beat,question:'两面戴起来差在哪儿？',line:'这顶帽子两面差在哪儿？'},
+      {beat:last.beat,question:'两面里更喜欢哪一面？',line:'两面都试过，你选哪一面？'},
+      {beat:5,question:'另一面什么样？',line:'另一面还送手套。'}
+    ]}];
+  });
+  const {shots}=draft.concepts[0].plan;
+  assert.equal(shots.hookA.question,'两面戴起来差在哪儿？');
+  assert.equal(shots.hookA.narration,'这顶帽子两面差在哪儿？');
+  assert.equal(shots.close.narration,'两面都试过，你选哪一面？');
+  assert.doesNotMatch(JSON.stringify(shots),/另一面还送/);
+});

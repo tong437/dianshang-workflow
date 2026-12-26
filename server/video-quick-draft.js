@@ -191,13 +191,14 @@ export async function prepareDraftMedia({ directory, plan, picture, pictures = {
   for (const { key, duration } of slots) {
     const shot = next.shots[key];
     if(skipVoice(shot)){shot.voiceId='';continue;}
-    const id = 'voice-' + createHash('sha256').update(JSON.stringify(['tts-v1', shot.narration, duration])).digest('hex').slice(0, 32);
+    const initialRate=shot.voiceSource?.line===shot.narration?162:188;
+    const id = 'voice-' + createHash('sha256').update(JSON.stringify(['tts-v1', shot.narration, duration,initialRate])).digest('hex').slice(0, 32);
     const voiceFile = join(directory, id + '.aiff');
     let info;
     try { await stat(voiceFile); info = await inspectClip(voiceFile); } catch {}
     if (!info?.audio || info.duration > duration || info.duration <= 0) {
       try {
-        let rate = 188;
+        let rate = initialRate;
         for (let i = 0; i < 3; i++) {
           await rm(voiceFile, { force: true });
           await speech(shot.narration, voiceFile, rate);

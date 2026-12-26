@@ -175,7 +175,7 @@ export function createBreakdowns({directory=join(homedir(),'.config','affiliate-
   async function frames(url){
     const media=await load(url);
     if(!media)return {windows:[]};
-    return {created:media.created,windows:media.windows.map(w=>w.frames?.filter(f=>f.thumb).map(({time,thumb})=>({time,thumb}))||[])};
+    return {created:media.created,itemId:media.itemId,windows:media.windows.map(w=>w.frames?.filter(f=>f.thumb).map(({time,thumb})=>({time,thumb}))||[])};
   }
   return {analyze,forPlan,frames};
 }

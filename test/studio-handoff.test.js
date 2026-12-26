@@ -7,6 +7,7 @@ import {planningAssets,validPack} from '../dist/material-choice.js';
 import {libtvPrompt} from '../dist/libtv.js';
 import {frameNote,takeDescription,takeIssue} from '../dist/production-cut.js';
 import {collectLibTV} from '../server/libtv-media.js';
+import {createMotionGuides,retimeMotion} from '../server/motion-guide.js';
 import {createLibTV} from '../server/libtv.js';
 import {assembleTimeline,editedBoard} from '../server/libtv-mix.js';
 import {captionCues,subtitleFile} from '../server/vertical-video.js';
@@ -41,7 +42,7 @@ async function fixture({name='针织帽和手套',mode='half',ref=look,assets=[s
   return {state,board,idea,request,payload};
 }
 
-function mock(state,readFrames){
+function mock(state,readFrames,motion){
   const calls=[];
   const properties={portrait:true,enablePortraitCheck:{default:1},ratio:{enum:['9:16']},resolution:{enum:['480p']},
     enableSound:{enum:['off','on']},duration:{min:4,max:15},modeType:{items:{image2video:[1,9]}}};
@@ -53,7 +54,7 @@ function mock(state,readFrames){
   };
   const deps={load:async()=>state,readFrames,path:a=>a.id,remember:async p=>state.libtvDrafts.unshift(p),
     presenters:{resolve:async()=>({person}),image:async()=>({bytes:Buffer.from('not a photo')})}};
-  const send=createLibTV({run,prepare:async()=>{}});
+  const send=createLibTV({run,prepare:async()=>{},motion});
   return {submit:input=>send('task',input,deps),calls,properties};
 }
 
@@ -409,4 +410,66 @@ test('long director alternatives stay editable, even when a local clip exceeds t
   const cut=buildBoard(idea,[source,crop],state.storyboard.structure);
   assert.ok(cut.shoot.segments.some(s=>s.source==='still'&&s.length===20));
   assert.equal(cut.shoot.segments.at(-1).end,cut.total);
+});
+
+const sample=x=>[Array.from({length:9},()=>[x,.35]).concat(0),[0,0]];
+test('motion retiming respects a reordered cut, a split shot and missing detections',()=>{
+  const frames=Array.from({length:64},(_,i)=>sample(i<32?.2:.8));
+  const rows=[{start:0,end:4,cue:{start:24,end:28}},{start:4,end:8,cue:{start:20,end:24}}];
+  const group={from:2,end:6,seconds:4};
+  const clip=retimeMotion(frames,20,rows,group);
+  assert.equal(clip.poses.length,64);
+  assert.ok(clip.poses.slice(0,32).every(p=>p[4][0]>.79));
+  assert.ok(clip.poses.slice(32).every(p=>p[4][0]<.21));
+  assert.match(clip.camera,/稳定/);
+  const crossed=frames.map(([p])=>[[[.15,.4],[.91,.4],[.06,.46],[.08,.44],...p.slice(4)],[-2,0]]);
+  const moving=retimeMotion(crossed,20,rows,group);
+  assert.match(moving.camera,/向右/);
+  assert.equal(moving.poses[0][3],null);
+  assert.throws(()=>retimeMotion(frames,20,[],group),/缺少/);
+  assert.throws(()=>retimeMotion(frames.map(()=>[[],null]),20,rows,group),/遮挡/);
+  frames.forEach(([p])=>{p[4]=null;});
+  assert.throws(()=>retimeMotion(frames,20,rows,group),/双腕/);
+});
+
+test('mixed video guide is rendered locally, scoped to a saved cut, and never uploads a source frame',async()=>{
+  const actions=['正面试戴','拨开头发','侧拉帽沿','耳侧指示','背面展示','反面','配色','上身','拍照','试戴','试戴','试戴'];
+  const ref=reference(actions.map(()=>'穿搭展示'),actions);
+  ref.mediaAnalysis.created='v1';
+  const {state,board,payload}=await fixture({ref,seconds:35,extra:{borrowSide:false,videoStyle:'C'}});
+  state.storyboard.references=[ref];
+  let count=0;
+  const motion=createMotionGuides({
+    extract:async()=>{count++;return {itemId:'ref',frames:Array.from({length:280},()=>sample(.5))};},
+    render:async poses=>{assert.equal(poses.length,payload.seconds*16);return Buffer.from('guide');}
+  });
+  let created='v1';
+  const {submit,calls,properties}=mock(state,async()=>({created,itemId:'ref',windows:[]}),motion);
+  const preview={...payload,action:'motion'};
+  const {motion:info}=await submit(preview);
+  assert.equal(Buffer.from(info.video,'base64').toString(),'guide');
+  assert.equal(calls.length,0);
+  const req={...payload,motionDigest:info.digest,prompt:libtvPrompt(board,0,{motion:info})};
+  assert.match(req.prompt,/动作示范/);
+  await assert.rejects(submit({...req,action:'draft'}),/授权/);
+  await assert.rejects(submit({...req,attachGuide:true}),/同时上传/);
+  await assert.rejects(submit({...req,motionDigest:'other'}),/失效/);
+  await assert.rejects(submit({...req,prompt:payload.prompt}),/指令/);
+  assert.equal(calls.length,0);
+  await assert.rejects(submit(req),/混合参考/);
+  properties.modeType.items.mixed2video=[1,15];
+  properties.modeType.mixed2videoConfig={imageMax:9,videoMax:3};
+  assert.equal((await submit(req)).prepared.motion.digest,info.digest);
+  assert.ok(calls.every(([op])=>['account','model'].includes(op)));
+  created='new';
+  await assert.rejects(submit(req),/重新拆解/);
+  created='v1';
+  const {project}=await submit({...req,action:'draft',motionConfirmed:true});
+  assert.ok(project.ready);
+  assert.equal(project.motion.digest,info.digest);
+  assert.equal(count,1);
+  const node=calls.find(([op])=>op==='node');
+  assert.ok(node.includes('modeType=mixed2video'));
+  assert.ok(!node.includes('--run')&&!node.includes('动作参考'));
+  assert.ok(calls.some(args=>args[0]==='upload'&&args.some(x=>x.endsWith('动作示范.mp4'))));
 });

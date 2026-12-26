@@ -141,6 +141,19 @@ export function assembleTimeline(state,input){
   return {plan,pictures,parts,variant:board.variant,captionsOnly:input.narrator==='captions'};
 }
 
+// A comma between adjacent excerpts is a single utterance. Keep the
+// continuation close to the cut without moving native audio or the picture.
+export function narrationTimeline(rows){
+  return rows.map((r,i)=>{
+    const next=rows[i+1];
+    if(!r.voiceId||!next?.voiceId||r.native||next.native||!r.voiceSource||!next.voiceSource||
+        r.narration!==r.voiceSource.line||next.narration!==next.voiceSource.line||
+        r.voiceSource.beat+1!==next.voiceSource.beat||!/[，,]$/.test(r.narration)||!(r.spokenDuration>0))return r;
+    const delay=Math.max(0,r.duration-r.spokenDuration-.12);
+    return {...r,start:r.start+delay,duration:r.duration-delay};
+  });
+}
+
 export async function renderHybrid({version,selection,directory,path,speech}){
   await mkdir(directory,{recursive:true,mode:0o700});
   const {variant='A',captionsOnly=false}=selection;
@@ -149,13 +162,14 @@ export async function renderHybrid({version,selection,directory,path,speech}){
   const ffmpeg=await ffmpegPath();
   const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:180000});
   const rows=videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}));
-  const cues=captionCues(rows);
+  const spoken=narrationTimeline(rows);
+  const cues=captionCues(spoken);
   const parts=selection.parts||rows.map(r=>({id:r.pictureId,from:r.start,duration:r.duration,layout:r.layout}));
   const filename=id=>assets[id].id+assets[id].ext;
   const scenes=parts.map(p=>({start:p.from,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
   await renderVertical(directory,'picture.mp4',scenes,ffmpeg,cues);
   const total=Math.round(rows.reduce((n,r)=>n+r.duration,0)*10)/10;
-  const audio=rows.filter(r=>r.native||r.voiceId);
+  const audio=spoken.filter(r=>r.native||r.voiceId);
   const args=['-i','picture.mp4'];
   const filters=[];
   for(const [i,row] of audio.entries()){
