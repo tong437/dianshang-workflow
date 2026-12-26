@@ -61,6 +61,7 @@ export function handoffText(board,concept){
   for(const r of rows){
     const shot=concept.plan.shots[r.key];
     out.push('','### '+r.start+'–'+r.end+' 秒 · '+r.label+' · '+r.voice,r.line);
+    if(shot.voiceSource)out.push('口播来源　'+voiceLabel(shot,r.line));
     if(r.cue)out.push('对标　'+referenceMoment(r));
     if(r.side)out.push('本款　'+(r.side==='reverse'?(item.supplement?'另一面待核 · 沿用基准图色系':'另一面'):'基准面')+' · '+(r.asset?.name||'待补图'));
     out.push(r.mode+'　'+r.framing+' · '+r.camera+' · '+r.action);
@@ -85,6 +86,26 @@ function referenceMoment({cue,method,adjustment}){
   return [at,method,adjustment,cue.evidence?.basis||cue.action&&'画面推测为'+cue.action,cue.pace].filter(Boolean).join(' · ');
 }
 
+function voiceLabel(shot,value){
+  const source=shot.voiceSource;
+  return (value!==source.line?'已手动修改':source.adapted?'主对标口播 · 轻改':'主对标口播 · 原句')+' · '+source.kind;
+}
+
+function visionReport(draft,p){
+  const result=draft.director?.vision;
+  if(!result)return '';
+  const used=new Map(['hookA',...p.order].map(key=>[p.shots[key].reference?.beat,p.shots[key]]));
+  const rows=draft.structure.beats.map(b=>{
+    const shot=used.get(b.i),ev=b.evidence;
+    const source=!shot?'未采用':shot.visualDirection?'视觉拍法':ev?.reviewed?'人工校正':shot.adjustment?'商品资料约束':'本地编排';
+    return `<li><b>${h(b.start+'–'+b.end)} 秒</b>　${h(ev?.topic||'动作不明')} · ${h(source)}
+      <small>${h(ev?.vision?.observed||'未返回视觉观察')}</small></li>`;
+  });
+  return `<div class="script-note" data-visual-result><strong>DeepSeek 视觉选段 · ${h(p.sourceSpan)}</strong>
+    <p>${h(result.reason)}</p><small>输入 ${result.frames} 帧 · ${result.calls} 次视觉请求 · ${result.tokens||'未返回'} tokens · 原片不能证明本款规格或功效。</small>
+    <details><summary>核对选段内的 ${rows.length} 个时段与采用来源</summary><ol>${rows.join('')}</ol></details></div>`;
+}
+
 function comparison(shot,structure){
   const cue=structure?.beats?.find(b=>b.i===shot.reference?.beat);
   if(!cue||!shot.follow)return '';
@@ -92,7 +113,9 @@ function comparison(shot,structure){
   const when=Number.isFinite(cue.start)?cue.start+'–'+cue.end+' 秒':'第 '+(cue.i+1)+' 段';
   const poses=[...new Set((info.samples||[]).map(f=>f.pose).filter(Boolean))];
   const caption=info.ocr?.join(' / ');
-  const lines=[['画面推测',poses.join(' → ')||cue.action],['原声',info.voice],['字幕',info.subtitle],['画面文字',caption],
+  const v=info.vision;
+  const lines=[...(v?[[`视觉观察 · ${v.confidence}置信 · ${v.times.join(' / ')} 秒`,v.observed]]:[]),
+    ['本地推测',poses.join(' → ')||cue.action],['原声',info.voice],['字幕',info.subtitle],['画面文字',caption],
     ...(info.insights||[]).map(n=>['解读 · '+n.name,n.text])];
   return `<div class="shot-source"><b>主对标　${h(when)}</b>
     <div class="source-frames" data-source-frames="${cue.i}"></div>
@@ -158,8 +181,10 @@ export function mountScripts(panel,draft,state,task){
         ${source}
         <header><strong>${h(s.label)}</strong><b data-clock></b>
           ${i>=0?`<span class="shot-moves"><button type="button" data-move="-1" aria-label="前移一镜" ${i===0?'disabled':''}>↑</button><button type="button" data-move="1" aria-label="后移一镜" ${i===p.order.length-1?'disabled':''}>↓</button></span>`:''}</header>
-        ${s.follow?`<div class="follow-cue"><span data-bound-picture></span><div><strong>本片动作${s.side==='reverse'?' · 另一面':s.side?' · 基准面':''}</strong>　<span data-follow-action>${h(s.direction)}</span>
+        ${s.follow?`<div class="follow-cue"><span data-bound-picture></span><div><strong>本片动作${s.visualDirection?' · 视觉编导':''}${s.side==='reverse'?' · 另一面':s.side?' · 基准面':''}</strong>　<span data-follow-action>${h(s.direction)}</span>
+          ${s.question?'<small>购买疑问 · '+h(s.question)+'</small>':''}
           <small data-shot-basis></small></div></div>`:''}
+        ${s.voiceSource?`<small data-voice-source>${h(voiceLabel(s,s.narration))}</small>`:''}
         <div class="script-fields">
           <label class="field"><textarea data-edit="narration" aria-label="${h(s.label)}口播与字幕" required maxlength="${i<0?18:36}" rows="2">${h(s.narration)}</textarea></label>
           <label class="shot-duration"><input type="number" min="1.5" max="20" step="0.1" required data-edit="duration" value="${s.duration}" aria-label="${h(s.label)}时长（秒）">秒</label>
@@ -196,7 +221,8 @@ export function mountScripts(panel,draft,state,task){
       ${!p.casting?`<div class="brief-between"><small data-try-status>${previewCast?'试排保存在本机。':'可沿用旧稿查看出镜安排。'}</small>
         <button type="button" class="button secondary small" data-try-cast>${previewCast?'退出试排':'按所选人物试排'}</button></div>`:''}
       ${data.concepts.length>1?`<div class="script-choices">${data.concepts.map((item,i)=>`<button type="button" data-idea="${i}" aria-pressed="${i===data.selected}"><small>方案 ${i+1}　${item.provider==='deepseek'?'DeepSeek':'本地'}</small><strong>${h(item.title)}</strong><span>${h(item.promise)}</span></button>`).join('')}</div>`:''}
-      ${draft.input.useDeepSeek&&(p.sourceSpan||data.concepts.some(item=>item.provider==='local'))?`<p class="script-note">${h(draft.director.message)}</p>`:''}
+      ${(draft.director?.narration?.retained||draft.input.useDeepSeek&&(p.sourceSpan||data.concepts.some(item=>item.provider==='local')))?`<p class="script-note">${h(draft.director.message)}</p>`:''}
+      ${visionReport(draft,p)}
       <p class="direction-reason">${h(c.transfer||c.promise)}</p>
       ${p.item?.materials?`<div class="bound-review"><b>已核对 · ${h(p.item.materials.sku)}</b>${p.item.materials.proofIds.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>资料仅供核对</small></div>`:''}
       ${p.item?.supplement&&!p.item.materials?`<div class="bound-review"><b>双面依据</b>${p.item.supplement.ids.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>${h(p.item.supplement.basis)}</small></div>`:''}
@@ -386,6 +412,10 @@ export function mountScripts(panel,draft,state,task){
       const k=el.closest('[data-key]').dataset.key;
       const s=p.shots[k];
       if(field==='pictureId')s.manualPicture=true;
+      if(field==='narration'&&s.voiceSource){
+        const tag=el.closest('[data-key]').querySelector('[data-voice-source]');
+        if(tag)tag.textContent=voiceLabel(s,el.value);
+      }
       if(field==='direction'){const note=el.closest('[data-key]').querySelector('[data-follow-action]');if(note)note.textContent=el.value;s.manualDirection=true;s.camera='';s.framing='';}
       if(field==='duration'&&!el.validity.valid){refresh();return;}
       s[field]=field==='duration'?+el.value:el.value;

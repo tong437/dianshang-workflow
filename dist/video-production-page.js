@@ -124,14 +124,18 @@ function quickEditor(state, draft, task, productLabel,people) {
         <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
         <label class="field">目标时长<select name="seconds">${[30,35,40].map(n=>`<option value="${n}" ${([30,35,40].includes(draft?.input.seconds)?draft.input.seconds:35)===n?'selected':''}>${n} 秒</option>`).join('')}</select></label>
       </div>
-      <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="例如，像朋友分享试戴感受。跟拍时仅润色口播，保留动作顺序。">${escape(draft?.input.focus)}</textarea></label>
+      <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="例如，像朋友分享试戴感受。跟拍时优先沿用原口播，只在需要时补一句过渡。">${escape(draft?.input.focus)}</textarea></label>
       <div class="brief-generate">
         <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
         <button class="button primary" data-start-production>${draft?'重新生成方案':'生成创作方案'}</button>
       </div>
+      <div data-vision-option hidden>
+        <label class="reference-reviewed"><input type="checkbox" name="useVision" autocomplete="off">让 DeepSeek 看主对标关键帧并选择片段</label>
+        <p class="muted-text">勾选即确认有权发送本次主对标的关键帧（可能含真人）、转写、字幕、画面文字和编导笔记。每段最多 3 帧，单次请求。口播优先沿用原句，缺失镜头用本地拆解补齐。按用量计费。不会向 LibTV 自动提交原片或关键帧。</p>
+      </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
-        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。不会附带人物姓名、人物图、对标原文、文件或作品链接。</p></details>
-      <p class="muted-text" data-local-note hidden>本地编排优先匹配主对标动作。勾选 DeepSeek 后可按要求润色。</p>
+        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。普通文本模式不发送对标原文和图片。视觉模式会额外发送上方列出的资料。两种模式都不附上人物库照片、原视频、原声音频或作品链接。</p></details>
+      <p class="muted-text" data-local-note hidden>跟拍优先沿用主对标口播，缺少可用原句时才补写。</p>
       ${draft?'<p class="script-note">重新生成会替换当前方案，请先导出要保留的修改。</p>':''}
       <p data-writing role="status"></p>
     </section>
@@ -496,11 +500,16 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
           }
           const assetId=data.get('assetId')||'';
           const input = { ...form.routeSettings(),assetId, facts, seconds:Number(data.get('seconds')),focus:data.get('focus')||'', productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
+          if(data.has('useVision')&&input.useDeepSeek){
+            input.useVision=true;
+            input.visionReferenceId=input.referenceId;
+            form.elements.useVision.checked=false;
+          }
           input.materials=form.readMaterials?.();
           input.borrowSide=form.elements.borrowSide.checked;
           const info=form.querySelector('[data-writing]');
           form.querySelector('[data-start-production]').textContent='正在生成…';
-          info.textContent=input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
+          info.textContent=input.useVision?'正在补抽关键帧，由 DeepSeek 看图选段、核对动作并编写拍摄指令…':input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
           storyboard=await request(base+'/storyboard','POST',input);
           state = await request(base);
           body(draft,'script');

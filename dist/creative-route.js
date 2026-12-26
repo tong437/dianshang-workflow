@@ -119,6 +119,16 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     useAI.disabled=quick||!configured;
     useAI.closest('label').hidden=quick||!configured;
     const enabled=!useAI.disabled&&useAI.checked;
+    const vision=fields.useVision;
+    const available=enabled&&follow&&guide?.visualReady&&!reading;
+    el('vision-option').hidden=!available;
+    vision.disabled=!available;
+    if(!available)vision.checked=false;
+    if(vision.checked){
+      el('guide-title').textContent='本地初选'+(chosen?' · '+chosen.span:'');
+      preview.hidden=false;
+      preview.textContent='生成时由 DeepSeek 查看完整拆解范围内的关键帧，重新选择连续片段。';
+    }
     el('cost').hidden=!enabled;
     el('local-note').hidden=enabled||quick||!configured;
     fields.focus.disabled=!enabled;
@@ -149,7 +159,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     fields.route.value=btn.dataset.routeChoice;paint();
   });
   el('route-auto').onclick=()=>{fields.route.value='';paint();};
-  fields.seconds.onchange=fields.focus.oninput=fields.productLabel.oninput=fields.videoStyle.onchange=fields.useDeepSeek.onchange=paint;
+  fields.seconds.onchange=fields.focus.oninput=fields.productLabel.oninput=fields.videoStyle.onchange=fields.useVision.onchange=fields.useDeepSeek.onchange=paint;
   form.previewCasting=()=>{
     if(reading)throw Error('正在读取对标，请稍后再试。');
     const cast=picker.value();

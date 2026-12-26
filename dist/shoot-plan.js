@@ -40,6 +40,7 @@ function acting(mode,product,r,first,last){
   }
   if(mode==='hands')return '仅手部入镜，手势跟随动作，避免长时间遮挡主体，结束后停半拍。';
   if(mode==='pov')return '视线先落在'+subject+'，再随手部移向操作点，镜头不反打，不露正脸。';
+  if(r.visualDirection)return '按本镜动作连贯完成，不额外变换姿势，嘴唇自然闭合。';
   if(r.framing==='特写')return '切到'+subject+'，手势承接前镜，不带人脸，不动口。';
   if(/针织帽/.test(product))return (first?'肩膀放松，视线自然看向镜头':last?'微笑回看镜头，双手放松':'眼神跟着转头方向，指尖不挡图案')+'，嘴唇自然闭合。';
   return (first?'放松肩膀，轻轻微笑':last?'自然点头，动作放慢':'表情专注')+

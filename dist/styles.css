@@ -841,8 +841,13 @@ dialog:has(.picker-log) .dialog-head { position:sticky; top:0; background:white;
 .shoot-plan .cut-lines{white-space:pre-line}
 .shoot-pics{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
 .shoot-pics img{width:54px;height:72px;object-fit:cover;border-radius:6px}
-[data-guide-pack]{margin:14px 0;padding:14px;border-radius:12px;background:white;border:1px solid #ccdde9}
-[data-guide-pack] p{font-size:13px;margin:5px 0;color:#50647c}
+[data-motion-result]:not([hidden]){display:grid;grid-template-columns:minmax(100px,160px) minmax(0,1fr);gap:10px 18px;align-items:start;margin-top:10px}
+[data-motion-video]{grid-row:1/3;width:100%;aspect-ratio:9/16;border-radius:10px;background:#eef2f6}
+[data-motion-download]{align-self:end;color:#11645f}
+[data-motion-result] label{font-size:13px;line-height:1.6}
+@media(max-width:560px){[data-motion-result]:not([hidden]){grid-template-columns:1fr}[data-motion-video]{max-width:165px}}
+[data-motion-pack],[data-guide-pack]{margin:14px 0;padding:14px;border-radius:12px;background:white;border:1px solid #ccdde9}
+[data-motion-pack] p,[data-guide-pack] p{font-size:13px;margin:5px 0;color:#50647c}
 [data-frame-title]{color:#126e6a;font-weight:600}
 .guide-options{display:flex;gap:8px;max-width:100%;overflow-x:auto;padding:5px 0 10px}
 .guide-options button{display:grid;gap:4px;padding:4px;cursor:pointer;font:inherit;font-size:12px;color:#50647c;background:white;border:2px solid #e3ecf2;border-radius:9px}
@@ -930,3 +935,9 @@ dialog:has(.picker-log) .dialog-head { position:sticky; top:0; background:white;
   .compare-shot .shot-source{display:flow-root}
   .analysis-frames,.compare-shot .shot-source,.compare-shot .follow-cue{margin-bottom:12px}
 }
+
+[data-vision-option]:not([hidden]){background:#edf8f6;padding:10px 13px;border-radius:10px;margin:10px 0}
+[data-vision-option] p{margin:5px 0;font-size:13px;line-height:1.55}
+[data-visual-result] details{margin-top:10px}
+[data-visual-result] li{padding:5px 0}
+[data-visual-result] small{display:block;line-height:1.6}

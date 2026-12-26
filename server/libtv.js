@@ -1,3 +1,4 @@
+import {createMotionGuides} from './motion-guide.js';
 import {editedBoard} from './libtv-mix.js';
 import {takeDescription,frameNote} from '../dist/production-cut.js';
 import {libtvPrompt} from '../dist/libtv.js';
@@ -40,7 +41,7 @@ export async function cli(args, cwd) {
     if ((args[0]==='node'&&args[1]!=='--x')||args[0]==='project' || args[0]==='model') return JSON.parse(stdout);
   } catch (e) {
     if (/未登录|401|登录失效/.test(e.stderr||'')) fail(401,'请先登录 LibTV，再检查连接。');
-    const stage={account:'检查账号',model:'读取模型参数',project:'创建个人画布',upload:'上传参考图',node:'读写视频节点',download:'下载画布视频',login:'浏览器登录'}[args[0]];
+    const stage={account:'检查账号',model:'读取模型参数',project:'创建个人画布',upload:'上传参考素材',node:'读写视频节点',download:'下载画布视频',login:'浏览器登录'}[args[0]];
     fail(502,'LibTV '+stage+(e.killed?'超时':'未完成')+'，请检查网络、账号权限和画布。');
   }
 }
@@ -55,20 +56,26 @@ export async function prepareImage(asset, file, output) {
   } catch { fail(400,'无法准备所选图片，请检查素材或 FFmpeg。'); }
 }
 
-export function createLibTV({run=cli,prepare=prepareImage}={}) {
+export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGuides()}={}) {
   const running=new Set();
   let login=false;
   return async function libtv(taskId,input,{load,remember,path,presenters,readFrames}) {
     const action=input?.action;
-    if(!['login','check','preflight','draft'].includes(action)) fail(400,'未知的 LibTV 操作。');
+    if(!['login','check','preflight','draft','motion'].includes(action)) fail(400,'未知的 LibTV 操作。');
     if(login || running.has(taskId)) fail(409,'LibTV 正在处理，请稍候。');
     running.add(taskId);
     login=action==='login';
     let folder,project;
     try {
+      if(action==='motion'){
+        const state=await load();
+        const {board}=editedBoard(state,input);
+        const {bytes,info,digest}=await motion({taskId,input,board,draft:state.storyboard,readFrames,preview:true});
+        return {motion:{...info,digest,video:bytes.toString('base64')}};
+      }
       folder=await mkdtemp(join(tmpdir(),'workbench-libtv-'));
       const call=(...args)=>run(args,folder);
-      let selected,hash,take,rangeLabel,guideImage,guide;
+      let selected,hash,take,rangeLabel,guideImage,guide,clip;
       const portraits=[];
       const sync=input.delivery==='sync';
       const sound=sync?'on':'off';
@@ -109,6 +116,11 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
           const previous=board.shoot.segments[g.index-1];
           if(frames.length&&(g.reset||frames.length!==1||selected.at(-1)!==frames[0]||!previous?.ai||
               frames[0].take!==takeDescription(board,previous)))fail(409,'衔接帧必须来自紧邻的上一段同版本画面。');
+          if(input.motionDigest!=null){
+            if(input.attachGuide===true||!input.portrait||draft&&input.motionConfirmed!==true)
+              fail(400,'动作示范须单独确认授权并使用人物图，不能同时上传对标帧。');
+            clip=await motion({taskId,input,board,draft:state.storyboard,readFrames});
+          }
           if(input.attachGuide===true){
             const {references,structure}=state.storyboard;
             const source=board.item.guideSource;
@@ -122,12 +134,14 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
             guideImage=Buffer.from(frame.thumb,'base64');
             if(guideImage.length<4||guideImage.readUInt16BE(0)!==0xffd8)fail(409,'对标帧不可用，请重新拆解。');
           }
-          const expected=libtvPrompt(board,input.group,{sync:true,attachGuide:!!guideImage,guideTime:guide?.time})+(frames.length?frameNote(selected.length):'');
+          const expected=libtvPrompt(board,input.group,{sync:true,attachGuide:!!guideImage,guideTime:guide?.time,motion:clip?.info})+(frames.length?frameNote(selected.length):'');
           if(prompt!==expected)fail(409,'生成指令与当前分镜不一致，请在分镜中调整后重新预检。');
           take=takeDescription(board,g);rangeLabel=g.from+'–'+g.end+' 秒 · '+board.variant;
         }
         const refs=[previewToken,prompt,seconds,resolution,sound,take,selected.map(a=>[a.id,a.crop])];
         if(input.attachGuide===true&&!guideImage)fail(400,'当前分镜不支持补充对标帧。');
+        if(input.motionDigest!=null&&!clip)fail(400,'当前分镜不能附加动作示范。');
+        if(clip)refs.push(clip.digest);
         if(guideImage)refs.push(createHash('sha256').update(guideImage).digest('hex'));
         if(input.portrait!=null){
           const {id,version,mode,photos}=input.portrait;
@@ -153,11 +167,15 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
       const supports=(field,value)=>p?.[field]?.enum?.some(v=>(v.value??v)===value);
       if(sync&&!supports('enableSound','on'))fail(409,'当前 Mini 未确认支持有声生成。请把对镜台词改为画外音后重新预检。');
       const n=(selected?.length||1)+portraits.length+Number(!!guideImage);
-      const range=p?.modeType?.items?.image2video;
+      const mode=clip?'mixed2video':'image2video';
+      const range=p?.modeType?.items?.[mode];
+      const config=p?.modeType?.mixed2videoConfig;
+      if(clip&&!(config?.videoMax>=1&&config?.imageMax>=n&&range?.[1]>=n+1))
+        fail(409,'当前 Mini 未确认支持本组图和动作视频混合参考。请取消附加示范后重试。');
       // The CLI lists Seedance but returns StarVideo in schema.modelName. Match the stable key.
       if(schema?.modelKey!=='star-video2-mini'||!supports('ratio','9:16')||
         !supports('resolution',input.resolution||'720p')||!supports('enableSound',sound)||
-        !(range?.[0]<=n&&range[1]>=n)||!(p.duration?.min<=(input.seconds||4)&&p.duration.max>=(input.seconds||15)))
+        !(range?.[0]<=n+Number(!!clip)&&range[1]>=n+Number(!!clip))||!(p.duration?.min<=(input.seconds||4)&&p.duration.max>=(input.seconds||15)))
         fail(409,'LibTV 的 Mini 参数有变化，请核对模型。未切换其他模型。');
       if(portraits.length&&(p.portrait!==true||p.enablePortraitCheck?.default!==1))
         fail(409,'当前 Mini 人物参考或真人校验参数有变化，请在画布确认。');
@@ -181,21 +199,27 @@ export function createLibTV({run=cli,prepare=prepareImage}={}) {
         await prepare({},source,join(folder,name+'.jpg'));
         names.push(name);
       }
+      if(clip)await writeFile(join(folder,'动作示范.mp4'),clip.bytes,{mode:0o600});
+      const motionInfo=clip?{motion:{...clip.info,digest:clip.digest}}:{};
       // Preflight shares real preparation and capability checks, but stops before any write to LibTV.
-      if(!draft)return {...connection,prepared:{...(sync?{delivery:'sync'}:{}),...(guide?{guide}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
+      if(!draft)return {...connection,prepared:{...motionInfo,...(sync?{delivery:'sync'}:{}),...(guide?{guide}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
       const created=await call('project','create','工作台短片 '+new Date().toISOString().slice(0,19),'--team-id','0');
       const uuid=created?.projectMeta?.uuid||created?.uuid||created?.projectUuid||created?.data?.uuid;
       if(typeof uuid!=='string'||!/^[-\w]{8,80}$/.test(uuid))fail(502,'没有读到画布编号，请先在 LibTV 查看个人项目。');
       const prevFrame=selected.find(a=>a.category==='场景末帧');
-      project={uuid,hash,take,rangeLabel,...(guide?{guide}:{}),
+      project={uuid,hash,take,rangeLabel,...motionInfo,...(guide?{guide}:{}),
         ...(take?{promptDigest:createHash('sha256').update(input.prompt.trim()).digest('hex'),frameFrom:prevFrame?.parent}:{}),delivery:sync?'sync':'voice',slot:[0,1,2].includes(input.slot)?input.slot:null,seconds:input.seconds,resolution:input.resolution,createdAt:new Date().toISOString(),ready:false};
       await remember(project);
       for(const [i,name] of names.entries()){
         await call('upload',name,'-p',uuid,'-f',join(folder,name+'.jpg'),'--y',String(i*550));
       }
+      if(clip){
+        await call('upload','动作示范','-p',uuid,'-f',join(folder,'动作示范.mp4'),'--y',String(names.length*550));
+        names.push('动作示范');
+      }
       // No --run. Generation and billing require a separate action on the canvas.
       await call('node','--x','900','create','商品短片','-p',uuid,'-t','video','--prompt='+input.prompt,
-        '-s','model='+model,'-s','modeType=image2video','-s','ratio=9:16','-s','count=1',
+        '-s','model='+model,'-s','modeType='+mode,'-s','ratio=9:16','-s','count=1',
         '-s','resolution='+input.resolution,'-s','duration='+input.seconds,'-s','enableSound='+sound,
         ...names.flatMap(name=>['--left',name]));
       project={...project,ready:true};

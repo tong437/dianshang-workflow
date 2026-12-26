@@ -10,6 +10,7 @@ import { createBuyinService } from './buyin.js';
 import { planBuyinSearch } from './buyin-ranking.js';
 import { readSheet } from 'read-excel-file/node';
 import { parseCandidateRows } from '../dist/reference-intake.js';
+import {visionFrames} from './deepseek-vision.js';
 import { createVideoProduction, maxVideoUpload, streamVideoFile } from './video-production.js';
 import { createReferenceMedia } from './video-reference-media.js';
 
@@ -218,6 +219,9 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             : savedRefs.find(r => r.id === input.referenceId);
           const refs = ref ? [{ id: ref.id, title: ref.title, url: ref.url, purpose: ref.purpose, notes: ref.notes, transcript: ref.transcript }] : [];
           if (section === 'storyboard') {
+            if(input.useVision===true&&(!ref||input.visionReferenceId!==ref.id||input.useDeepSeek!==true||
+              input.route!=='smart'||input.videoStyle!=='C'||![30,35,40].includes(Number(input.seconds))))
+              throw new DiscoveryError(400,'请对当前主对标重新确认 DeepSeek 视觉跟拍。');
             const selection=input.casting;
             input.casting=await presenters.resolve(selection);
             if(input.casting){
@@ -233,7 +237,8 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             if (refs.length && !String(input.referenceTranscript || '').trim() && !ref.transcript?.trim()) {
               refs[0].mediaAnalysis = await breakdowns.forPlan(ref.url) || await readReferenceMedia(ref);
             }
-            return json(response, 200, await production.previewQuick(id, input, product, refs, task.profile));
+            return json(response, 200, await production.previewQuick(id, input, product, refs, task.profile,
+              {frames:(r,media)=>visionFrames(r,media,breakdowns.frames)}));
           }
           return json(response, 202, await production.startQuick(id, input, product, refs));
         }

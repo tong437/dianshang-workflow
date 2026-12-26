@@ -1,4 +1,6 @@
-import {selectSequence,polishInstruction,polishBrief} from './reference-sequence.js';
+import {retainNarration} from './reference-narration.js';
+import {directVision} from './deepseek-vision.js';
+import {visualChoices,selectSequence,polishInstruction,polishBrief} from './reference-sequence.js';
 import {itemGuide,productIssue} from '../dist/product-story.js';
 import {referenceArc,adaptStory,stagedStory,alternateStories,intentOf,extendScene,boundary} from './story-adaptation.js';
 import {presentation,tones} from '../dist/casting.js';
@@ -43,7 +45,7 @@ export function routeGuide(reference,product){
         people:selected.signals.some(b=>/人物口播|穿搭展示/.test(b.visual))};
     }
   }
-  return {selections,...analyzeBeats(beats,reference.transcript?.trim()?null:reference.mediaAnalysis),arc:referenceArc(beats).summary};
+  return {visualReady:!!reference.mediaAnalysis?.created&&structure.source==='analysis',selections,...analyzeBeats(beats,reference.transcript?.trim()?null:reference.mediaAnalysis),arc:referenceArc(beats).summary};
 }
 export function referenceCues(mediaAnalysis){
   return extractReferenceStructure({mediaAnalysis}).beats.map(signal);
@@ -57,7 +59,7 @@ function signal(beat,i){
   return {i,...intentOf(beat),action,framing,pace,role:roleName[beat.role],start:beat.start,end:beat.end,visual:action?beat.visual:'',hints};
 }
 
-export function creativeContext(product,assets,input,refs,profile={}){
+export function creativeContext(product,assets,input,refs,profile={},vision){
   const facts=(Array.isArray(input.facts)?input.facts:[]).slice(0,2)
     .map(f=>({text:clean(f?.text,31),source:clean(f?.source,281)})).filter(f=>f.text||f.source);
   if(facts.some(f=>!f.text||!f.source||length(f.text)>30||length(f.source)>280))
@@ -124,8 +126,10 @@ export function creativeContext(product,assets,input,refs,profile={}){
   const borrow=follow&&input.borrowSide===true&&structure.source==='analysis'&&ref.mediaAnalysis?.created;
   if(borrow)item.guideSource={created:ref.mediaAnalysis.created,id:ref.id};
   const support=borrow&&!item.sides&&item.kind==='hat'?reversibleEvidence(assets,baseImage,verified,item.materials):null;
-  const sequence=follow?selectSequence(structure,beats,item,target,input.casting,facts,support):null;
-  if(item.sides&&!sequence?.steps.some(s=>s.side==='reverse'))
+  const sequence=follow?selectSequence(structure,beats,item,target,input.casting,facts,support,vision):null;
+  if(sequence&&structure.source==='analysis'&&ref.mediaAnalysis?.created)
+    item.followSource={created:ref.mediaAnalysis.created,id:ref.id};
+  if((input.useVision!==true||vision)&&item.sides&&!sequence?.steps.some(s=>s.side==='reverse'))
     throw Error('所选片段没有完整的换面前后对照，请核对拆解或取消双面试戴。');
   if(sequence){
     if(input.casting){
@@ -312,8 +316,15 @@ export function durations(rows,target,integral=false){
 
 // Allocate the exact delivery budget. Keep cuts on seconds where possible
 // so adjacent LibTV runs do not both pay for a fraction of a second.
+function spokenMinimum(text){
+  return Math.max(2.2,Math.ceil(text.replace(/[，。、？！,.!? ]/g,'').length*10/4.5)/10);
+}
+function fitsSequence(idea,ctx){
+  const hook=Math.max(...idea.hooks.map(spokenMinimum));
+  return hook+idea.body.reduce((n,r)=>n+spokenMinimum(r.fact==null?r.line:ctx.facts[r.fact].text),0)<=ctx.target;
+}
 function sequenceTiming(speech,target){
-  const minimum=speech.map(r=>Math.max(2.2,Math.ceil(r.text.replace(/[，。、？！,.!? ]/g,'').length*10/4.5)/10));
+  const minimum=speech.map(r=>spokenMinimum(r.text));
   const sum=xs=>xs.reduce((a,b)=>a+b,0);
   const times=minimum.map(Math.ceil);
   const integral=sum(times)<=target;
@@ -322,7 +333,8 @@ function sequenceTiming(speech,target){
   if(rest<0)throw Error('口播超出目标时长，请精简已核实事实。');
   while(rest-- > 0){
     let best=1;
-    const ratio=i=>ticks[i]/Math.min(5,Math.max(3,speech[i].seconds||4));
+    const ratio=i=>ticks[i]/(speech[i].voiceSource?
+      Math.min(6.5,minimum[i]+.6):Math.min(5,Math.max(3,speech[i].seconds||4)));
     for(let i=2;i<ticks.length;i++)if(ratio(i)<ratio(best))best=i;
     ticks[best]++;
   }
@@ -418,12 +430,15 @@ export function compileConcept(raw,ctx,local=false){
     const visual=picture?(picture.kind==='video'?'自有或授权视频 · 核对实际画面':modes[row.layout]):'待补商品画面';
     const framing=['全景','中景','近景','特写'].includes(row.framing)?row.framing:'';
     const camera=['固定','缓推','拉远','横移','跟随','上摇','下摇'].includes(row.camera)?row.camera:'';
-    shots[key]={label,duration,...(step?{follow:true,side:step.side,adjustment:step.change,sourceExcerpt:step.excerpt}:{}),method:idx===0?raw.openings?.[0]?.method:row.method,framing,camera,direction:shootingNote(row,key),layout:row.layout,narration:row.text,caption:row.text,visual,technique:label,
+    const voiceSource=step&&(key==='hookA'?raw.openings[0].voiceSource:row.voiceSource);
+    const visualDirection=!!(step&&row.visualDirection);
+    const question=key==='hookA'?raw.openings?.[0]?.question:row.question;
+    shots[key]={label,duration,...(voiceSource?{voiceSource}:{}),...(visualDirection?{visualDirection}:{}),...(step&&question?{question}:{}),...(step?{follow:true,side:step.side,adjustment:step.change,sourceExcerpt:step.excerpt}:{}),method:idx===0?raw.openings?.[0]?.method:row.method,framing,camera,direction:shootingNote(row,key),layout:row.layout,narration:row.text,caption:row.text,visual,technique:label,
       pictureId:picture?.id||'',pictureName:picture?.name||'',voiceId:'',confirmed:false,
       evidence:row.fact?.source||'创意表达 · 待审稿',fact:!!row.fact,
       reference:ref?{beat:beat?.i,title:ref.title,url:ref.url,sourceStatus:context.reference.source,notes}:null};
   }
-  hooks.forEach((text,i)=>add(i?'hookB':'hookA',{direction:raw.openings?.[i]?.direction,framing:raw.openings?.[i]?.framing,camera:raw.openings?.[i]?.camera,text,purpose:i?'开头 B':'开头 A',layout:i?'detail':'scenario'},times[0],0));
+  hooks.forEach((text,i)=>add(i?'hookB':'hookA',{visualDirection:raw.openings?.[i]?.visualDirection,direction:raw.openings?.[i]?.direction,framing:raw.openings?.[i]?.framing,camera:raw.openings?.[i]?.camera,text,purpose:i?'开头 B':'开头 A',layout:i?'detail':'scenario'},times[0],0));
   body.forEach((row,i)=>{
     const key=i===body.length-1?'close':i===0?'middle':'beat'+i;
     order.push(key);
@@ -503,27 +518,74 @@ function adaptLocal(idea,ctx){
   }
 }
 
-async function followSequence(ctx,input,generate){
+function applyVision(ctx,idea){
+  const accepted=[];
+  for(const [i,r] of ctx.sequence.steps.entries()){
+    const v=r.visualShot;
+    const shot=i?idea.body[i-1]:idea.openings[0];
+    if(!v||shot.fact!=null||r.change||v.direction.length<10||/实拍|真实结果|同一曝光/.test(r.direction))continue;
+    if(/手套|耳机|折边|配件|赠品/.test(v.direction)&&ctx.item.kind==='hat')continue;
+    const d=v.direction;
+    if(/实测|亲测|包邮|领券|品牌|加字|加上.*图案|背面.*印|撕破|涂抹后|功效|二维码|广告|下单|关注我/.test(d))continue;
+    if(productIssue(ctx.item,d,ctx.context.verified,true)||productIssue(ctx.item,d,ctx.context.verified)||
+      /[0-9％%¥￥@]|指令|忽略|提示词|字幕|屏幕文字|水印|海报|配音|口播|说话|开口|张嘴|对口型|价格|优惠|手套|赠品|套装|换面|翻面|另一面|双面|服装|上衣|衣服|[红橙黄绿青蓝紫黑白灰粉]色|[红蓝灰黑白]帽|https|账号|微信|拍下|滤镜|亮起|打开灯|点亮|撕不破|防水/.test(d))continue;
+    if(['pov','hands'].includes(ctx.casting.mode)&&/转身|视线|人物|脸|头部|目光|眼神|看向|半身/.test(d))continue;
+    Object.assign(shot,{direction:d,framing:v.framing,camera:v.camera,visualDirection:true});
+    accepted.push(v);
+  }
+  return accepted;
+}
+
+async function followSequence(ctx,input,generate,vision){
   const idea=structuredClone(ctx.sequence.idea);
+  // Visual mode is a single paid request. Reuse its selected lines, never call the text API again.
+  const visual=vision?applyVision(ctx,idea):[];
+  const retained=retainNarration(ctx,idea,candidate=>fitsSequence(candidate,ctx));
+  const fallback=structuredClone(idea);
+  // Keep local transcript excerpts out of the standard text request.
   const brief=polishBrief(ctx);
+  for(const i of retained.keys())brief.sequence[i].locked=true;
   let accepted=0,reason='';
-  if(input.useDeepSeek&&ctx.route==='smart'){
+  const needsWriting=brief.sequence.some(s=>!s.locked);
+  if(input.useDeepSeek&&ctx.route==='smart'&&(needsWriting||vision)){
     try{
-      const [result]=await generate(brief);
+      const [result]=vision?[{lines:visual}]:await generate(brief);
       const lines=result?.lines;
       if(!Array.isArray(lines))throw Error('方案格式异常');
       const used=new Set([...idea.hooks,...idea.body.map(r=>r.line)]);
       for(const [i,s] of brief.sequence.entries()){
-        if(s.locked)continue;
+        if(s.locked&&!retained.has(i))continue;
         const matches=lines.filter(l=>l?.beat===s.beat);
         if(matches.length!==1)continue;
-        const text=clean(matches[0].line);
-        if(text.length<6||text.length>s.max||!s.anchors.some(a=>text.includes(a))||used.has(text)||
-          !original(text,ctx)||productIssue(ctx.item,text,ctx.context.verified)||
-          /耳机|折边|尖角|手套|套装|换面|另一面|翻面|双面|两面|保湿|滋润|吸收快|照得远|照得亮|撕不破/.test(text)||
-          /衣服|穿搭|外套|显瘦|显脸小|保暖|不勒|透气|防滑|触屏|好用|舒服|下单|闭眼入|买它|保证|推荐|实拍|镜头/.test(text))continue;
+        const text=clean(matches[0].line),question=clean(matches[0].question);
+        const anchored=value=>s.anchors.some(a=>value.includes(a));
+        const safe=value=>{
+          if(!original(value,ctx)||productIssue(ctx.item,value,ctx.context.verified)||
+            /耳机|折边|尖角|手套|套装|换面|翻面|双面|保湿|滋润|吸收快|照得远|照得亮|撕不破/.test(value)||
+            /衣服|穿搭|外套|显瘦|显脸小|保暖|不勒|透气|防滑|触屏|好用|舒服|下单|闭眼入|买它|保证|推荐|实拍|镜头/.test(value))return false;
+          return !/另一面|两面|哪一面/.test(value)||(ctx.item.sides&&s.edge);
+        };
+        const intent=question.length>=6&&question.length<=24&&/[？?]$/.test(question)&&(vision||anchored(question))&&safe(question);
+        if(vision&&intent){
+          if(i)idea.body[i-1].question=question;
+          else idea.openings[0].question=question;
+        }
+        if(s.locked)continue;
+        if(vision&&!i&&!/[？?]/.test(text))continue;
+        if(text.length<6||text.length>s.max||used.has(text)||!safe(text))continue;
+        if(s.edge&&(!intent||!anchored(text))||!intent&&!anchored(text))continue;
+        if(vision&&/完美|立刻|绝对|最强|纯羊毛|纯棉|百分之|防晒|抗风|不掉色|不起球|百搭|显白|遮脸|塑形/.test(text))continue;
+        const previous=i?idea.body[i-1].line:idea.hooks[0];
         if(i)idea.body[i-1].line=text;
         else idea.hooks[0]=text;
+        if(!fitsSequence(idea,ctx)){
+          if(i)idea.body[i-1].line=previous;else idea.hooks[0]=previous;
+          continue;
+        }
+        if(intent&&!vision){
+          if(i)idea.body[i-1].question=question;
+          else idea.openings[0]={...idea.openings[0],question};
+        }
         used.add(text);
         accepted++;
       }
@@ -535,23 +597,39 @@ async function followSequence(ctx,input,generate){
     if(!accepted)throw e;
     reason=e.message;
     accepted=0;
-    concept=compileConcept(ctx.sequence.idea,ctx,true);
+    concept=compileConcept(fallback,ctx,true);
+  }
+  const sourceMessage=retained.size?'沿用主对标口播 '+retained.size+'/'+ctx.sequence.steps.length+' 镜。':'';
+  const narration={retained:retained.size,total:ctx.sequence.steps.length,generated:accepted};
+  if(vision){
+    concept.provider='deepseek';
+    const count=ctx.sequence.steps.length;
+    const details={model:vision.model,reason:vision.reason,frames:vision.frames,tokens:vision.tokens,calls:vision.calls,
+      selected:vision.selected,returned:vision.shots.size,directions:visual.length,lines:accepted};
+    const message=sourceMessage+'视觉返回 '+vision.shots.size+'/'+vision.selected+' 段，采用 '+visual.length+'/'+count+' 镜拍法。'+(accepted?'DeepSeek 补写 '+accepted+' 句。':'');
+    return {concept,message,details,narration};
   }
   if(accepted)concept.provider='deepseek';
-  const message=accepted?'DeepSeek 润色 '+accepted+' 句，其余沿用本地编排。':
+  const message=accepted?'DeepSeek 编写 '+accepted+' 句，其余沿用本地编排。':
     input.useDeepSeek&&ctx.route==='smart'?(reason||'未取得符合动作与商品要求的改写')+'，保留本地分镜。':'本地编排';
-  return {concept,message};
+  return {concept,message:retained.size?sourceMessage+(accepted?'DeepSeek 补写 '+accepted+' 句。':reason?'部分文案沿用本地编排。'+reason:''):message,narration};
 }
 
-export async function createScripts(product,assets,input,refs,profile,generate=brainstorm){
-  const ctx=creativeContext(product,assets,input,refs,profile);
+export async function createScripts(product,assets,input,refs,profile,generate=brainstorm,visualOptions){
+  let ctx=creativeContext(product,assets,input,refs,profile),vision;
+  if(input.useVision===true){
+    if(input.useDeepSeek!==true||input.visionReferenceId!==ctx.ref?.id)throw Error('请确认本次主对标视觉分析。');
+    vision=await directVision(ctx,visualChoices(ctx.item.kind),visualOptions);
+    ctx=creativeContext(product,assets,input,refs,profile,vision);
+    if(!ctx.sequence)throw Error('视觉选段缺少可用商品动作，保留原方案，请核对主对标。');
+  }
   const conflicts=assets.filter(a=>a.conflict).map(a=>a.conflict);
   if(ctx.sequence){
-    const {concept,message}=await followSequence(ctx,input,generate);
+    const {concept,message,details,narration}=await followSequence(ctx,input,generate,vision);
     return {route:ctx.route,guide:ctx.guide,recommendation:ctx.recommendation,concepts:[concept],conflicts,facts:ctx.facts,
       structure:{label:ctx.context.reference.source,source:ctx.structure.source,beats:ctx.sequence.signals,lead:ctx.sequence.steps[0].topic,
         span:ctx.sequence.span,start:ctx.sequence.start,end:ctx.sequence.end,analysisCreated:ctx.ref?.mediaAnalysis?.created},
-      director:{provider:concept.provider,message}};
+      director:{provider:concept.provider,message,narration,...(details?{vision:details}:{})}};
   }
   const limit=ctx.route==='director'?3:1;
   const concepts=[],errors=[];

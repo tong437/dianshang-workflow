@@ -37,8 +37,11 @@ export function editPlan(value,rows,beats){
   const cuts=[];
   const sample=beats.filter(b=>b.end>b.start&&Number.isFinite(b.end-b.start));
   const target=Math.max(1,Math.round(total/pace));
+  // A visual plan already describes continuous movements. Do not shift
+  // automatic insert shots into its local fallback rows to meet a cut quota.
+  const visualPlan=rows.some(r=>r.cue?.evidence?.vision);
   const counts=rows.map(()=>1);
-  for(let i=rows.length;i<target;i++){
+  for(let i=rows.length;!visualPlan&&i<target;i++){
     let pick=-1;
     rows.forEach((r,j)=>{
       if(r.direct||r.source&&r.source!=='ai')return;
