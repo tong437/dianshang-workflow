@@ -147,10 +147,17 @@ export function productClues(assets){
 }
 
 // A source may be suitable for local editing while still blocked for upload.
+// An identified single-SKU poster can be a crop source only. Never pass
+// the poster itself to the generator or trust unscreened historical crops.
+function singlePoster(a){
+  const p=a.profile;
+  return a.category==='营销海报'&&a.productId&&p?.spec&&!p.multi&&!p.environment&&
+    p.category==='营销海报'&&p.flags?.every(f=>f==='广告文字');
+}
 export function canCrop(a){
   if(a.kind!=='image'||a.conflict||a.alternate||a.category==='真人展示'||!['owned','licensed','preview'].includes(a.rights))return false;
   const p=a.profile;
-  return canReference(a)||!!(p?.usable&&!p.multi&&!p.environment&&p.category!=='真人展示'&&
+  return canReference(a)||!!singlePoster(a)||!!(p?.usable&&!p.multi&&!p.environment&&p.category!=='真人展示'&&
     p.flags.every(flag=>flag==='广告文字'));
 }
 
@@ -159,7 +166,9 @@ export function validPack(pack,sources){
   if(pack.category!=='单包正面'||pack.conflict||!canReference(pack)||pack.profile?.edgeText)return false;
   const src=sources.find(a=>a.id===pack.parent&&a.kind==='image'&&!a.conflict&&!a.alternate);
   if(!src||!compatible(src,pack))return false;
-  if(canCrop(src))return !!(canReference(src)||pack.profile?.model);
+  if(singlePoster(src)&&pack.screenedDetail===true)return !!(pack.productId===src.productId&&pack.profile?.model&&
+    pack.region?.w>0&&pack.region.h>0&&pack.region.w*pack.region.h<.65);
+  if(canCrop(src)&&!singlePoster(src))return !!(canReference(src)||pack.profile?.model);
   // A previously saved single pack cut from a poster must pass a fresh
   // crop-level inspection. The original itself is never a model input.
   const p=src.profile;

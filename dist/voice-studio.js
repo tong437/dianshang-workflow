@@ -15,6 +15,10 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     '<option value="longanhuan">龙安欢 · 可选情绪</option><option value="longanhuan_v3">龙安欢 V3 · 随文表达</option></select></label>'+
     '<label class="field">语速 <output data-v-speed></output><input type="range" min="80" max="130" step="1" value="100" data-v-rate></label>'+
     '<button type="button" class="button secondary small" data-v-save></button></div>'+
+    '<div class="voice-controls"><button type="button" class="button secondary small" data-v-seeds>读取小悠配音台成品</button>'+
+    '<label class="field" data-v-picker hidden>本机配音<select data-v-take></select></label>'+
+    '<button type="button" class="button secondary small" data-v-import hidden>导入试听</button></div>'+
+    '<small>仅读取本机已完成的录音，不消耗积分。与分镜同稿时按停顿对齐镜头，无法对齐时保留原声整轨。</small>'+
     '<p class="board-meta" data-v-info></p><div data-v-rhythm></div>'+
     '<label class="field">完整口播稿<textarea rows="5" maxlength="600" data-v-script></textarea></label>'+
     '<small>整篇连续合成。换行分为独立段落，最多 8 段。仅重做改动的段落。此处修改只影响配音和成片字幕。</small>'+
@@ -68,6 +72,8 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     q('info').textContent=cloud?(state.cloudVoice?'生成会将口播文字发送至百炼，预计 ¥'+cost.toFixed(3)+' / 次。':'未配置北京地域 DASHSCOPE_API_KEY 和 DASHSCOPE_WORKSPACE_ID。可先用本机试听。'):'本机合成 · 免费 · 字幕按字数估算。';
     q('status').textContent=(confirmed?'已确认 · ':track?'已试听 · ':'')+board.total+' 秒 · '+parts.length+' 段';
     q('generate').disabled=busy||blocked||!parts.length||parts.length>8||cloud&&!state.cloudVoice;
+    q('seeds').disabled=q('take').disabled=busy||blocked;
+    q('import').disabled=busy||blocked||!q('take').value;
     q('direct').disabled=busy||blocked||!state.deepseekConfigured;
     q('direct').title=state.deepseekConfigured?'发送本片分镜和节奏摘要，生成可修改的建议稿':'未配置 DEEPSEEK_API_KEY';
     q('confirm').disabled=blocked||!track?.fit||!q('check').checked||confirmed;
@@ -106,6 +112,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
       q('fit').onclick=()=>{rate.value=suggested;invalidate();note('语速已调整，请重新试听。');};
     }
     note([track.cached?'复用缓存':track.model,track.seconds+' 秒',track.exact?'字级对齐':'字幕时间估算',
+      track.aligned?'已按分镜分配停顿':'',track.match===false?'转写与原稿有差异，请逐句核对':'',
       track.tempo>1?'已调速 '+track.tempo+'×':'',!track.fit?'超出 '+(-gap).toFixed(1)+' 秒，请缩稿或调快语速。':gap>1?'片尾留白 '+gap.toFixed(1)+' 秒，'+(+rate.value>80?'可调慢语速或补充内容。':'已是最低语速，可补充口播。'):'',
       confirmed?'已用于「合成当前版本」。':''].filter(Boolean).join(' · '));
   }
@@ -121,6 +128,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     save(key,draft());
   }
   root.oninput=e=>{
+    if(e.target===q('take')){controls();return;}
     if(e.target===q('check')){
       confirmed=false;controls();changed();save(key,draft());return;
     }
@@ -136,13 +144,29 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
   async function request(action){
     const rev=revision;
     busy=true;controls();note(action==='voice'?'正在合成连续配音…':'正在编排口播…');
+    const importing=action==='seed-import';
+    if(importing||action==='seed-list')note('正在读取本机配音…');
     try{
-      const payload={action,concept,previewToken:token,variant:board.variant,edit:readEdit(),settings:settings()};
+      const payload={action,seedId:importing?q('take').value:undefined,concept,previewToken:token,variant:board.variant,edit:readEdit(),settings:settings()};
       const res=await fetch(uri+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const data=await res.json();
       if(rev!==revision)return;
       if(!res.ok)throw Error(data.error||'配音处理失败');
-      if(action==='voice'){
+      if(action==='seed-list'){
+        q('take').replaceChildren();
+        for(const take of data.takes){
+          const option=new Option(take.seconds+' 秒 · '+take.text.slice(0,38),take.id);
+          option.title=take.text;
+          q('take').append(option);
+        }
+        q('picker').hidden=q('import').hidden=!data.takes.length;
+        note(data.takes.length?'选择录音后导入，配音稿和字幕将使用该录音的原稿。':'小悠配音台还没有本地成品。');
+      }else if(action==='voice'||importing){
+        if(importing){
+          undo=draft();revert.hidden=false;
+          script.value=data.segments.map(s=>s.text).join('');
+          setMoods();
+        }
         track=data;confirmed=false;player();save(key,draft());changed();
       }else{
         undo=draft();revert.hidden=false;
@@ -152,6 +176,8 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     }catch(e){if(rev===revision)note(e.message);}
     finally{busy=false;controls();}
   }
+  q('seeds').onclick=()=>request('seed-list');
+  q('import').onclick=()=>request('seed-import');
   q('generate').onclick=()=>request('voice');
   let undo;
   const revert=document.createElement('button');
@@ -179,6 +205,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
       const nextKey=fingerprint(board);
       if(signature!==nextKey){
         revision++;signature=nextKey;revert.hidden=true;
+        q('take').replaceChildren();q('picker').hidden=q('import').hidden=true;
         key=['studio-voice',taskId,token,concept,board.variant].join(':');
         profile='studio-speaker:'+(board.casting?.person?.id||'default');
         const old=load(key),cached=old?.signature===signature?old:null,defaults=load(profile);

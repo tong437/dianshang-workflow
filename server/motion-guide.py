@@ -69,6 +69,9 @@ def extract(ffmpeg, path, start, seconds):
     print(json.dumps(frames, separators=(',', ':')))
 
 
+SIZE = (540, 960)
+
+
 def draw(pose):
     # All shapes and colours are procedural. No original frame is accessible here.
     im = Image.new('RGB', (864, 1536), '#eef2f6')
@@ -119,12 +122,12 @@ def draw(pose):
         tube(center-[radius*.18,0],center+[radius*.18,0],radius*.09,'#f6fbff')
     for i in range(2):
         arm(i)
-    return im.resize((432,768), Image.Resampling.LANCZOS)
+    return im.resize(SIZE, Image.Resampling.LANCZOS)
 
 
 def render(ffmpeg, path):
     poses = json.load(sys.stdin)
-    args = [ffmpeg,'-nostdin','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s','432x768',
+    args = [ffmpeg,'-nostdin','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s',f'{SIZE[0]}x{SIZE[1]}',
             '-r','16','-i','-','-an','-c:v','libx264','-pix_fmt','yuv420p','-crf','17',
             '-movflags','+faststart',path]
     with subprocess.Popen(args, stdin=subprocess.PIPE) as proc:

@@ -134,8 +134,11 @@ export async function renderVertical(cwd,output,parts,ffmpeg,cues=captionCues(pa
         const begin=Math.max(0,round(cue.from-part.start)),end=round(cue.end-part.start);
         filters.push('[v'+(n-1)+']['+n+":v]overlay=0:1440:enable='gte(t,"+begin+")*lt(t,"+end+")'[v"+n+']');
       }
+      // The concat demuxer copies the first segment's codec parameters.
+      // Normalize full-range product stills and limited-range clips before joining.
+      filters.push('[v'+n+']scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709[normalized]');
       const name='part-'+i+'.mp4';
-      await run(...args,'-filter_complex',filters.join(';'),'-map','[v'+n+']','-an','-frames:v',String(frames),
+      await run(...args,'-filter_complex',filters.join(';'),'-map','[normalized]','-an','-frames:v',String(frames),
         '-pix_fmt','yuv420p','-c:v','libx264','-crf','18','-preset','veryfast','-threads','4',name);
       files.push("file '"+name+"'");
     }

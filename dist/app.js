@@ -3,7 +3,7 @@ import { buyinTarget,detailLink,fetchBuyinDetail,collectBuyinGallery,plaza } fro
 import { analyzeButton, openBreakdown } from './breakdown.js';
 import { ideas, rank, mainWork } from './studio.js';
 import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
-import { mountVideoProduction } from './video-production-page.js';
+import { mountVideoProduction, studioVersions } from './video-production-page.js';
 import { syncWechatProducts, findPoolProduct, addSelected, categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, sameWork, findLocalReferences } from './model.js';
 import { wechatCategories, sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 import { trafficPlans, buildTrafficPlan, buildTrafficActual, suggestedTrafficCommission } from './traffic.js';
@@ -52,7 +52,7 @@ const pages = {
   tasks: { label: '创作项目', icon: 'grid' },
   presenters: { label:'人物库', icon:'people' },
   references: { label: '找爆款', icon: 'film' },
-  briefs: { label: '内容简报', icon: 'file' },
+  briefs: { label: '内容创作', icon: 'file' },
   budget: { label: '投流测算', icon: 'chart' },
   sources: { label: '数据源', icon: 'plug' }
 };
@@ -343,12 +343,13 @@ function render() {
     if (!production.isConnected) return;
     const owner=state.tasks.find(item=>item.id===production.dataset.videoProduction);
     const openLibrary=openLibraryFor===owner.id||linkedTask===owner.id&&new URLSearchParams(location.search).has('library');
+    const reviewStage=linkedTask===owner.id?new URLSearchParams(location.search).get('stage'):null;
     const linkedSetup=linkedTask===owner.id&&new URLSearchParams(location.search).has('setup');
     if(linkedTask===owner.id&&location.search)history.replaceState(null,'',location.pathname+location.hash);
     const openSetup=linkedSetup||openSetupFor===owner.id;
     openSetupFor=undefined;openLibraryFor=undefined;
     return mountVideoProduction(production,owner,{
-      openSetup,openLibrary,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
+      openSetup,openLibrary,reviewStage,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
         const {version}=await buyinBrowserRequest('ping','',4000);
         const [major,minor,patch]=String(version).split('.').map(Number);
         return major>0||minor>2||minor===2&&patch>=5;
@@ -615,28 +616,29 @@ function renderReferences(task) {
       ${reference.metricsSource ? `<p class="muted-text">数据来源 · ${html(reference.metricsSource)}</p>` : ''}
       <div class="reference-bottom">${href(reference.url, '打开原作品')}${analyzeButton(reference,html)}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button primary small" data-action="create-reference" data-id="${html(reference.id)}">采用此视频创作</button><button class="button secondary small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference===main ? '取消主对标' : '设为主对标'}</button></div>
     </article>`).join('')}</div>` : `<section class="panel">${empty('还没有对标素材', '粘贴一条作品链接，记录钩子、演示、节奏或购买理由。', `<button class="button primary" data-action="reference" data-id="${html(task.id)}">添加第一条对标</button>`)}</section>`;
-  return onlinePanel(task) + `<div class="section-line"><span>${items.length} 条已入库 · ${main?'已选主对标':'请选择一条主对标'}</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容简报</button></div>${content}` + renderCandidateIntake(task) + renderDiscovery(task);
+  return onlinePanel(task) + `<div class="section-line"><span>${items.length} 条已入库 · ${main?'已选主对标':'请选择一条主对标'}</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容创作</button></div>${content}` + renderCandidateIntake(task) + renderDiscovery(task);
 }
 
 function briefWorkspace(tasks,task){
-  const product=productOf(task), studio=product.platform==='抖音';
+  const product=productOf(task), studio=['抖音','视频号'].includes(product.platform);
   return `<div class="brief-workspace">
     <header class="brief-heading">
-      <h1>内容简报</h1>
+      <h1>内容创作</h1>
       <div class="brief-picker">${platformBadge(product.platform)}
         <div class="select-wrap"><select id="task-select" data-task-picker aria-label="切换商品任务">${options(tasks.map(t=>[t.id,productOf(t).name]),task.id)}</select>${icon('down',14)}</div>
       </div>
-      <div class="brief-links">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找爆款')}</div>
+      <div class="brief-links">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找爆款')}
+        ${studio?'<button class="button secondary small" data-brief-go="library" aria-pressed="false">'+icon('box',16)+'素材库</button>':''}
+      </div>
     </header>
-    ${studio?`<nav class="brief-nav" aria-label="简报工作区">
-      <button data-brief-go="setup" aria-pressed="true">创作设置</button>
-      <button data-brief-go="script" disabled>脚本与分镜</button>
-      <button data-brief-go="versions">制作版本 <small data-version-count></small></button>
-      <button data-brief-go="library">${icon('box',16)}素材库</button>
-      <button data-brief-go="manual">${icon('file',16)}手动工具</button>
+    ${studio?`<nav class="brief-nav" aria-label="视频创作步骤">
+      <button data-brief-go="setup" aria-pressed="true"><i>1</i>创作设置</button>
+      <button data-brief-go="script" disabled><i>2</i>脚本与分镜</button>
+      <button data-brief-go="produce" disabled><i>3</i>视频制作</button>
+      <button data-brief-go="versions"><i>4</i>成片 <small data-version-count></small></button>
     </nav>
     <div class="production-panel" data-video-production="${html(task.id)}"><p class="panel-note">正在载入创作资料…</p></div>`:''}
-    <div ${studio?'data-brief-view="manual" hidden':''}>${renderBrief(task)}</div>
+    ${studio?'':renderBrief(task)}
   </div>`;
 }
 
@@ -1455,7 +1457,7 @@ function switchPresenterView(page){
     saved.append(...main.childNodes);
     const visit=document.createElement('section');
     visit.dataset.presenterVisit='';
-    visit.innerHTML='<a href="#briefs" class="text-link">← 返回内容简报</a><section data-presenters>正在读取人物库…</section>';
+    visit.innerHTML='<a href="#briefs" class="text-link">← 返回内容创作</a><section data-presenters>正在读取人物库…</section>';
     main.append(saved,visit);
     void mountLibrary(visit.querySelector('[data-presenters]'));
   }else if(page==='briefs'&&library&&main.querySelector('[data-saved-brief]')?.dataset.task===selectedTaskId){
@@ -2317,13 +2319,14 @@ async function refreshBuyin() {
 
 
 async function readProject(task) {
-  if (productOf(task)?.platform !== '抖音') return;
+  if (!['抖音','视频号'].includes(productOf(task)?.platform)) return;
   try {
     const res=await fetch('/api/video-production/'+encodeURIComponent(task.id));
     if(!res.ok) throw new Error();
     const data=await res.json();
-    projects.set(task.id,{assets:data.assets.filter(a=>a.kind!=='voice'), versions:data.versions,
-      ready:data.versions.filter(v=>v.status==='ready').length,referenceId:data.quickDraft?.referenceId});
+    const versions=studioVersions(data.versions);
+    projects.set(task.id,{assets:data.assets.filter(a=>a.kind!=='voice'),versions,
+      featured:data.featured,ready:versions.filter(v=>v.status==='ready').length});
   } catch {projects.set(task.id,{error:true});}
 }
 function routeButton(task,page,label,primary=false){
@@ -2331,12 +2334,12 @@ function routeButton(task,page,label,primary=false){
 }
 function projectPanel(task){
   const product=productOf(task), data=projects.get(task.id), main=mainFor(task);
-  const stats=[['候选',task.referenceCandidates?.length||0],['已入库',state.references.filter(r=>r.taskId===task.id).length],['画面素材',data?.assets?.length??'—'],['可预览',data?.ready??'—']];
+  const stats=[['候选',task.referenceCandidates?.length||0],['已入库',state.references.filter(r=>r.taskId===task.id).length],['画面素材',data?.assets?.length??'—'],data?.featured?['演示成片',1]:['可预览',data?.ready??'—']];
   return `<div class="studio-stats">${stats.map(([k,v])=>`<span><b>${v}</b>${k}</span>`).join('')}</div>
     <p>${main ? '主对标 · '+html(main.title) : '尚未指定主对标'} </p>
     ${data?.error?'<p>制作记录暂时不可用</p>':''}
-    ${data?.versions?.length?`<details><summary>制作历史 · ${data.versions.length} 个版本</summary>${data.versions.map(v=>`<p>${html(new Date(v.createdAt).toLocaleString('zh-CN'))} · ${html(v.variant)}　${v.status==='ready'?href(location.origin+'/api/video-production/'+task.id+'/versions/'+v.id+'/final.mp4','预览视频'):html(v.status)}</p>`).join('')}</details>`:''}
-    <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${routeButton(task,'briefs',data?.ready?'继续制作':'内容简报',!!(data?.ready||main))}</div>`;
+    ${!data?.featured&&data?.versions?.length?`<details><summary>制作历史 · ${data.versions.length} 个版本</summary>${data.versions.map(v=>`<p>${html(new Date(v.createdAt).toLocaleString('zh-CN'))} · ${html(v.kind==='libtv'?'LibTV':'本地预演')}　${v.status==='ready'?href(location.origin+'/api/video-production/'+task.id+'/versions/'+v.id+'/final.mp4','预览视频'):html(v.status)}</p>`).join('')}</details>`:''}
+    <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${routeButton(task,'briefs',data?.featured?'查看制作过程':data?.ready?'继续制作':'开始创作',!!(data?.ready||main))}</div>`;
 }
 function profilePage(task){
   const p=productOf(task), saved=task.profile||{}, info=ideas(p,saved);

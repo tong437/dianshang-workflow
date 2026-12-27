@@ -6,7 +6,7 @@ import {materialGap,chooseBase,usage,productClues,canReference,compatible,planni
 import { galleryPending } from './product-source.js';
 import { styles,materialAdvice } from './video-style.js';
 import { mountScripts } from './script-editor.js';
-import { createVideoPlan, videoSlots, videoBlockers, videoTimeline } from './video-plan.js';
+import {mountReview} from './production-review.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -35,11 +35,13 @@ function scanSummary(state,taskId){
   const base=chooseBase(images);
   images.sort((a,b)=>Number(b===base)-Number(a===base));
   return `<div class="material-report"><strong>同款商品图 · ${images.length} 张</strong> <span>含 ${detailCount} 张图文资料 · 已折叠 ${all.length-images.length} 张近似图</span>
+    <details class="scan-notes"><summary>采集记录与来源</summary>
     ${current?`<p>商品决策页${r.carousel?'读到 '+r.carousel+' 张轮播候选图':'本次未读到轮播图'}， ${r.extraChecked?'规格图 '+r.spec+' 张，图文详情 '+r.description+' 张':'规格和图文详情未核验'}。全部来源共检查 ${r.candidates} 张。新增 ${r.added}，重复 ${r.duplicate}，未通过 ${r.rejected}，失效 ${r.unavailable}。</p>
     <p>${escape([r.extension&&'上次采集使用百应连接 '+r.extension,r.detailError||(r.carousel?'':r.detail),...(r.reasons||[])].filter(Boolean).join(' · '))}</p>`:''}
     ${state.buyinTarget&&(images.length<2||!r.extraChecked)?'<p><button class="button secondary small" data-source-picture data-open-gallery>打开百应并补采图集</button> 详情页加载后自动读取，返回这里查看结果。</p>':''}
     ${state.buyinTarget?`<p><a target="_blank" rel="noopener" href="https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=${encodeURIComponent(state.buyinTarget.productId)}&amp;origin_type=pc_buyin_selection_decision">商品预览页 ↗</a> · ${escape(r.preview?.error||(r.preview?'页面图片 '+(r.preview.gallery+r.preview.description)+' 张，独立规格图 '+r.preview.sku+' 张':'尚未读取，请使用百应连接 0.2.5 及以上'))}</p>`:''}
-    <p>${base?'默认按第一张的外观选图。未识别出颜色和规格时，请核对原图。':'暂无可靠外观基准，请核对商品款式。'}</p>
+    </details>
+    <p>${base?'默认参考第一张图，请核对款式和颜色。':'暂无可靠外观基准，请核对商品款式。'}</p>
     <div class="material-strip">${images.map(a=>`<figure>
       <strong>${a===base?'外观基准 · ':a.previewDetail?'图文资料 · ':''}${escape(a.category||'待分类')}</strong>
       <img src="/api/video-production/${encodeURIComponent(taskId)}/assets/${encodeURIComponent(a.id)}" alt="${escape(a.name)}">
@@ -51,55 +53,85 @@ function scanSummary(state,taskId){
     <p>分类为本地推测。自动取图仅供审片，商用前请核实授权。</p></div>`;
 }
 
-function renderVersions(container, data, base) {
-  const cards=data.versions.map(version => {
-    const folder = `${base}/versions/${encodeURIComponent(version.id)}`;
-    return `<article class="production-version" data-version-id="${escape(version.id)}">
-      <div><div class="brief-between"><b>${version.kind==='libtv'?'竖屏审片 · '+escape(version.seconds||30)+' 秒':'开头 '+escape(version.variant)}</b><span class="muted-text">${labels[version.status]||''} · ${escape(new Date(version.createdAt).toLocaleString('zh-CN'))}</span></div>
-      <strong>${escape(version.title)}</strong>
-      ${version.error ? `<p class="form-error">${escape(version.error)}</p>` : ''}</div>
-      ${version.status === 'ready' ? `<details><summary>打开预览及下载</summary><video controls playsinline preload="none" src="${folder}/final.mp4"></video>
-        <div class="muted-text">版本 ${escape(version.id.slice(0,8))}</div>
-        <div class="production-toolbar"><a href="${folder}/final.mp4?download=1" download>MP4</a>
-        <a href="${folder}/captions.srt" download="captions-${version.variant}.srt">字幕 SRT</a>
-        <a href="${folder}/manifest.json" download="version-${version.variant}.json">分镜与依据</a></div></details>` : ''}
-    </article>`;
-  });
-  // Keep an open player intact while the other variant finishes rendering.
-  if(container.querySelector('[data-version-id]')){
-    const rows=container.querySelectorAll('[data-version-id]');
-    if(rows.length===cards.length && [...rows].every((row,i)=>row.dataset.versionId===data.versions[i].id)){
-      rows.forEach((row,i)=>{if(!row.querySelector('video')) row.outerHTML=cards[i];});
-      return;
-    }
-  }
-  const [first,second]=data.versions;
-  const recent=second && (first.draftId?first.draftId===second.draftId:first.createdAt===second.createdAt) && first.variant!==second.variant ? 2:1;
-  container.innerHTML=cards.length ? `<div class="version-pair">${cards.slice(0,recent).join('')}</div>
-    ${cards.length>recent?`<details class="version-history"><summary>更早的版本（${cards.length-recent}）</summary>
-      <div class="version-pair">${cards.slice(recent).join('')}</div></details>`:''}` : `<div class="brief-empty">还没有制作版本。${data.storyboard?'在分镜中合成文字预演或视频。':'生成脚本后即可合成文字预演。'}
-    <button class="button secondary" data-brief-go="${data.storyboard?'script':'setup'}">${data.storyboard?'查看分镜':'去创作'}</button></div>`;
+// The old editor stored two local renders for each draft. Leave those
+// files available by ID without mixing them into current production results.
+export function studioVersions(versions){
+  return versions.filter(v=>v.kind==='libtv'||v.kind==='quick-draft'&&v.singleOpening===true);
+}
+export function studioStoryboard(draft){
+  return draft?.concepts?.length===1&&draft.concepts[0].plan?.item&&
+    ['smart','director'].includes(draft.input?.route)&&[30,35,40].includes(draft.input.seconds)?draft:null;
 }
 
-function optionsFor(assets, id, voice) {
-  const relevant = assets.filter(asset => voice ? asset.kind === 'voice' : asset.kind !== 'voice');
-  return '<option value="">未绑定</option>' + relevant.map(asset =>
-    `<option value="${escape(asset.id)}" ${id === asset.id ? 'selected' : ''}>${escape(asset.name)}${asset.duration ? ' · ' + asset.duration.toFixed(1) + ' 秒' : ''}</option>`).join('');
+function renderVersions(container, versions, storyboard, base) {
+  if(!versions.length){
+    container.innerHTML=`<div class="brief-empty">还没有成片。${storyboard?'可先在视频制作中预演脚本。':'先生成脚本与分镜，即可制作预演。'}
+      <button class="button secondary" data-brief-go="${storyboard?'produce':'setup'}">${storyboard?'去制作':'去创作'}</button></div>`;
+    return;
+  }
+  if(!container.querySelector('[data-version-list]')){
+    container.innerHTML='<div class="version-browser"><div data-version-list role="group" aria-label="切换版本"></div><section data-review aria-label="预览与下载"></section></div>';
+  }
+  const list=container.querySelector('[data-version-list]');
+  const review=container.querySelector('[data-review]');
+  const title=v=>v.title||(v.kind==='libtv'?'竖屏审片':'本地预演');
+  const date=v=>new Date(v.createdAt).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const meta=v=>[v.kind==='libtv'?'LibTV':'本地',v.seconds&&v.seconds+' 秒',date(v)].filter(Boolean).join(' · ');
+  function select(v){
+    for(const btn of list.children)btn.setAttribute('aria-pressed',String(btn.dataset.versionId===v.id));
+    // A sibling render finishing should not disturb playback.
+    if(review.dataset.id===v.id&&review.dataset.status===v.status&&v.status==='ready')return;
+    review.querySelector('video')?.pause();
+    review.dataset.id=v.id;
+    review.dataset.status=v.status;
+    const folder=base+'/versions/'+encodeURIComponent(v.id);
+    review.innerHTML=`${v.status==='ready'?'<video controls playsinline preload="'+(container.closest('[hidden]')?'none':'metadata')+'" src="'+folder+'/final.mp4"></video>':''}
+      <div class="review-info"><h3>${escape(title(v))}</h3><p>${escape(meta(v))}</p>
+      ${v.status==='ready'?`<div class="review-links"><a class="button primary" href="${folder}/final.mp4?download=1" download>下载 MP4</a>
+        <a href="${folder}/captions.srt" download="captions-${escape(v.variant)}.srt">字幕 SRT</a>
+        <a href="${folder}/manifest.json" download="version-${escape(v.variant)}.json">分镜与依据</a></div>`:
+        '<p role="status">'+escape(labels[v.status]||v.status)+'</p>'}
+      ${v.error?'<p class="form-error">'+escape(v.error)+'</p>':''}</div>`;
+    const player=review.querySelector('video');
+    if(player)player.onerror=()=>{
+      if(player.isConnected)player.replaceWith('视频暂时无法播放，请检查本机文件或切换版本。');
+    };
+  }
+  const keep=list.firstElementChild?.dataset.versionId===versions[0].id;
+  if(!keep||list.children.length!==versions.length||versions.some((v,i)=>list.children[i]?.dataset.versionId!==v.id)){
+    list.replaceChildren(...versions.map(v=>{
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.dataset.versionId=v.id;
+      return btn;
+    }));
+    if(!keep)list.scrollTop=0;
+  }
+  versions.forEach((v,i)=>{
+    const btn=list.children[i];
+    const row=`<strong>${escape(title(v))}</strong><span>${escape(meta(v))}<small>${escape(labels[v.status])}</small></span>`;
+    if(btn.innerHTML!==row)btn.innerHTML=row;
+    btn.dataset.status=v.status;
+    btn.onclick=()=>{
+      select(v);
+      if(matchMedia('(max-width:780px)').matches)review.scrollIntoView({block:'nearest'});
+    };
+  });
+  select((keep&&versions.find(v=>v.id===review.dataset.id))||versions[0]);
 }
 
 function quickEditor(state, draft, task, productLabel,people) {
   const pictures = planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
   const conflicts = state.assets.filter(a=>a.conflict);
-  const recent = state.quickDraft?.motion==='seedance'?null:state.quickDraft;
   const choices = state.referenceChoices || [];
   const selected = choices.filter(item => item.selected);
-  const refId = task.mainId ?? draft?.input.referenceId ?? (selected.length === 1 ? selected[0].id : recent?.referenceId || '');
+  const refId = task.mainId ?? draft?.input.referenceId ?? (selected.length === 1 ? selected[0].id : '');
   const same=!!draft&&draft.input.referenceId===refId;
-  const facts = draft?.facts ?? recent?.facts ?? task.profile?.facts ?? [];
+  const facts = draft?.facts ?? task.profile?.facts ?? [];
   const clues=productClues(state.assets);
   return `<form data-brief-view="setup" class="brief-setup" data-quick-draft>
     <section class="panel brief-card brief-direction">
-      <h2>这条视频怎么拍</h2>
+      <div class="brief-between"><h2>创作方向</h2>${draft?'<button type="button" class="text-link" data-brief-go="script">继续编辑 →</button>':''}</div>
       <div class="field">
         <div class="brief-between"><label for="brief-ref">主对标 <span class="muted-text">可选 · 已入库 ${choices.length} 条</span></label><span class="brief-ref-tools" data-reference-tools></span></div>
         <select id="brief-ref" name="referenceId">
@@ -116,8 +148,8 @@ function quickEditor(state, draft, task, productLabel,people) {
       </div>
       <details class="brief-supplement route-settings"><summary>编排方式 <span data-route-label></span></summary>
         <div class="brief-between"><strong>创作路线</strong><button type="button" class="text-link" data-route-auto hidden>恢复推荐</button></div>
-        <input type="hidden" name="route" value="${escape(same?draft.input.route||'':'')}">
-        <div class="creation-options">${Object.entries(routes).map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
+        <input type="hidden" name="route" value="${escape(same&&draft.input.route!=='quick'?draft.input.route||'':'')}">
+        <div class="creation-options">${Object.entries(routes).filter(([k])=>k!=='quick').map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
         <p data-route-note></p>
       </details>
       <div class="brief-pair">
@@ -125,22 +157,39 @@ function quickEditor(state, draft, task, productLabel,people) {
         <label class="field">目标时长<select name="seconds">${[30,35,40].map(n=>`<option value="${n}" ${([30,35,40].includes(draft?.input.seconds)?draft.input.seconds:35)===n?'selected':''}>${n} 秒</option>`).join('')}</select></label>
       </div>
       <label class="field">创意要求<textarea rows="2" name="focus" maxlength="160" placeholder="例如，像朋友分享试戴感受。跟拍时优先沿用原口播，只在需要时补一句过渡。">${escape(draft?.input.focus)}</textarea></label>
-      <div class="brief-generate">
-        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
-        <button class="button primary" data-start-production>${draft?'重新生成方案':'生成创作方案'}</button>
+      <div data-match-option hidden>
+        <label class="reference-reviewed"><input type="checkbox" name="sameProduct" ${same&&draft.input.sameProduct===false?'':'checked'}>按同款沿用对标介绍</label>
+        <p class="muted-text">保留原片提到的手感、材质和日常感受。配色有变化时略去具体颜色。不同款只借拍法时可取消。</p>
       </div>
+      <div class="brief-ai">
+        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
       <div data-vision-option hidden>
         <label class="reference-reviewed"><input type="checkbox" name="useVision" autocomplete="off">让 DeepSeek 看主对标关键帧并选择片段</label>
-        <p class="muted-text">勾选即确认有权发送本次主对标的关键帧（可能含真人）、转写、字幕、画面文字和编导笔记。每段最多 3 帧，单次请求。口播优先沿用原句，缺失镜头用本地拆解补齐。按用量计费。不会向 LibTV 自动提交原片或关键帧。</p>
+        <p class="muted-text">勾选即确认有权发送本次主对标的关键帧（可能含真人）、转写、字幕、画面文字和编导笔记。每段最多 3 帧。选段后仅对缺失镜头分批补看，最多 4 次视觉请求。会同时选中下方的整条口播，可单独取消。按用量计费。不会向 LibTV 自动提交原片或关键帧。</p>
+      </div>
+      <details data-vision-products hidden>
+        <summary>让 DeepSeek 同时看商品图并逐镜配图（可选）</summary>
+        <p class="muted-text">勾选即确认有权随本次视觉请求发送所选图片，最多 8 张。优先选全貌、局部及动作前后图。海报只用于理解，补看时会再次携带所选图。</p>
+        <div class="guide-options">${planningAssets(state.assets,state.libtvMedia).filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&!['真人展示','场景末帧'].includes(a.category)).map(a=>`<label><input type="checkbox" name="visionProduct" autocomplete="off" value="${escape(a.id)}"><img width="76" height="84" style="object-fit:contain" src="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(a.id)}" alt="${escape(a.name)}">${escape(a.category)}${canReference(a)?'':' · 仅分析'}</label>`).join('')}</div>
+      </details>
+      <div data-narration-option hidden>
+        <label class="reference-reviewed"><input type="checkbox" name="useNarration" autocomplete="off">让 DeepSeek 编排整条口播</label>
+        <p class="muted-text">优先保留自然原话，按本款资料纠错和衔接。勾选即确认可发送当前主对标全部可用转写或逐字稿、字幕、视觉分析、分镜、本款资料及差异。按用量计费，1 次文本请求，校验不通过时最多再修正 1 次。</p>
+        <label class="field" data-narration-details hidden>对标与本款的差异（选填）<textarea rows="2" name="narrationDifferences" maxlength="200" placeholder="例如，对标有侧灯和红灯，本款未确认，请略过。已核实的卖点填在商品资料里。">${escape(draft?.input.narrationDifferences)}</textarea></label>
       </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
-        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。普通文本模式不发送对标原文和图片。视觉模式会额外发送上方列出的资料。两种模式都不附上人物库照片、原视频、原声音频或作品链接。</p></details>
+        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。未勾选视觉和整条口播时不发送对标原文和图片。勾选后会额外发送上方列出的相应资料。均不附上人物库照片、原视频、原声音频或作品链接。</p></details>
       <p class="muted-text" data-local-note hidden>跟拍优先沿用主对标口播，缺少可用原句时才补写。</p>
-      ${draft?'<p class="script-note">重新生成会替换当前方案，请先导出要保留的修改。</p>':''}
+      </div>
+      <div class="brief-generate">
+        <div>${draft?'<p class="script-note">重新生成会替换当前分镜，已有成片保留。</p>':''}</div>
+        <button class="button primary" data-start-production>生成分镜</button>
+      </div>
       <p data-writing role="status"></p>
     </section>
-    <aside class="panel brief-card brief-inputs">
-      ${pickerHtml(same?draft:null,people)}
+    <aside class="brief-aside">
+      <section class="panel brief-card brief-inputs">
+      <h2>商品与素材</h2>
       <div class="guide-product" data-product-base></div>
       <div data-borrow-settings hidden>
         <label class="reference-reviewed"><input type="checkbox" name="borrowSide" ${draft?.input.borrowSide===false?'':'checked'}>借用主对标补充画面</label>
@@ -153,7 +202,7 @@ function quickEditor(state, draft, task, productLabel,people) {
       <p data-material-advice class="style-advice"></p>
       </details>
       <details class="brief-supplement" data-facts>
-        <summary>商品资料 <span data-fact-count></span></summary>
+        <summary>已核实卖点 <span data-fact-count></span></summary>
         <p>仅作备选。以本商品为准，只在能回答观众疑问时引用一条。</p>
         ${clues.length?`<p>图片识别结果待核对，可能来自不同款式。请先查看原图。</p>
         ${clues.map((c,i)=>`<div class="brief-between"><a target="_blank" rel="noopener" title="${escape(c.line)}" href="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(c.id)}">${escape(c.text)} · 原图 ↗</a><button type="button" class="text-link" data-clue="${i}">已核对，备选</button></div>`).join('')}`:''}
@@ -166,61 +215,32 @@ function quickEditor(state, draft, task, productLabel,people) {
         <label class="field">字幕或逐字稿<textarea name="referenceTranscript" rows="5" maxlength="8000" placeholder="支持 SRT、VTT 或纯文本">${escape(refId && refId===draft?.input.referenceId ? draft.input.referenceTranscript : '')}</textarea></label>
       </details>
       <div class="brief-media">
-        <div class="brief-between"><strong>指定素材 <small>选填</small></strong><button type="button" class="text-link" data-brief-go="library">管理素材</button></div>
+        <strong>指定素材 <small>选填</small></strong>
         ${pictures.length ? `<select name="assetId" aria-label="画面素材"><option value="">自动分配 · ${pictures.length} 份可用</option>
           ${pictures.map(a=>`<option value="${escape(a.id)}" ${draft?.input.assetId===a.id?'selected':''}>${escape(a.name)}</option>`).join('')}</select>` : '<p>可以先写脚本、听配音，之后再补图或视频。</p>'}
         ${conflicts.length?`<details class="brief-conflict"><summary>${conflicts.length} 张图片疑似不符，已排除</summary>${conflicts.map(a=>`<p>${escape(a.name)} · ${escape(a.conflict)}</p>`).join('')}</details>`:''}
       </div>
+      </section>
+      <section class="panel brief-card">${pickerHtml(same?draft:null,people)}</section>
     </aside>
   </form>
   <section class="panel brief-card" data-brief-view="script" data-script-editor hidden></section>
   <section class="panel brief-card" data-brief-view="versions" hidden>
-    <h2>制作版本</h2>
+    <h2>成片与预演</h2>
     <div data-production-versions></div>
-    ${recent ? `<details class="production-shot"><summary>修改最近一次合成的开头</summary>
-      <form data-quick-revise class="production-fields">
-        <label class="field">要改的版本<select name="variant"><option value="A">开头 A</option><option value="B">开头 B</option></select></label>
-        <label class="field">开头口播<input name="opening" required maxlength="18" value="${escape(recent.openingA)}"></label>
-        <button class="button secondary small" data-start-production>重做所选开头</button>
-      </form>
-      <p class="muted-text">保留原版本，沿用同一段正文和收尾。</p></details>` : ''}
   </section>`;
 }
 
-function fields(plan, assets) {
-  return videoSlots.map(slot => {
-    const shot = plan.shots[slot.key];
-    const field = (key, caption, max) => `<label class="field">${caption}<textarea name="${slot.key}.${key}" rows="2" maxlength="${max}">${escape(shot[key])}</textarea></label>`;
-    return `<details ${slot.key === 'hookA' ? 'open' : ''} class="production-shot"><summary>${slot.label} · ${slot.start}–${slot.start + slot.duration} 秒</summary>
-      <div class="production-fields">
-        ${field('visual', '画面计划', 350)}${field('narration', '口播稿', 180)}${field('caption', '成片字幕', 120)}
-        ${field('evidence', '依据或实拍核对项', 350)}
-        <label class="field">绑定画面<select name="${slot.key}.pictureId">${optionsFor(assets, shot.pictureId, false)}</select></label>
-        <label class="field">绑定口播录音<select name="${slot.key}.voiceId">${optionsFor(assets, shot.voiceId, true)}</select></label>
-        <label class="reference-reviewed"><input name="${slot.key}.confirmed" type="checkbox" ${shot.confirmed ? 'checked' : ''}> 本镜头的商品事实与实拍已核对</label>
-      </div></details>`;
-  }).join('');
-}
-
-function readPlan(form) {
-  const data = new FormData(form);
-  const keys = ['visual', 'narration', 'caption', 'evidence', 'pictureId', 'voiceId'];
-  return { title: data.get('title').trim(), shots: Object.fromEntries(videoSlots.map(({ key }) => [key, {
-    ...Object.fromEntries(keys.map(name => [name, data.get(key + '.' + name).trim()])),
-    confirmed: data.has(key + '.confirmed')
-  }])) };
-}
-
-export async function mountVideoProduction(panel, task, {openSetup=false,openLibrary=false,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
+export async function mountVideoProduction(panel, task, {openSetup=false,openLibrary=false,reviewStage,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
   if (!panel || !task) return;
   const base = '/api/video-production/' + encodeURIComponent(task.id);
   let state;
   try { state = await request(base); }
   catch (error) {
-    panel.textContent=error.message+' 仍可在下方编辑手写简报。';
+    panel.textContent=error.message+' 请刷新后重试。';
     const shell=panel.closest('.brief-workspace');
     shell.querySelector('.brief-nav').hidden=true;
-    shell.querySelector('[data-brief-view="manual"]').hidden=false;
+    shell.querySelector('.brief-links [data-brief-go="library"]').hidden=true;
     return;
   }
   if (!panel.isConnected) return;
@@ -250,6 +270,21 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       }catch{}
     }catch(e){sourceError=e.message;}
   }
+  if(state.featured&&!openSetup&&!openLibrary){
+    const version=state.versions.find(v=>v.id===state.featured&&v.status==='ready');
+    if(version){
+      try{
+        const url=base+'/versions/'+encodeURIComponent(version.id);
+        const record=await request(url+'/review.json');
+        if(!panel.isConnected)return;
+        if(record.id!==version.id)throw Error('成片版本不一致');
+        const edit=library=>mountVideoProduction(panel,task,{openLibrary:library,openSetup:!library,
+          readBuyin,readPreview,hasDetailSources,sourceLink,productLabel,referenceTools});
+        mountReview(panel,record,url,edit,reviewStage);
+        return;
+      }catch(error){panel.textContent='制作记录读取失败，请刷新。'+error.message;return;}
+    }
+  }
   let people=[];
   try{people=await request('/api/presenters');}
   catch{panel.textContent='人物库读取失败，请刷新后再试。';return;}
@@ -271,32 +306,42 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
   };
   window.addEventListener('focus',focusListener);
   panel.addEventListener('presenters-return',focusListener);
-  let storyboard=state.storyboard;
+  let storyboard=studioStoryboard(state.storyboard);
   const workspace=panel.closest('.brief-workspace');
   const nav=workspace.querySelector('.brief-nav');
   let view='setup', returnView='setup';
   function show(next, scroll=false){
     if(pendingGallery&&scroll){
       pendingGallery=false;
-      body(readPlan(panel.querySelector('[data-production-plan]')),next);
+      body(next);return;
     }
+    if((next==='script'||next==='produce')&&!storyboard)next='setup';
     if(next==='library'){
       if(view!=='library') returnView=view;
       const back=panel.querySelector('[data-library-back]');
       back.dataset.briefGo=returnView;
-      back.textContent='返回'+({setup:'创作设置',script:'脚本与分镜',versions:'制作版本',manual:'手动工具'})[returnView];
+      back.textContent='返回'+({setup:'创作设置',script:'脚本与分镜',produce:'视频制作',versions:'成片'})[returnView];
     }
     view=next;
+    workspace.dataset.stage=view;
+    workspace.querySelector('.brief-links [data-brief-go="library"]').setAttribute('aria-pressed',String(view==='library'));
     for(const section of workspace.querySelectorAll('[data-brief-view]')){
-      section.hidden=section.dataset.briefView!==view;
+      // Editing and production share one mounted draft. Switching steps must
+      // preserve unsaved text, voice selection, segment and preflight state.
+      section.hidden=section.dataset.briefView!==(view==='produce'?'script':view);
       if(section.hidden) section.querySelectorAll('video').forEach(v=>v.pause());
+    }
+    if(view!=='produce')panel.querySelectorAll('[data-production-tools] :is(video,audio)').forEach(el=>el.pause());
+    if(view==='versions'){
+      const player=panel.querySelector('[data-review] video');
+      if(player&&player.preload==='none'){player.preload='metadata';player.load();}
     }
     for(const btn of nav.querySelectorAll('button')){
       btn.setAttribute('aria-pressed',String(btn.dataset.briefGo===view));
     }
     if(scroll){
       say('');
-      if(nav.getBoundingClientRect().top<0) workspace.scrollIntoView({block:'start'});
+      if(nav.getBoundingClientRect().top<55) workspace.scrollIntoView({block:'start'});
     }
   }
   workspace.addEventListener('click',event=>{
@@ -342,6 +387,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     }
     fields.referenceId.onchange=()=>{
       panel.dispatchEvent(new CustomEvent('main-reference',{bubbles:true,detail:{task,id:fields.referenceId.value}}));
+      fields.sameProduct.checked=true;fields.narrationDifferences.value='';
+      for(const box of form.querySelectorAll('[name=visionProduct]'))box.checked=false;
       fields.referenceTranscript.value='';fields.route.value='';fields.videoStyle.value='';
       updateRef();
       panel.querySelector('[data-script-editor]')?.refresh?.();
@@ -361,46 +408,37 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     form.querySelector('[data-facts]').oninput=updateFacts;
     updateFacts();updateRef();
   }
-  const body = (draft = state.plan, next=view) => {
+  const body = (next=view) => {
     pendingGallery=false;
     // Uploading a file or rendering must not reset unsubmitted creative settings.
     const previous=panel.querySelector('[data-quick-draft]');
-    const settings=previous ? [...previous.elements].filter(el=>el.name).map(el=>[el.name,el.value,el.checked]) : [];
-    const manualOpen=panel.querySelector('.production-advanced')?.open;
-    panel.innerHTML=`<p data-production-status role="status"></p>
+    // Clear per-request upload consent on remount. Do not assign a value to
+    // the group of vision product checkboxes (it may now contain new assets).
+    const settings=previous ? [...previous.elements].filter(el=>el.name&&!['visionProduct','useVision','useNarration'].includes(el.name))
+      .map(el=>[el.name,el.value,el.checked]) : [];
+    panel.innerHTML=`${state.featured?`<a class="text-link" href="?task=${encodeURIComponent(task.id)}#briefs">← 返回成片演示</a>`:''}
+      <p data-production-status role="status"></p>
       ${sourceError?`<p class="script-note">百应详情取图未完成，仍保留其他来源 · ${escape(sourceError)} <button class="button secondary small" data-source-picture ${galleryPending(sourceError)?'data-open-gallery':''}>${galleryPending(sourceError)?'打开百应并补采图集':'重试'}</button></p>`:''}
       ${quickEditor(state,storyboard,task,productLabel,people)}
       <section class="panel brief-card" data-brief-view="library" hidden>
         <div class="brief-between"><h2>任务素材库</h2>${state.canSource?'<button class="button secondary small" data-source-picture>重新查找同款图</button>':''}</div>
-        ${sourceLink}${scanSummary(state,task.id)}
-        <p class="muted-text">添加自有或已授权的素材，单个文件不超过 80 MB。</p>
+        <details class="asset-upload" ${state.assets.length?'':'open'}><summary>添加本地素材</summary>
+        <p class="muted-text">仅添加自有或已授权的素材，单个文件不超过 80 MB。</p>
         <form data-production-upload class="production-fields">
           <label class="field">素材类型<select name="kind"><option value="image">照片</option><option value="video">视频</option><option value="voice">口播录音</option></select></label>
           <label class="field">本地文件<input name="file" type="file" required accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp,.wav,.mp3,.m4a,.aac"></label>
           <label class="field">素材权利<select name="rights" required><option value="">选择来源</option><option value="owned">我方自拍或录制</option><option value="licensed">已获得本次商用授权</option></select></label>
           <label class="field">来源说明<input name="source" maxlength="280" placeholder="有授权时，写可回查的来源"></label>
           <div class="production-toolbar"><button class="button secondary small">保存素材到任务</button></div>
-        </form>
+        </form></details>
+        ${sourceLink}${scanSummary(state,task.id)}
+        <details class="asset-list" ${state.assets.some(a=>a.kind!=='image'||a.conflict)?'open':''}><summary>管理全部文件与授权（${state.assets.length}）</summary>
         <ul class="production-assets">${state.assets.map(asset => `<li><a href="${base}/assets/${asset.id}" target="_blank" rel="noopener noreferrer">${escape(asset.name)}</a>
           <span class="muted-text"> · ${escape(asset.category||kinds[asset.kind])} · ${asset.rights==='preview'?'自动取图，仅供审片':asset.rights === 'owned' ? '自有' : '商用授权'}${asset.source ? ' · ' + escape(asset.source) : ''}</span>
           ${asset.conflict?`<span class="script-note">${escape(asset.conflict)}</span>`:''}
-          <button type="button" class="button subtle small" data-remove-asset="${asset.id}">移除</button></li>`).join('')}</ul>
+          <button type="button" class="button subtle small" data-remove-asset="${asset.id}">移除</button></li>`).join('')}</ul></details>
         <button type="button" class="button secondary small" data-library-back data-brief-go="setup">返回创作设置</button>
       </section>
-      <details class="production-advanced panel brief-card" data-brief-view="manual" hidden ${manualOpen?'open':''}>
-      <summary>手动配音与合成 · 15 秒固定分镜</summary>
-      <form data-production-plan>
-        <label class="field">制作标题<input name="title" maxlength="120" value="${escape(draft.title)}"></label>
-        ${fields(draft,state.assets.filter(a=>a.rights!=='preview'))}
-        <div class="production-toolbar">
-          <button class="button primary" value="save">保存制作准备</button>
-          <button type="button" class="button secondary" data-pull-brief>从已保存简报补空白</button>
-          <button class="button secondary" value="A" data-render-video>渲染 A</button>
-          <button class="button secondary" value="B" data-render-video>渲染 B</button>
-          <button class="button secondary" value="both" data-render-video>渲染 A/B</button>
-        </div>
-      </form>
-      <div data-production-gaps class="production-gaps"></div></details>
     `;
     const setup=panel.querySelector('[data-quick-draft]');
     for(const [name,value,checked] of settings){
@@ -412,30 +450,11 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     wireSettings(setup);
     mountScripts(panel,storyboard,state,task);
     panel.querySelector('[data-quick-draft]').addEventListener('change',()=>panel.querySelector('[data-script-editor]')?.refresh?.());
-    const scriptButton=nav.querySelector('[data-brief-go="script"]');
-    scriptButton.disabled=!storyboard;
-    scriptButton.title=storyboard?'':'请先生成创作方案';
-    show(next==='script'&&!storyboard?'setup':next);
-    const revise = panel.querySelector('[data-quick-revise]');
-    revise?.elements.namedItem('variant').addEventListener('change', event => {
-      revise.elements.namedItem('opening').value = event.target.value === 'B' ? state.quickDraft.openingB : state.quickDraft.openingA;
-    });
-    const planForm = panel.querySelector('[data-production-plan]');
-    function showGaps() {
-      const gaps = videoBlockers(readPlan(planForm),state.assets.filter(a=>a.rights!=='preview'));
-      panel.querySelector('[data-production-gaps]').innerHTML = gaps.length
-        ? `<details><summary>A/B 还有 ${gaps.length} 项待准备</summary><ul>${gaps.map(item => `<li>${escape(item)}</li>`).join('')}</ul></details>`
-        : '<p class="muted-text">A/B 制作素材已备齐，可以渲染。</p>';
+    for(const button of nav.querySelectorAll('[data-brief-go="script"],[data-brief-go="produce"]')){
+      button.disabled=!storyboard;
+      button.title=storyboard?'':'请先在创作设置中生成分镜';
     }
-    planForm.addEventListener('change', event => {
-      if (!event.target.name?.endsWith('.confirmed')) {
-        const anchor = event.target.name?.split('.')[0];
-        const check = planForm.elements.namedItem(anchor + '.confirmed');
-        if (check) check.checked = false;
-      }
-      showGaps();
-    });
-    showGaps();
+    show(next);
     refreshVersions();
   };
   function say(message) {
@@ -444,10 +463,11 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
   }
   function refreshVersions() {
     const block = panel.querySelector('[data-production-versions]');
-    nav.querySelector('[data-version-count]').textContent=state.versions.length||'';
-    if (block) renderVersions(block, state, base);
+    const versions=studioVersions(state.versions);
+    nav.querySelector('[data-version-count]').textContent=versions.length||'';
+    if(block)renderVersions(block,versions,storyboard,base);
     if(block) panel.querySelector('[data-script-editor]')?.refresh?.(state.busy);
-    for (const button of panel.querySelectorAll('[data-render-video], [data-start-production]')) button.disabled = state.busy;
+    for (const button of panel.querySelectorAll('[data-start-production]')) button.disabled = state.busy;
   }
   let timer;
   function poll() {
@@ -471,18 +491,15 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
   panel.addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.target;
-    const draft = readPlan(panel.querySelector('[data-production-plan]'));
     const button = event.submitter;
     if (button) button.disabled = true;
     try {
-      if (form.matches('[data-quick-draft], [data-quick-revise], [data-storyboard-confirm]')) {
+      if (form.matches('[data-quick-draft], [data-storyboard-confirm]')) {
         const data = new FormData(form);
         let payload;
-        if (form.matches('[data-quick-revise]')) {
-          payload = { draftId: state.quickDraft.id, variant: data.get('variant'), opening: data.get('opening') };
-        } else if (form.matches('[data-storyboard-confirm]')) {
+        if (form.matches('[data-storyboard-confirm]')) {
           if (!storyboard) throw new Error('请重新生成分镜。');
-          payload = {...form.payload(),textOnly:button?.value==='text'};
+          payload = {...form.payload(),singleOpening:true,textOnly:button?.value==='text'};
           if(!payload.textOnly&&payload.motion==='seedance'){
             const count=payload.order.length-1;
             if(!confirm('将向火山方舟发送 '+count+' 个共用镜头的拍摄建议和口播，生成视频可能产生费用。不会发送商品图或参考视频。确认生成？')){
@@ -499,27 +516,39 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
             throw new Error('商品卖点和依据需一起填写，未知则都留空。');
           }
           const assetId=data.get('assetId')||'';
-          const input = { ...form.routeSettings(),assetId, facts, seconds:Number(data.get('seconds')),focus:data.get('focus')||'', productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
+          const input = { ...form.routeSettings(),singlePlan:true,assetId, facts, seconds:Number(data.get('seconds')),focus:data.get('focus')||'', productLabel: data.get('productLabel'), referenceId: data.get('referenceId'), referenceTranscript: data.get('referenceId') ? String(data.get('referenceTranscript') || '').trim() : '', useDeepSeek: data.has('useDeepSeek') };
           if(data.has('useVision')&&input.useDeepSeek){
+            input.visionProductIds=data.getAll('visionProduct');
+            if(input.visionProductIds.length>8)throw Error('本次视觉分析最多选择 8 张商品图。');
             input.useVision=true;
+            for(const box of form.querySelectorAll('[name=visionProduct]'))box.checked=false;
+            input.completeVision=true;
             input.visionReferenceId=input.referenceId;
             form.elements.useVision.checked=false;
+            form.paintRoute();
+          }
+          if(data.has('useNarration')&&input.useDeepSeek){
+            input.useNarration=true;
+            input.narrationReferenceId=input.referenceId;
+            input.narrationDifferences=String(data.get('narrationDifferences')||'').trim();
+            form.elements.useNarration.checked=false;
+            form.paintRoute();
           }
           input.materials=form.readMaterials?.();
           input.borrowSide=form.elements.borrowSide.checked;
           const info=form.querySelector('[data-writing]');
           form.querySelector('[data-start-production]').textContent='正在生成…';
-          info.textContent=input.useVision?'正在补抽关键帧，由 DeepSeek 看图选段、核对动作并编写拍摄指令…':input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
+          info.textContent=input.useNarration?(input.useVision?'正在看图选段，再按完整语境编排并核对口播…':'正在根据对标原话和分镜编排整条口播…'):input.useVision?'正在补抽关键帧，由 DeepSeek 看图选段、核对动作并编写拍摄指令…':input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
           storyboard=await request(base+'/storyboard','POST',input);
           state = await request(base);
-          body(draft,'script');
+          body('script');
           workspace.scrollIntoView({block:'start'});
           return;
         }
         await request(base + '/drafts', 'POST', payload);
         state = await request(base);
-        storyboard = state.storyboard;
-        body(draft,'versions');
+        storyboard = studioStoryboard(state.storyboard);
+        body('versions');
         workspace.scrollIntoView({block:'start'});
         poll();
       } else if (form.matches('[data-production-upload]')) {
@@ -530,21 +559,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
         say('正在检查并保存素材…');
         await request(base + '/assets?' + params, 'POST', file, 'application/octet-stream');
         state = await request(base);
-        body(draft);
+        body();
         say('已保存到当前任务，可在分镜中绑定。');
-      } else {
-        const selection = button?.value || 'save';
-        const blockers = selection === 'save' ? [] : videoBlockers(draft,state.assets.filter(a=>a.rights!=='preview'), selection === 'both' ? ['A', 'B'] : [selection]);
-        if (blockers.length) throw new Error(blockers.join(' '));
-        state.plan = await request(base, 'PUT', draft);
-        if (selection === 'save') say('制作准备已保存。');
-        else {
-          await request(base + '/renders', 'POST', { selection });
-          state = await request(base);
-          refreshVersions();
-          show('versions',true);
-          poll();
-        }
       }
     } catch (error) {
       say(error.message);
@@ -553,7 +569,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       if(hint) {hint.closest('details')?.setAttribute('open','');hint.textContent=error.message;say('');hint.scrollIntoView({block:'nearest'});}
       panel.querySelector('[data-script-editor]')?.refresh?.();
     }
-    finally { if (button?.isConnected && !button.hasAttribute('data-submit-script')) button.disabled = button.matches('[data-render-video], [data-start-production]') && state.busy; }
+    finally { if (button?.isConnected && !button.hasAttribute('data-submit-script')) button.disabled = button.matches('[data-start-production]') && state.busy; }
   });
   panel.addEventListener('click', async event => {
     const button = event.target.closest('button');
@@ -563,42 +579,21 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       const foreground=button.hasAttribute('data-open-gallery');
       say(foreground?'正在打开百应决策页，读取后可返回工作台。':'正在筛选商品图集…');
       await loadPicture(foreground);
-      body(readPlan(panel.querySelector('[data-production-plan]')));
+      body();
       return;
     }
-    if(!button.hasAttribute('data-pull-brief')&&!button.hasAttribute('data-remove-asset')) return;
-    const form = panel.querySelector('[data-production-plan]');
-    const draft = readPlan(form);
-    if (button.hasAttribute('data-pull-brief')) {
-      const defaults = createVideoPlan(task.brief);
-      if (!draft.title) draft.title = defaults.title;
-      for (const { key } of videoSlots) {
-        for (const field of ['visual', 'narration', 'caption', 'evidence']) {
-          if (!draft.shots[key][field] && defaults.shots[key][field]) {
-            draft.shots[key][field] = defaults.shots[key][field];
-            draft.shots[key].confirmed = false;
-          }
-        }
-      }
-      body(draft);
-      say('已用简报补空白，不覆盖素材绑定。请确认后保存。');
-    }
     if (button.dataset.removeAsset) {
-      if (Object.values(draft.shots).some(shot => shot.pictureId === button.dataset.removeAsset || shot.voiceId === button.dataset.removeAsset)) {
-        say('素材仍在当前分镜中使用，请先解除绑定并保存。');
-        return;
-      }
       try {
         await request(base + '/assets/' + button.dataset.removeAsset, 'DELETE');
         state = await request(base);
-        body(draft);
+        body();
         say('素材已移出当前任务素材库。');
       } catch (error) { say(error.message); }
     }
   });
   const currentRef=task.mainId??storyboard?.input.referenceId;
-  body(state.plan,openLibrary?'library':openSetup?'setup':state.busy&&state.versions.some(v=>v.status==='running')?'versions':
-    storyboard&&currentRef===storyboard.input.referenceId?'script':'setup');
+  body(openLibrary?'library':openSetup?'setup':state.busy&&state.versions.some(v=>v.status==='running')?'versions':
+    storyboard?.concepts?.some(c=>c.plan?.item)&&currentRef===storyboard.input.referenceId?'script':'setup');
   poll();
   let retryDetail=false;
   if(state.buyinTarget)try{retryDetail=sessionStorage.getItem('detail-check/'+state.buyinTarget.productId)==='retry';}catch{}
@@ -625,7 +620,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       for(const button of panel.querySelectorAll('[data-source-picture]'))button.disabled=false;
       return;
     }
-    body(readPlan(panel.querySelector('[data-production-plan]')));
+    body();
     if(!sourceError)say('商品图检查完成 · '+state.assets.filter(a=>a.rights==='preview'&&!a.conflict).length+' 张同款图已归档，请查看用途。');
   }
 }

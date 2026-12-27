@@ -1,3 +1,4 @@
+import {infer} from './reference-inference.js';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -91,6 +92,53 @@ function normalize(settings){
   return parts;
 }
 
+// A cut is safe only at a detected pause between matching spoken clauses.
+// A missing ASR model, edited wording or uncertain boundary keeps the WAV intact.
+export function seedTiming(rows,speech,seconds,pauses){
+  if(!rows?.length||!speech?.length||!Number.isFinite(seconds))return null;
+  const clauses=[];
+  let previous=0;
+  for(const s of speech){
+    if(!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.start<previous||s.end<=s.start||s.end>seconds+.1)return null;
+    clauses.push(s);
+    previous=s.end;
+  }
+  function boundary(i){
+    const a=clauses[i-1].end,b=clauses[i].start;
+    if(!pauses)return round((a+b)/2);
+    // A breath may occupy the midpoint between ASR phrases. Split only
+    // inside a measured quiet interval, preferably before the next breath.
+    const gaps=pauses.map(p=>[Math.max(a-.05,p.from),Math.min(b+.05,p.end)])
+      .filter(([start,end])=>end-start>=.08).sort((x,y)=>(y[1]-y[0])-(x[1]-x[0]));
+    return gaps.length?round((gaps[0][0]+gaps[0][1])/2):null;
+  }
+  let cursor=0;
+  const parts=[];
+  for(const row of rows){
+    const target=letters(row.line);
+    const start=cursor;
+    let heard='';
+    while(cursor<clauses.length&&heard.length<target.length){
+      heard+=letters(clauses[cursor++].text);
+      if(heard.length===target.length-1&&target.includes(heard))break;
+    }
+    if(cursor===start||!target||Math.abs(heard.length-target.length)>1)return null;
+    const similar=[...heard].filter((c,i)=>target.slice(Math.max(0,i-1),i+2).includes(c)).length;
+    if(similar<target.length*.8)return null;
+    const first=clauses[start];
+    if(start&&first.start-clauses[start-1].end<.16)return null;
+    const from=start?parts.at(-1).end:0;
+    const end=cursor<clauses.length?boundary(cursor):seconds;
+    if(end==null)return null;
+    const duration=row.end-row.start;
+    if(!(duration>0)||end-from>duration*1.12)return null;
+    const tempo=Math.max(.88,round((end-from)/(duration-.08)));
+    const offset=round(row.start+Math.max(0,duration-(end-from)/tempo)*.35);
+    parts.push({from,end,tempo,offset,text:row.line});
+  }
+  return cursor===clauses.length?parts:null;
+}
+
 export function voiceStudio({speech=speakLocally,cloud=synthesizeCloud}={}){
   const pending=new Map();
   async function cached(folder,id,build){
@@ -155,7 +203,50 @@ export function voiceStudio({speech=speakLocally,cloud=synthesizeCloud}={}){
       return {context,total,seconds,fit,exact,cues,segments,tempo:round(tempo),model:parts[0].voice==='local'?'婷婷':model};
     });
   }
-  return {preview};
+  async function importSeed(folder,context,board,job,source){
+    if(job.state!=='ready'||!job.text||!job.id)fail('请选用已完成的小悠配音。');
+    const total=board.total;
+    const bytes=await readFile(source);
+    const id=digest(['seed-v2',context,total,job.id,job.text,createHash('sha256').update(bytes).digest('hex')]);
+    return cached(folder,id,async(dir,dest)=>{
+      const wav=join(dir,'take.wav');
+      await writeFile(wav,bytes);
+      const info=await inspectClip(wav);
+      if(!info.audio||info.video||!info.duration||info.duration>300)fail('配音文件异常。');
+      const ffmpeg=await ffmpegPath();
+      const matches=letters(job.text)===letters(board.rows.map(r=>r.line).join(''));
+      const speech=matches?await infer(dir,ffmpeg,wav,info.duration,true,[]).then(r=>r.speech).catch(()=>null):null;
+      const pauses=[];
+      if(speech?.length){
+        const {stderr}=await run(ffmpeg,['-nostdin','-hide_banner','-i',wav,'-af','silencedetect=n=-40dB:d=0.08','-f','null','-'],{timeout:20000});
+        for(const m of stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g))
+          pauses.push({from:Number(m[1])-Number(m[2]),end:Number(m[1])});
+      }
+      const parts=seedTiming(board.rows,speech,info.duration,pauses);
+      const cues=[];
+      const segments=[];
+      if(parts){
+        const filters=parts.map(({from,end,tempo,offset,text},i)=>{
+          segments.push({start:offset,text});
+          for(const cue of timedCues(text,(end-from)/tempo).cues)
+            cues.push({...cue,from:round(offset+cue.from),end:round(offset+cue.end)});
+          return '[0:a]atrim=start='+from+':end='+end+',asetpts=PTS-STARTPTS,atempo='+tempo+
+            ',adelay='+Math.round(offset*1000)+':all=1[a'+i+']';
+        });
+        filters.push(parts.map((_,i)=>'[a'+i+']').join('')+'amix=inputs='+parts.length+':normalize=0,apad=whole_dur='+total);
+        await run(ffmpeg,['-nostdin','-v','error','-i',wav,'-filter_complex',filters.join(';'),'-t',String(total),dest],{timeout:30000});
+      }else{
+        await rename(wav,dest);
+        segments.push({start:0,text:job.text});
+        cues.push(...timedCues(job.text,info.duration).cues);
+      }
+      for(const f of ['take.wav','speech.wav'])await rm(join(dir,f),{force:true});
+      const seconds=(await inspectClip(dest)).duration;
+      return {context,total,seconds,fit:seconds>0&&seconds<=total+.01,exact:false,cues,segments,
+        aligned:!!parts,match:job.match,model:'小悠 · Seed Audio 1.5'};
+    });
+  }
+  return {preview,importSeed};
 }
 
 export async function readTrack(folder,id,context){

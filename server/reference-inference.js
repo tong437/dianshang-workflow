@@ -21,7 +21,7 @@ export async function infer(dir, ffmpeg, file, duration, audio, frames) {
       '-vn','-ac','1','-ar','16000',join(dir,'speech.wav')],{timeout:30000}).catch(()=>{});
   }
   const {stdout}=await exec(join(home,'.venv/bin/python'),[script,dir,...frames],{
-    cwd:home,timeout:180000,maxBuffer:8000000,env:{...process.env,TOKENIZERS_PARALLELISM:'false'}
+    cwd:home,timeout:180000,maxBuffer:32*1024*1024,env:{...process.env,TOKENIZERS_PARALLELISM:'false'}
   });
   return JSON.parse(stdout);
 }

@@ -24,7 +24,7 @@ export function profile(raw,ocr){
   const poster=flags.includes('价格')||flags.includes('促销')||!white&&!face&&(multi||words.length>=7&&slogans);
   const category=poster?'营销海报':face?'真人展示':white?'白底图':
     environment||raw.label==='手部展示'?'使用场景':
-    /变焦|纹理|配料|材质|质地|成分/.test(text)||['质地','商品特写'].includes(raw.label)?'商品特写':
+    /变焦|纹理|配料|材质|质地|成分/.test(text)||['质地','商品特写','机械结构','织物结构','部件'].includes(raw.label)?'商品特写':
     raw.label==='营销海报'&&!/针织帽|商品全貌/.test(text)?'营销海报':raw.label==='场景'?'使用场景':'商品全貌';
   const spec=text.match(/\b[A-Z]{1,6}-\d{3,8}\b|\d+(?:\.\d+)?\s*(?:ml|毫升|抽|件装|粒装|片装)/i)?.[0]?.replace(/\s/g,'').toLowerCase()||'';
   const color=face||raw.label==='手部展示'||environment?'':raw.colors.length===1?raw.colors[0]:'';
@@ -34,11 +34,11 @@ export function profile(raw,ocr){
   return {version:1,edgeText,category,flags,...(packageFace&&!edgeText?{packageFace:true}:{}),words:words.slice(0,18).map(t=>t.slice(0,60)),color,spec,multi,environment,
     usable,model:usable&&!flags.length&&!face&&!environment&&raw.label!=='手部展示'&&raw.label!=='未确认包装'&&(white||words.length<3||packageFace&&!edgeText)};
 }
-export async function inspectProfiles(files,{crop=false}={}){
+export async function inspectProfiles(files,{crop=false,detail=false}={}){
   const cwd=join(homedir(),'.local/share/affiliate-workbench/analysis');
   const options={cwd,timeout:90000,maxBuffer:8*1024*1024};
   const [{stdout:labels},{stdout:words}]=await Promise.all([
-    run(join(cwd,'.venv/bin/python'),[path('reference-inference.py'),crop?'--crop-profiles':'--profiles',...files],options),
+    run(join(cwd,'.venv/bin/python'),[path('reference-inference.py'),detail?'--detail-profiles':crop?'--crop-profiles':'--profiles',...files],options),
     run('/usr/bin/swift',[path('reference-ocr.swift'),...files],{...options,env:{...process.env,PRODUCT_PROFILE:'1',PRODUCT_REGIONS:'1'}})
   ]);
   const frames=new Map(JSON.parse(words).map(f=>[f.frame,f]));

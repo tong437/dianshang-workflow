@@ -83,6 +83,8 @@ test('reuse only completed results on the same task and never start generation',
   assert.equal(calls.length,0);
   const waiting=await collectLibTV({...opts,run:async()=>({data:{taskInfo:{loading:true,progressPercent:48}}})});
   assert.equal(waiting.progress,48);
+  await assert.rejects(collectLibTV({...opts,run:async()=>({data:{taskInfo:{
+    status:3,failedReason:'视频总像素过低，宽高乘积须不小于 407696'}}})}),/重新提取/);
   const idle=await collectLibTV({...opts,run:async()=>({data:{type:'video',params:{},url:[]}})});
   assert.deepEqual(idle,{notStarted:true});
   state.libtvMedia=['image','video'].map(kind=>({project:uuid,job:'1',kind}));
@@ -195,4 +197,53 @@ test('an unscreened historical poster crop or a last frame alone cannot be used 
   await assert.rejects(submit({ids:['pack']}),/旧裁图/);
   await assert.rejects(submit({ids:['frame']}),/末帧/);
   assert.equal(calls.length,0);
+});
+
+test('同款结构裁图只从当前分段和当前拆解读取，不能借用整帧或其他分段',async()=>{
+  const {prepareDetail}=await import('../server/libtv.js');
+  const source={id:'r',created:'stamp'},group={cropFrames:[{beat:1,time:5}]};
+  const storyboard={references:[{id:'r'}],structure:{analysisCreated:'stamp'},input:{sameProduct:true}};
+  const selection={beat:1,time:5,x:.1,y:.3,w:.35,h:.4};
+  const args={group,source,storyboard,selection,readFrames:async()=>({created:'stale'})};
+  for(const patch of [{w:1,h:1,x:0,y:0},{time:6},{beat:2},{w:.96},{x:-1},{h:NaN}]){
+    await assert.rejects(prepareDetail({...args,selection:{...selection,...patch}}),/局部/);
+  }
+  await assert.rejects(prepareDetail(args),/更新/);
+  await assert.rejects(prepareDetail({...args,storyboard:{...storyboard,input:{sameProduct:false}}}),/同款/);
+});
+
+test('结构补图从本地原帧裁出并重算摘要，有文字或人物时不放行',async t=>{
+  const {prepareDetail}=await import('../server/libtv.js');
+  const {ffmpegPath,inspectClip}=await import('../server/video-render.js');
+  const {mkdtemp,readFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {execFileSync}=await import('node:child_process');
+  const folder=await mkdtemp(tmpdir()+'/detail-test-');
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const jpeg=execFileSync(await ffmpegPath(),['-v','error','-f','lavfi','-i','testsrc=size=320x240','-frames:v','1','-vcodec','mjpeg','-f','image2pipe','pipe:1']);
+  const selection={beat:2,time:6,x:.25,y:.25,w:.5,h:.5};
+  const props={selection,source:{id:'ref',created:'a'},group:{cropFrames:[{beat:2,time:6}]},
+    storyboard:{references:[{id:'ref'}],structure:{analysisCreated:'a'},input:{sameProduct:true}},
+    readFrames:async()=>({created:'a',windows:{2:[{time:6,thumb:jpeg.toString('base64')}]}}),folder};
+  const run=async profile=>prepareDetail({...props,inspect:async()=>[profile]});
+  const saved=await run({model:true});
+  assert.match(saved.digest,/^[a-f0-9]{64}$/);
+  const out=folder+'/结构局部.jpg';
+  const size=await inspectClip(out);
+  assert.deepEqual([size.width,size.height],[426,320]);
+  assert.deepEqual([saved.width,saved.height],[size.width,size.height]);
+  const {createHash}=await import('node:crypto');
+  assert.equal(saved.digest,createHash('sha256').update(await readFile(out)).digest('hex'));
+  // Real Mini rejection: the 92x40 joint was uploaded at its native size.
+  await rm(out);
+  const detail=await prepareDetail({...props,selection:{...selection,w:92/320,h:40/240},inspect:async()=>[{model:true}]});
+  assert.deepEqual([detail.width,detail.height],[736,320]);
+  await rm(out);
+  const vertical=await prepareDetail({...props,selection:{...selection,w:40/320,h:92/240},inspect:async()=>[{model:true}]});
+  assert.deepEqual([vertical.width,vertical.height],[320,736]);
+  assert.ok(!jpeg.equals(await readFile(out)));
+  for(const profile of [{model:false},{model:true,words:['购买']}]){
+    await rm(out);
+    await assert.rejects(run(profile),/干净商品局部/);
+  }
 });

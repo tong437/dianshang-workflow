@@ -37,6 +37,11 @@ const actions={
     [/原料|成分|木浆|标准|规格|净含量/,'核对规格','保持自有商品原图清晰完整','挑挂抽，先分清单包抽数和总包数。','包']
   ],
   torch:[
+    [/暗场开灯|开灯前后/,'暗场开灯','同一曝光下连续实拍暗处环境与开灯瞬间','先别开灯，看得清前面吗？','灯'],
+    [/近处扫光|照脚下|扫过地面/,'近处扫光','同一曝光下连续实拍光斑在脚边地面缓慢扫过','先看看脚下这段路。','脚下'],
+    [/收窄光斑|收束光斑|光束收窄/,'收束光斑','同一曝光下连续实拍光斑收窄，保留真实结果','再看光斑，收起来是什么样？','光斑'],
+    [/拉开光斑|光斑展开|光斑变宽/,'展开光斑','同一曝光下连续实拍光斑展开并回到近景','再往回调，看光斑的变化。','光斑'],
+    [/推拉灯头|拉伸变焦|伸缩变焦/,'推拉灯头','保持关闭，一手握住筒身，另一只手捏住灯头沿轴向轻推后拉回','你看，前面这截可以来回推拉。','灯头'],
     [/口袋|包里|背包/,'试放口袋','将关闭的手电筒放入口袋再取出','随身带的话，先试试能不能放进口袋。','口袋'],
     [/握|防滑|重量|金属/,'上手握持','手握筒身，张开掌心展示握持位置','握在手里，看看手指落在哪儿。','握'],
     [/远光|近光|远射|变焦|光斑/,'远近切换','同一曝光下连续实拍近处和远处的光斑','从近处移到远处，看看光斑怎么变。','光斑'],
@@ -95,7 +100,7 @@ function describe(b,signal,kind,vision){
   const basis=b.reviewed?'人工核对':visualRule?'DeepSeek 视觉':grounded?(own===rule?'画面与文字相符':'画面推测'):own||text&&generic?.[0].test(text)?'文字推测':'画面分类推测';
   const tags=noteTags.filter(([re])=>b.insights?.some(n=>re.test(n.name+' '+n.text))).map(([,tag])=>tag);
   const observation=seen?{observed:seen.observed,times:seen.times,confidence:seen.confidence,topic:seen.topic}:null;
-  const evidence={basis,...(observation?{vision:observation}:{}),reviewed:b.reviewed,samples:b.samples,voice:b.voice||b.text,subtitle:b.subtitle,
+  const evidence={basis,...(trusted&&seen.topic===topic?{staging:seen.staging}:{}),...(observation?{vision:observation}:{}),reviewed:b.reviewed,samples:b.samples,voice:b.voice||b.text,subtitle:b.subtitle,
     ocr:b.ocr,insights:b.insights,tags,topic};
   return {visualShot:visualRule&&seen.topic===topic?seen:null,i:signal.i,start:b.start,end:b.end,topic,direction,line,anchor,change,weight,
     excerpt:text.replace(/https?:\S+|\d{7,}/g,'').slice(0,96),signal:{...signal,evidence}};
@@ -135,7 +140,9 @@ export function selectSequence(structure,signals,item,target,cast,facts,support,
   const seen=new Set(),steps=[];
   const visible=['face','half'].includes(cast?.mode);
   for(const r of rows){
-    if(!r.topic||(r.weight<0&&!r.change)||seen.has(r.topic)&&!r.visualShot)continue;
+    if(item.kind==='hat'&&vision&&!r.signal.evidence.reviewed&&/手套|触屏/.test(r.signal.evidence.voice||''))continue;
+    if(r.topic==='推拉灯头'&&!facts?.some(f=>/伸缩变焦|拉伸变焦|推拉灯头/.test(f.text)))continue;
+    if(!r.topic||(r.weight<0&&!r.change)||seen.has(r.topic)&&(!r.visualShot||steps.at(-1)?.topic===r.topic))continue;
     if(!visible&&cast&&(/人物|上身|试戴|帽顶|耳侧|发丝|拍照|上头|背面展示|侧拉帽沿/.test(r.topic)||item.kind==='hat'&&r.topic==='换面展示'))continue;
     seen.add(r.topic);
     steps.push(r);
@@ -144,7 +151,9 @@ export function selectSequence(structure,signals,item,target,cast,facts,support,
   if(steps.length<3||end-start<10)return;
   const max=Math.floor(target/3.7);
   while(steps.length>max){
-    const least=steps.slice(1,-1).sort((a,b)=>Number(a.topic==='换面展示')-Number(b.topic==='换面展示')||a.weight-b.weight)[0];
+    const priority=r=>r.topic==='换面展示'?3:/暗场开灯|推拉灯头/.test(r.topic)?2:
+      ['结构','转折','实测'].includes(r.signal.evidence.staging?.kind)?1:0;
+    const least=steps.slice(1,-1).sort((a,b)=>priority(a)-priority(b)||a.weight-b.weight)[0];
     steps.splice(steps.indexOf(least),1);
   }
   const span=start==null?'逐字稿第 '+(rows[0].i+1)+'–'+(rows.at(-1).i+1)+' 段':start+'–'+end+' 秒';
@@ -195,6 +204,8 @@ export function selectSequence(structure,signals,item,target,cast,facts,support,
     hat&&profile?['这顶针织帽，侧面戴着什么样？','帽子戴上，换个角度看看？']:
     [first.line.length<=18?first.line:'先看'+first.purpose+'，你会怎么选？','先看'+first.purpose+'，再做决定。'];
   const last=script.at(-1);
+  if(item.kind==='torch'&&vision&&last.purpose==='验证照明'&&steps.some(r=>r.topic==='暗场开灯'))
+    last.line='看墙面，光斑中间和边缘差多少？';
   if(hat&&rear&&profile&&!paired&&last.purpose==='拍照看效果')
     last.line='侧脸和背影，你更在意哪个角度？';
   if(paired&&last.purpose!=='换面展示')last.line='两面都看完了，你会戴哪一面？';

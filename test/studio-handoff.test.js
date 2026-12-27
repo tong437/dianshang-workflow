@@ -73,7 +73,11 @@ test('a chosen guide is fetched from the same segment and reference only, with s
   assert.ok(choice.time!==g.guide.time);
   const extra={...payload,attachGuide:true,guideTime:choice.time,prompt:libtvPrompt(board,0,{attachGuide:true,guideTime:choice.time})};
   await assert.rejects(submit({...extra,action:'draft'}),/授权/);
-  await assert.rejects(submit({...extra,guideTime:board.shoot.groups[1].guide.time}),/对标帧/);
+  // The unsupported reverse side is now isolated and contributes no reference frames.
+  assert.equal(board.shoot.groups[1].guide,undefined);
+  const another=board.shoot.groups.slice(1).find(segment=>segment.guide);
+  assert.ok(another);
+  await assert.rejects(submit({...extra,guideTime:another.guide.time}),/对标帧/);
   assert.equal(reads,0);
   files.created='new';
   await assert.rejects(submit(extra),/更新/);

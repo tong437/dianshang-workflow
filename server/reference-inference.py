@@ -171,7 +171,7 @@ def vision(prompts=PROMPTS, cached=None):
             pose = list(POSES)[top]
             if pose == "其他" or pose_scores[top] < max(.20, scores[first] - .012) or gap < .003:
                 pose = ""
-            results.append(dict(visual=label, pose=pose))
+            results.append(dict(visual=label, pose=pose, luma=int(np.median(image.convert("L")))))
             continue
         if sys.argv[1] == "--crop-profiles" and list(prompts)[first] == "单品包装":
             # Reserve this exception for high-confidence, close-framed
@@ -188,7 +188,8 @@ def thumbs():
     out = []
     for name in sys.argv[2:]:
         image = Image.open(folder / name).convert("RGB")
-        image.thumbnail((208, 272))
+        # Keep product details legible when the operator selects a small crop.
+        image.thumbnail((540, 960))
         buf = io.BytesIO()
         image.save(buf, "JPEG", quality=72)
         out.append(base64.b64encode(buf.getvalue()).decode())
@@ -201,7 +202,16 @@ if sys.argv[1] == "--cached":
     print(json.dumps(vision(cached=[w["thumb"] for w in windows if w.get("thumb")]), ensure_ascii=False))
     sys.exit(0)
 
-if sys.argv[1] in ("--profiles", "--crop-profiles"):
+if sys.argv[1] in ("--profiles", "--crop-profiles", "--detail-profiles"):
+    if sys.argv[1] == "--detail-profiles":
+        # A small detail will rarely look like an entire retail product.
+        SHOT_TYPES.update({
+            "机械结构": "macro detail of cylindrical metal parts, knurled rings and a mechanical joint",
+            "织物结构": "a close up of a fabric seam, knit stitching or textile fibers",
+            "部件": "a cropped detail of the rim, lid or hinge on a manufactured object",
+            "手部展示": "human fingers, fingertips or a hand touching the surface of an object",
+            "真人展示": "a close-up crop of a person, face, body or human skin",
+        })
     if sys.argv[1] == "--crop-profiles":
         SHOT_TYPES["单品包装"] = "front view of one sealed retail package with a printed brand and product label filling the frame"
     folder = Path(".")

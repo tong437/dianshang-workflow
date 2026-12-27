@@ -1,3 +1,4 @@
+import {seedStudio} from './seed-voice.js';
 import {inspectProfiles} from './material-profile.js';
 import {checkMaterials,compatible,planningAssets} from '../dist/material-choice.js';
 import {rhythm,directVoice} from './voice-direction.js';
@@ -18,6 +19,7 @@ import { pipeline } from 'node:stream/promises';
 import { DiscoveryError } from './request-error.js';
 import { createVideoPlan, normalizeVideoPlan, videoBlockers, videoTimeline } from '../dist/video-plan.js';
 import { inspectClip, renderVideoVersion } from './video-render.js';
+import {productFrames} from './deepseek-vision.js';
 import { createScripts } from './video-director.js';
 import { deepseekConfigured } from './video-deepseek.js';
 import { prepareDraftMedia, reviseQuickOpening } from './video-quick-draft.js';
@@ -38,6 +40,7 @@ export function createVideoProduction({
   libtv = createLibTV(), render = renderVideoVersion, speech, generate, pictures, vision, fetchPicture=obtainProductImage, reviewPicture=reviewProductImage
 } = {}) {
   const studio=voiceStudio({speech});
+  const seed=seedStudio();
   const voices=id=>join(directory,id,'voices');
   const active = new Set();
   const locks = new Map();
@@ -133,7 +136,16 @@ export function createVideoProduction({
     p.assets=await review(product,p.assets,a=>assetPath(taskId,a));
     p.libtvMedia=await reviewedMedia(taskId,p,product);
     const quick = p.quickDraft;
-    return { ...p, cloudVoice:cloudReady(), galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
+    // Only completed versions with a prepared, version-local record can be presented.
+    let featured;
+    for(const v of p.versions){
+      if(v.status!=='ready'||v.kind!=='libtv'||!validId(v.id))continue;
+      if((await stat(join(directory,taskId,'versions',v.id,'review','review.json')).catch(()=>null))?.isFile()){
+        featured=v.id;
+        break;
+      }
+    }
+    return { ...p, featured, cloudVoice:cloudReady(), galleryRevision:productSource(product)?.revision, canSource:!!productSource(product), sceneConfigured:sceneConfigured(), plan: p.plan || createVideoPlan(brief), saved: Boolean(p.plan), busy: active.size > 0, deepseekConfigured: deepseekConfigured(),
       quickDraft: quick ? { id: quick.id, referenceId:quick.references?.[0]?.id, facts: quick.facts,
         motion:quick.plan.motion, openingA: quick.plan.shots.hookA.narration, openingB: quick.plan.shots.hookB.narration } : null,
       versions: p.versions.map(({ plan, assets, references, ...version }) => ({
@@ -287,10 +299,13 @@ export function createVideoProduction({
       await enrich(taskId);
       const saved=await load(taskId);
       const assets=planningAssets(await review(product,saved.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,saved,product),product);
-      const scripts=await createScripts(product,assets,input,references,profile,generate,vision);
+      const products=input.useVision===true&&input.useDeepSeek===true&&input.visionReferenceId===references[0]?.id?
+        await productFrames(input.visionProductIds,assets,a=>assetPath(taskId,a)):[];
+      const scripts=await createScripts(product,assets,input,references,profile,generate,{...vision,products});
       const voiceGuides=scripts.concepts.map(c=>rhythm(references[0]?.mediaAnalysis,c.plan.sourceSpan));
       const draft={...scripts,voiceGuides,previewToken:randomUUID(),createdAt:date(),
         input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+          sameProduct:input.sameProduct!==false,useNarration:!!scripts.director?.narration?.whole,narrationDifferences:input.useNarration===true?String(input.narrationDifferences||'').slice(0,200):'',
           useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
         references:references.map(({id,title,url})=>({id,title,url}))};
@@ -324,12 +339,16 @@ export function createVideoProduction({
               new Set(input.order).size!==plan.order.length||!input.order.every(k=>plan.order.includes(k))) throw new Error('镜头顺序不完整。');
             plan.order=input.order;
             if(typeof input.continuity==='string')plan.continuity=input.continuity.trim().slice(0,120);
+            // Keep the stored two-slot format readable by older renderers.
+            // A single-opening preview only needs evidence and media from its visible timeline.
+            const single=input.singleOpening===true;
             for(const [key,shot] of Object.entries(plan.shots)){
+              if(single&&key==='hookB')continue;
               const duration=Number(input.shots[key]?.duration);
               if(!Number.isFinite(duration)||duration<1.5||duration>20) throw new Error('每镜时长应为 1.5 到 20 秒。');
               shot.duration=Math.round(duration*10)/10;
             }
-            if(plan.shots.hookA.duration!==plan.shots.hookB.duration) throw new Error('两个开头需保持相同时长。');
+            if(!single&&plan.shots.hookA.duration!==plan.shots.hookB.duration) throw new Error('两个开头需保持相同时长。');
             plan.total=Math.round(videoTimeline('A',plan).reduce((n,s)=>n+s.duration,0)*10)/10;
             if(plan.total>90) throw new Error('草稿最长 90 秒，请缩短镜头。');
             const assets=planningAssets(await review(product,p.assets,a=>assetPath(taskId,a)),await reviewedMedia(taskId,p,product),product);
@@ -347,7 +366,9 @@ export function createVideoProduction({
               plan.textOnly=true;
               plan.title+=' · 文字预演';
             }
-            for (const slot of [...videoTimeline('A', generated.plan), videoTimeline('B', generated.plan)[0]]) {
+            const slots=videoTimeline('A',plan);
+            if(!single)slots.push(videoTimeline('B',plan)[0]);
+            for (const slot of slots) {
               const edit = input.shots[slot.key];
               const shot = generated.plan.shots[slot.key];
               if(typeof edit.acting==='string')shot.acting=edit.acting.trim().slice(0,100);
@@ -372,10 +393,11 @@ export function createVideoProduction({
               shot.visual=plan.textOnly?'文字预演':file.kind==='video'?'任务视频 · 需核对画面':'商品图 · '+shot.label;
               if(!plan.textOnly) pictures[file.id]=file;
             }
+            if(single)plan.shots.hookB={...plan.shots.hookA,label:plan.shots.hookB.label};
             if(!plan.textOnly)checkMaterials(plan,assets);
             draft = { id: randomUUID(), references:saved.references, ...generated, pictures };
             saved.renderedIndex=input.concept;
-            variants = ['A', 'B'];
+            variants = single?['A']:['A', 'B'];
           }
         } catch (error) { throw invalid(error.message); }
         if(input?.draftId && !draft.plan.textOnly) {
@@ -384,7 +406,7 @@ export function createVideoProduction({
         }
         p.quickDraft = draft;
         const versions = variants.map(variant => ({ id: randomUUID(), variant, status: 'running', createdAt: date(),
-          title: draft.plan.title, kind: 'quick-draft', draftId: draft.id }));
+          title: draft.plan.title, kind: 'quick-draft', draftId: draft.id, singleOpening:input.singleOpening===true&&variants.length===1 }));
         p.versions.unshift(...versions);
         return { draft, variants, versions };
       });
@@ -434,6 +456,13 @@ export function createVideoProduction({
       if (asset) return { path: assetPath(taskId, asset), mime: asset.mime };
     }
     if (section === 'versions' && p.versions.some(item => item.id === id && item.status === 'ready')) {
+      const reviewMime=name==='review.json'?'application/json; charset=utf-8':
+        name==='voice.m4a'?'audio/mp4':/^(?:product|(?:ref|cut|clip)\d{1,3})\.jpg$/.test(name)?'image/jpeg':
+        /^(?:clip|motion)\d{1,3}\.mp4$/.test(name)?'video/mp4':null;
+      if(reviewMime){
+        const path=join(directory,taskId,section,id,'review',name);
+        if((await stat(path).catch(()=>null))?.isFile())return {path,mime:reviewMime};
+      }
       const mime = { 'final.mp4': 'video/mp4', 'captions.srt': 'text/plain; charset=utf-8',
         'manifest.json': 'application/json; charset=utf-8' };
       if (Object.hasOwn(mime, name)) return { path: join(directory, taskId, section, id, name), mime: mime[name] };
@@ -442,12 +471,21 @@ export function createVideoProduction({
   }
   const retrieving=new Set();
   async function libtvAction(taskId,product,input,presenters,readFrames){
-    if(input?.action==='voice'||input?.action==='voice-plan'){
+    if(['voice','voice-plan','seed-list','seed-import'].includes(input?.action)){
       const state=await summary(taskId,null,product);
       const {board,plan}=editedBoard(state,input);
       if(board.rows.some(r=>r.direct))throw invalid('连续配音需要所有镜头使用画外音。');
       if(input.action==='voice-plan')return directVoice(board,plan,state.storyboard.voiceGuides?.[input.concept]);
       const context=trackContext(board,input.previewToken,input.concept);
+      if(input.action==='seed-list'){
+        const jobs=await seed.list();
+        return {takes:jobs.filter(j=>j.state==='ready').map(({id,text,seconds,match})=>({id,text,seconds,match}))};
+      }
+      if(input.action==='seed-import'){
+        const job=await seed.get(input.seedId);
+        const {path}=await seed.file(job.id,'voice.wav');
+        return studio.importSeed(voices(taskId),context,board,job,path);
+      }
       try{return await studio.preview(voices(taskId),context,board.total,input.settings);}
       catch(e){throw e instanceof DiscoveryError?e:invalid('本地配音失败，请检查婷婷语音和 FFmpeg。');}
     }
@@ -500,7 +538,10 @@ export function createVideoProduction({
 }
 
 export async function streamVideoFile(request, response, file) {
-  const { size } = await stat(file.path);
+  const { size } = await stat(file.path).catch(error=>{
+    if(error.code==='ENOENT')throw new DiscoveryError(404,'媒体文件不存在，请检查本机素材。');
+    throw error;
+  });
   const headers = { 'Content-Type': file.mime, 'Cache-Control': 'private, no-cache', 'Accept-Ranges': 'bytes' };
   let start = 0, end = size - 1;
   const range = request.headers.range;

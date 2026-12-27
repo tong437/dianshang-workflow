@@ -77,3 +77,18 @@ test('DeepSeek 得到动作、节奏，无参考音视频，锁定事实并拒�
   await assert.rejects(generate('绿色'),/锁定事实/);
   await assert.rejects(generate('蓝色只要9元'),/额外宣称/);
 });
+
+test('小悠导入按同稿停顿对齐画面，不在连续语音中间切分',async()=>{
+  const {seedTiming}=await import('../server/voice-track.js');
+  const rows=[{line:'看看这顶帽子。',start:0,end:4},{line:'反面呢？',start:4,end:8}];
+  const speech=[{text:'看看这顶帽子',start:.1,end:2.1},{text:'反面呢',start:2.6,end:4.1}];
+  const parts=seedTiming(rows,speech,4.2);
+  assert.equal(parts[0].end,2.35);
+  assert.equal(seedTiming(rows,speech,4.2,[]),null);
+  assert.equal(seedTiming(rows,speech,4.2,[{from:2.1,end:2.3}])[0].end,2.2);
+  assert.equal(parts[1].from,parts[0].end);
+  assert.ok(parts[1].offset>=4);
+  assert.equal(seedTiming(rows,[speech[0],{...speech[1],start:2.15}],4.2),null);
+  assert.equal(seedTiming(rows,[speech[0],{...speech[1],text:'换台词'}],4.2),null);
+  assert.equal(seedTiming(rows,[],4.2),null);
+});
