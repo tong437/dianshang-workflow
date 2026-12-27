@@ -85,6 +85,8 @@ test('saved proposals reject stale references, incomplete edits and missing medi
   await assert.rejects(run({order:order.slice(1)}),/镜头顺序/);
   await assert.rejects(run({shots:{...shots,hookB:{duration:10}}}),/相同时长/);
   await assert.rejects(run({}),/素材不可用/);
+  const {hookB,...visible}=shots;
+  await assert.rejects(run({singleOpening:true,shots:visible}),/素材不可用/);
   assert.equal((await service.summary('task')).busy,false);
 });
 
@@ -129,4 +131,10 @@ test('clues are traceable, skip discounts and stay out of unconfirmed model inpu
   assert.deepEqual(productClues([{...asset,conflict:'错品'}]),[]);
   const ctx=creativeContext(product,[asset],{},[ref]);
   assert.doesNotMatch(JSON.stringify(ctx.context),/30ml|原包装|水润嫩白/);
+});
+
+test('studio requests one complete script for a new original project',async()=>{
+  const result=await createScripts(product,[],{route:'director',seconds:35,singlePlan:true},[]);
+  assert.equal(result.concepts.length,1);
+  assert.equal(result.concepts[0].plan.total,35);
 });

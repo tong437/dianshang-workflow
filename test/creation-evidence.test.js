@@ -188,3 +188,15 @@ test('a buyer question can connect the opening and ending while the product reve
   assert.equal(shots.close.narration,'两面都试过，你选哪一面？');
   assert.doesNotMatch(JSON.stringify(shots),/另一面还送/);
 });
+
+test('只在有换面证据和实际换面镜头时改写平淡开场，保留已有提问',async()=>{
+  const media=analysis();
+  media.speech=[{start:.1,end:3.8,text:'这个是正面。'}];
+  const first=async opts=>(await run(media,opts)).concepts[0].plan.shots.hookA;
+  const hook=await first({materials});
+  assert.equal(hook.voiceSource.kind,'换面提问');
+  assert.match(hook.narration,/翻过来什么样/);
+  assert.equal((await first({})).narration,'这个是正面。');
+  media.speech[0].text='你们喜欢哪一面？';
+  assert.equal((await first({materials})).narration,media.speech[0].text);
+});

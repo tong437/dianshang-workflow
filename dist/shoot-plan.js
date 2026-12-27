@@ -1,3 +1,4 @@
+import {productIssue} from './product-story.js';
 import {visible} from './casting.js';
 import {canReference,chooseBase,compatible} from './material-choice.js';
 
@@ -19,6 +20,7 @@ function origin(r,shot,mode,first,showcase){
   if(shot.fact)return 'card';
   if(shot.sourceMode==='still')return 'still';
   if(shot.sourceMode==='ai')return 'ai';
+  if(r.visualDirection&&['pov','hands'].includes(mode)&&/灯头|筒身/.test(r.action))return 'ai';
   if(first&&mode!=='product'||showcase)return 'ai';
   if(r.role==='核对资料')return 'card';
   if(mode==='product'||r.role==='包装细节')return 'still';
@@ -48,11 +50,54 @@ function acting(mode,product,r,first,last){
 }
 
 // One row represents an intact spoken line. Never split on an arbitrary ten-second mark.
+export function shotStrategy(evidence,source){
+  if(!evidence?.topic)return;
+  const {topic,staging:s}=evidence;
+  const structure=topic==='推拉灯头'||s?.kind==='结构';
+  const change=topic==='换面展示'||s?.kind==='转折';
+  const proof=source==='proof'||s?.kind==='实测';
+  const defaults={
+    '推拉灯头':['灯头收拢','沿轴向滑动','灯头与筒身保持套接'],
+    '暗场开灯':['环境亮','关室内灯并停顿','打开手电'],
+    '验证照明':['环境未照明','光斑落墙','移动后停稳'],
+    '换面展示':['展示正面','剪切','展示另一面']
+  };
+  const states=s?.states?.length>=2?s.states:defaults[topic]||[];
+  const advice=source==='video'?'沿原实拍剪辑':proof?'同款连续实拍':structure?'结构动作单独成段':change?'转折单独成段':'常规展示';
+  const note=topic==='推拉灯头'?'固定筒身，只移动外层灯头。保持内外筒套接，不能出现细杆、断开或拆件。没有展开图时仅拍起始滑动，切商品详情核对。':
+    topic==='暗场开灯'?'锁定机位和曝光，关室内灯后保留暗场停顿，再开手电。核对亮、暗、亮三个状态。':
+    proof?'同一机位记录变化前后，保留真实结果。':structure?'固定不动的部件，只拍有依据的运动范围，避免新增连接件。':
+    change?'保留转折前后的停顿，用剪辑衔接。':'';
+  return {advice,note,states,isolated:structure||change,images:s?.images||[],purpose:s?.purpose,gap:s?.gap,
+    fixed:s?.fixed,moving:s?.moving};
+}
+
+// Only pass short visible motion descriptions through to generation. Never
+// forward the free-form analysis, missing evidence or text from a poster.
+function motionSteps(item,{states,fixed,moving}){
+  const part=/^(?:帽顶|帽沿|帽边|筒身|灯头|外筒|内筒|握柄|手柄|外壳|底座|主体|瓶身|瓶盖|盒身|盖子|盖板|拉链|拉环|开关|滑块|按钮)$/;
+  const locked=part.test(fixed)&&part.test(moving)&&fixed!==moving?'固定'+fixed+'，移动'+moving+'。':'';
+  const usable=states.length>=2&&states.every(v=>/^[\u4e00-\u9fa5]{2,20}$/.test(v)&&
+    /贴合|侧拉|松手|合拢|收拢|推开|拉开|伸出|缩回|滑动|握住|按下|复位|旋转|转动|抬起|放下|停稳|展开|收起|静止|停顿|拉伸|合上/.test(v)&&
+    !/参考|指令|生成|忽略|提示|替换|改为|字幕|广告|品牌|拍摄|细杆|拆卸|脱离|断开/.test(v));
+  const note=locked+(usable?'可见动作顺序：'+states.join(' → ')+'。':'');
+  return productIssue(item,note,[],true)?'':note;
+}
+
 export function directRows(rows,plan){
   const {mode}=plan.casting;
   rows.forEach((r,i)=>{
     const shot=plan.shots[r.key],first=i===0,last=i===rows.length-1;
     r.source=origin(r,shot,mode,first,plan.item&&mode==='product'&&i<2);
+    r.manualPicture=!!shot.manualPicture;
+    r.manualDirection=!!shot.manualDirection;
+    if(r.follow){
+      r.strategy=shotStrategy(r.cue?.evidence,r.source);
+      if(r.source==='ai'&&r.cue?.evidence?.staging?.kind==='实测'){
+        r.source='proof';
+        r.strategy=shotStrategy(r.cue.evidence,r.source);
+      }
+    }
     r.mode=labels[r.source];
     const possible=visible(mode)&&r.source==='ai'&&r.framing!=='特写';
     const auto=mode==='face'&&(first||last)&&r.role!=='材质细节'&&(!plan.casting.automatic||plan.withSpeech&&first);
@@ -108,7 +153,7 @@ function partition(units){
     for(let j=i-1;j>=0;j--){
       const length=round(last.end-units[j].from);
       if(units[j].row.source!==last.row.source||units[j].row.side!==last.row.side||last.row.source==='ai'&&length>15)break;
-      if(last.row.source!=='ai'&&i-j>1)break;
+      if(i-j>1&&(last.row.source!=='ai'||last.row.strategy?.isolated||units[j].row.strategy?.isolated))break;
       const cost=best[j].cost+Math.max(4,Math.ceil(length))*100+10+(last.row.source==='ai'?Math.abs(10-length)*.12:0)+
         (j&&units[j-1].row.direct===units[j].row.direct?1:0);
       if(!best[i]||cost<best[i].cost)best[i]={cost,ranges:[...best[j].ranges,units.slice(j,i)]};
@@ -119,7 +164,6 @@ function partition(units){
 
 // Keep the local cache address separate from product and continuity images.
 function guideFrames(item,rows){
-  if(!item?.guideSource)return [];
   const options=[];
   for(const {cue} of rows){
     const info=cue?.evidence;
@@ -145,7 +189,8 @@ export function shootPlan(board,assets,notes=''){
   const base=assets.find(a=>a.id===item?.anchor&&!a.conflict)||chooseBase(bound)||bound.find(a=>!a.profile?.multi&&canReference(a))||chooseBase(candidates)||candidates[0]||bound[0];
   const anchor=candidates.find(a=>a.id===base?.id)||candidates.find(a=>compatible(base,a));
   const variant=[base?.profile?.color&&base.profile.color+'色系',base?.profile?.spec].filter(Boolean).join(' ');
-  const lock=[notes.trim()||placement(board.product,casting.mode),variant&&'外观基准为'+variant+'，以图为准。',item?.limit,'保持同一机位轴线、光向和惯用手。'].filter(Boolean).join(' ');
+  const layout=item?.kind==='torch'&&rows.some(r=>r.follow)?'保持筒身比例和灯头朝向，手不遮挡操作位置。':placement(board.product,casting.mode);
+  const lock=[notes.trim()||layout,variant&&'外观基准为'+variant+'，以图为准。',item?.limit,'保持同一机位轴线、光向和惯用手。'].filter(Boolean).join(' ');
   const segments=partition(rows.flatMap(unitsFor)).map((units,index)=>{
     const from=units[0].from,end=units.at(-1).end,source=units[0].row.source;
     const list=units.map(u=>u.row);
@@ -170,10 +215,30 @@ export function shootPlan(board,assets,notes=''){
     if(source==='video'&&list[0].asset.duration<length)problems.push('实拍时长不足');
     const side=list[0].side;
     const reference=side==='reverse'&&item.materials?.reverseId?candidates.find(a=>a.id===item.materials.reverseId):anchor;
-    const guides=ai?guideFrames(item,list):[];
+    const samples=ai&&(item?.guideSource||item?.allowDetailCrop)?guideFrames(item,list):[];
+    const guides=item?.guideSource?samples:[];
+    const cropFrames=item?.allowDetailCrop&&!side?samples:[];
     if(ai&&!reference)problems.push('缺同款干净商品图');
-    const inputs=side?[reference]:[reference,...list.map(r=>r.asset)];
+    // Keep the anchor first. Only a compatible, clean product photo
+    // can be the secondary input. Reserve the third slot for continuity.
+    const details=list.flatMap(r=>r.strategy?.images||[]).map(({id})=>candidates.find(a=>a.id===id&&a.id!==reference?.id&&
+      a.category!=='场景末帧'&&compatible(base,a)&&compatible(reference,a))).filter(Boolean);
+    const manual=list.filter(r=>r.manualPicture).map(r=>r.asset);
+    const inputs=side?[reference]:[reference,...manual,...details,...list.map(r=>r.asset)];
     const images=ai?[...new Set(inputs.filter(a=>a&&candidates.includes(a)&&compatible(base,a)).map(a=>a.id))].slice(0,2):['still','card'].includes(source)&&list[0].asset?[list[0].asset.id]:[];
+    const visualNotes=[];
+    for(const r of list){
+      if(!r.strategy)continue;
+      const {note,images:matches}=r.strategy;
+      if(note)visualNotes.push(note);
+      if(ai&&r.strategy.isolated&&!r.manualDirection&&!side&&r.cue.evidence.topic!=='换面展示'){
+        const steps=motionSteps(item,r.strategy);
+        if(steps)visualNotes.push(steps);
+        visualNotes.push('保持动作顺序，明确展示起始状态和结束状态，中间过程连续，落点停稳。');
+      }
+      const detail=matches.find(a=>images.indexOf(a.id)===1);
+      if(detail)visualNotes.push('图二只补充「'+r.method+'」的局部形态，外观以图一为准。');
+    }
     const portraits=ai&&visible(casting.mode)&&list.some(r=>r.framing!=='特写')?
       (casting.person?.photos||[]).slice(0,casting.mode==='half'?2:1):[];
     const refs=[...new Set(list.map(r=>r.reference).filter(s=>s&&!s.includes('独立编排')))];
@@ -187,6 +252,7 @@ export function shootPlan(board,assets,notes=''){
     const finish=end===rows.at(-1)?.end?'定格在动作结果，留半拍自然收尾。':
       '末尾保留「'+list.at(-1).action+'」的落点，停稳后切镜。';
     return {from,end,seconds,length,finish,trim:round(Math.max(0,seconds-length)),ai,source,direct,side,reset,
+      visualNotes:[...new Set(visualNotes)],cropFrames,
       ...(guides.length?{guide:guides[0],guides}:{}),
       label:labels[source],index,parts,lines,images,portraits,refs,continuity,problems:[...new Set(problems)]};
   });

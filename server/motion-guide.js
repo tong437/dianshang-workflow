@@ -5,7 +5,7 @@ import {homedir,tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {access,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {ffmpegPath} from './video-render.js';
+import {ffmpegPath,inspectClip} from './video-render.js';
 import {createReferenceMedia} from './video-reference-media.js';
 import {DiscoveryError} from './request-error.js';
 
@@ -30,6 +30,8 @@ export async function renderMotionGuide(poses){
     job.child.stdin.on('error',()=>{}); // A Python startup failure is reported by execFile.
     job.child.stdin.end(JSON.stringify(poses));
     await job;
+    const {width,height}=await inspectClip(dest);
+    if(!(width*height>=407696))fail('动作示范分辨率过低，请重新生成至少 407696 像素的视频。');
     return await readFile(dest);
   }finally{await rm(folder,{recursive:true,force:true});}
 }
@@ -135,7 +137,10 @@ export function createMotionGuides({extract=sourceFrames,render=renderMotionGuid
     try{result=await sources.get(key);}catch(err){sources.delete(key);throw err;}
     if(media.itemId&&result.itemId!==media.itemId)fail('对标视频已变化，请重新拆解。');
     const {poses,...info}=retimeMotion(result.frames,start,board.rows,group);
-    const bytes=await render(poses).catch(()=>fail('动作示范编码失败，请检查本机 FFmpeg 和分析环境。'));
+    const bytes=await render(poses).catch(e=>{
+      if(e instanceof DiscoveryError)throw e;
+      fail('动作示范编码失败，请检查本机 FFmpeg 和分析环境。');
+    });
     const value={bytes,info,digest:hash(Buffer.concat([Buffer.from(binding),bytes]))};
     keep(clips,binding,value,9);
     return value;

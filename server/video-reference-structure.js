@@ -42,7 +42,7 @@ export function extractReferenceStructure(reference = {}) {
       const evidenceLines=[voice&&'原声转写：'+voice,subtitle&&'字幕：'+subtitle,lines[0]&&'画面文字：'+lines.join(' ').slice(0,220),
         visual&&visual!=='未确定'&&'画面推测：'+visual].filter(Boolean);
       return {role,start,end,weight:end-start,voice,subtitle,visual,lines:evidenceLines,evidenceLines,
-        ocr:lines,reviewed,insights,samples:frames.map(({time,pose,visual,available})=>({time,pose,visual,available}))};
+        ocr:lines,reviewed,insights,samples:frames.map(({time,pose,visual,available,luma})=>({time,pose,visual,available,...(Number.isFinite(luma)?{luma}:{})}))};
     });
     return {beats,source:'analysis',duration:media.duration,fullDuration:media.fullDuration,cutScan:media.cutScan,
       sampledFrames:media.sampledFrames,hasAudio:media.hasAudio,cutCount:media.scenes?.length||0,

@@ -1,3 +1,4 @@
+import {inspectProfiles} from './material-profile.js';
 import {createMotionGuides} from './motion-guide.js';
 import {editedBoard} from './libtv-mix.js';
 import {takeDescription,frameNote} from '../dist/production-cut.js';
@@ -5,14 +6,14 @@ import {libtvPrompt} from '../dist/libtv.js';
 import {canReference,compatible,validPack} from '../dist/material-choice.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rename, rm, readFile, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { DiscoveryError } from './request-error.js';
-import { ffmpegPath } from './video-render.js';
+import { ffmpegPath,inspectClip } from './video-render.js';
 
 const exec = promisify(execFile);
 const model = 'Seedance 2.0 Mini';
@@ -56,7 +57,45 @@ export async function prepareImage(asset, file, output) {
   } catch { fail(400,'无法准备所选图片，请检查素材或 FFmpeg。'); }
 }
 
-export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGuides()}={}) {
+// Never accept client image bytes or use the full frame as a fallback.
+export async function prepareDetail({selection,group,storyboard,source,readFrames,folder,inspect=inspectProfiles}){
+  const {x,y,w,h,beat,time}=selection;
+  if(![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<=0||h<=0||x+w>1.000001||y+h>1.000001||w*h>.65||
+     !group.cropFrames?.some(f=>f.beat===beat&&f.time===time))
+    fail(400,'请选择当前分段内的商品局部，不要选择整帧。');
+  const ref=storyboard.references?.[0];
+  if(!source?.created||!ref?.id||source.id!==ref.id||storyboard.input?.sameProduct===false||
+     source.created!==storyboard.structure?.analysisCreated||!readFrames)fail(409,'需要本次同款对标的原始拆解。');
+  const media=await readFrames(ref);
+  const frame=media?.windows?.[beat]?.find(f=>f.time===time);
+  if(media?.created!==source.created||!frame?.thumb)fail(409,'对标帧已更新或缺失，请重新编排。');
+  const file=join(folder,'local-source.jpg'),output=join(folder,'结构局部.jpg');
+  await writeFile(file,Buffer.from(frame.thumb,'base64'),{mode:0o600});
+  await prepareImage({crop:{x,y,w,h}},file,output);
+  const size=await inspectClip(output);
+  if(Math.min(size.width,size.height)<32)fail(400,'商品局部太小，请放大选区，旧缓存建议重新拆解。');
+  const [profile]=await inspect([output],{detail:true}).catch(()=>[]);
+  if(!profile?.model||profile.multi||profile.flags?.length||profile.words?.length||profile.edgeText||profile.environment)
+    fail(400,'未识别到干净商品局部，请避开人物、手部、字幕和背景，或换帧。');
+  // Mini may accept an upload and reject the task later for a sub-300 px
+  // image. Resize the isolated crop only, never expand its bounds in the frame.
+  const short=Math.min(size.width,size.height);
+  if(short<300){
+    const scale=size.width<=size.height?'320:-2':'-2:320';
+    const isolated=join(folder,'local-detail.jpg');
+    await rename(output,isolated);
+    try{
+      await exec(await ffmpegPath(),['-nostdin','-v','error','-i',isolated,'-frames:v','1',
+        '-vf','scale='+scale+':flags=lanczos,setsar=1','-map_metadata','-1','-q:v','2',output],{timeout:15000});
+    }catch{fail(400,'结构局部尺寸调整失败，请换一张更清晰的原帧。');}
+  }
+  const {width,height}=short<300?await inspectClip(output):size;
+  if(!(width>=300&&height>=300))fail(400,'结构局部上传尺寸不足，请重新框选。');
+  const digest=createHash('sha256').update(await readFile(output)).digest('hex');
+  return {beat,time,x,y,w,h,digest,width,height};
+}
+
+export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGuides(),inspect=inspectProfiles}={}) {
   const running=new Set();
   let login=false;
   return async function libtv(taskId,input,{load,remember,path,presenters,readFrames}) {
@@ -75,7 +114,7 @@ export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGui
       }
       folder=await mkdtemp(join(tmpdir(),'workbench-libtv-'));
       const call=(...args)=>run(args,folder);
-      let selected,hash,take,rangeLabel,guideImage,guide,clip;
+      let selected,hash,take,rangeLabel,guideImage,guide,clip,detail;
       const portraits=[];
       const sync=input.delivery==='sync';
       const sound=sync?'on':'off';
@@ -134,13 +173,22 @@ export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGui
             guideImage=Buffer.from(frame.thumb,'base64');
             if(guideImage.length<4||guideImage.readUInt16BE(0)!==0xffd8)fail(409,'对标帧不可用，请重新拆解。');
           }
-          const expected=libtvPrompt(board,input.group,{sync:true,attachGuide:!!guideImage,guideTime:guide?.time,motion:clip?.info})+(frames.length?frameNote(selected.length):'');
+          if(input.detailCrop){
+            if(!board.item.allowDetailCrop||input.detailConfirmed!==true||guideImage||clip)
+              fail(400,'请单独核对同款局部和上传授权，不能同时附加整帧或动作示范。');
+            detail=await prepareDetail({selection:input.detailCrop,group:g,storyboard:state.storyboard,
+              source:board.item.followSource,readFrames,folder,inspect});
+            if(draft&&input.detailDigest!==detail.digest)fail(409,'结构裁图已变化，请重新预检。');
+          }
+          const expected=libtvPrompt(board,input.group,{sync:true,detailCrop:detail,attachGuide:!!guideImage,guideTime:guide?.time,motion:clip?.info})+(frames.length?frameNote(selected.length):'');
           if(prompt!==expected)fail(409,'生成指令与当前分镜不一致，请在分镜中调整后重新预检。');
           take=takeDescription(board,g);rangeLabel=g.from+'–'+g.end+' 秒 · '+board.variant;
         }
         const refs=[previewToken,prompt,seconds,resolution,sound,take,selected.map(a=>[a.id,a.crop])];
         if(input.attachGuide===true&&!guideImage)fail(400,'当前分镜不支持补充对标帧。');
         if(input.motionDigest!=null&&!clip)fail(400,'当前分镜不能附加动作示范。');
+        if(input.detailCrop&&!detail)fail(400,'当前分镜不支持结构裁图。');
+        if(detail)refs.push(detail);
         if(clip)refs.push(clip.digest);
         if(guideImage)refs.push(createHash('sha256').update(guideImage).digest('hex'));
         if(input.portrait!=null){
@@ -166,7 +214,7 @@ export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGui
       const p=schema?.properties;
       const supports=(field,value)=>p?.[field]?.enum?.some(v=>(v.value??v)===value);
       if(sync&&!supports('enableSound','on'))fail(409,'当前 Mini 未确认支持有声生成。请把对镜台词改为画外音后重新预检。');
-      const n=(selected?.length||1)+portraits.length+Number(!!guideImage);
+      const n=(selected?.length||1)+portraits.length+Number(!!guideImage)+Number(!!detail);
       const mode=clip?'mixed2video':'image2video';
       const range=p?.modeType?.items?.[mode];
       const config=p?.modeType?.mixed2videoConfig;
@@ -187,6 +235,7 @@ export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGui
         await prepare(asset,path(asset),join(folder,name+'.jpg'));
         names.push(name);
       }
+      if(detail)names.push('结构局部');
       if(guideImage){
         await writeFile(join(folder,'动作参考.jpg'),guideImage,{mode:0o600});
         names.push('动作参考');
@@ -200,7 +249,7 @@ export function createLibTV({run=cli,prepare=prepareImage,motion=createMotionGui
         names.push(name);
       }
       if(clip)await writeFile(join(folder,'动作示范.mp4'),clip.bytes,{mode:0o600});
-      const motionInfo=clip?{motion:{...clip.info,digest:clip.digest}}:{};
+      const motionInfo=detail?{detail}:clip?{motion:{...clip.info,digest:clip.digest}}:{};
       // Preflight shares real preparation and capability checks, but stops before any write to LibTV.
       if(!draft)return {...connection,prepared:{...motionInfo,...(sync?{delivery:'sync'}:{}),...(guide?{guide}:{}),images:selected.length,portraits:portraits.length,seconds:input.seconds,resolution:input.resolution}};
       const created=await call('project','create','工作台短片 '+new Date().toISOString().slice(0,19),'--team-id','0');

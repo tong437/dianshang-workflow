@@ -3,7 +3,7 @@
 export function takeDescription(board,g){
   return JSON.stringify([board.product,board.scene,board.shoot.lock,board.casting?.person?.id,board.casting?.person?.version,
     board.variant,board.rows[0]?.line,g.from,g.end,g.source,g.parts,g.lines,g.images,g.portraits,g.direct,g.continuity,g.finish,
-    ...(g.guide?[board.item.guideSource,g.guide]:[])]);
+    ...(g.visualNotes?.length?[g.visualNotes]:[]),...(g.guide?[board.item.guideSource,g.guide]:[])]);
 }
 
 export function takeIssue(board,g,a){

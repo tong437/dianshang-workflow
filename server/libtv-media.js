@@ -60,12 +60,14 @@ export async function collectLibTV({state,input,path,commit,productId,run=cli,in
       const prior=files.find(a=>a.parent===original.id&&JSON.stringify(a.region)===JSON.stringify(region));
       if(prior&&validPack(prior,state.assets))return {entries:[prior]};
       const pack=fresh('image','单包正面',{parent:original.id,region,productId});
+      if(original.category==='营销海报'&&w*h>=.65)throw invalid('请只框选单品，避开海报标题和促销内容。');
       await prepareImage({...original,crop:region},path(original),join(folder,pack.id+'.jpg'));
       if(original.profile){
         try{[pack.profile]=await inspect([join(folder,pack.id+'.jpg')],{crop:true});}
         catch{throw invalid('本地识别失败，裁图尚未保存，请稍后重试。');}
         const reason=cropIssue(pack.profile);
         if(reason)throw invalid(reason);
+        if(original.category==='营销海报')pack.screenedDetail=true;
         if(!validPack(pack,state.assets))throw invalid('裁图和原图的颜色或规格不一致，请只保留同一款。');
       }
       await saveDerived({entries:[pack],folder,path,commit});
@@ -80,6 +82,8 @@ export async function collectLibTV({state,input,path,commit,productId,run=cli,in
     // prevents LibTV from creating any task. Don't poll that as a render.
     if(!task)return {notStarted:true};
     if(task.loading)return {waiting:true,progress:Number(task.progressPercent)||0};
+    if(task.status===3&&/视频总像素过低/.test(task.failedReason||''))
+      throw invalid('LibTV 拒绝了低分辨率的动作示范。请重新提取并核对动作视频，不要重复运行为旧示范创建的任务。积分返还以平台记录为准。');
     if(task.status!==2||!task.taskId||!data.url?.length||data.type!=='video')throw invalid('画布没有可回收的视频，请核对生成结果。');
     const prior=files.filter(a=>a.project===project.uuid&&a.job===task.taskId);
     if(prior.length===2&&prior.every(a=>!a.conflict))return {entries:prior};

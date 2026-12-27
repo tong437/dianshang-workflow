@@ -202,7 +202,7 @@ export function planHtml(board,assets,taskId){
         <div><b>${h(subject)}</b><p>${h(board.item.limit)}</p></div>
       </div>
       <div class="brief-between"><strong>${h(shoot.summary)}</strong><small>${spoken?'对镜 '+spoken+' 句 · ':''}画外音 ${board.rows.length-spoken} 句</small></div>
-      <div class="shoot-strip">${shoot.segments.map(g=>`<button type="button" data-range="${g.index}" data-source="${g.source}" title="${h(segmentNote(g))}"><b>${h(g.label)}</b><small>${g.from}–${g.end} 秒</small></button>`).join('')}</div>
+      <div class="shoot-strip">${shoot.segments.map(g=>`<button type="button" data-range="${g.index}" data-source="${g.source}" title="${h(segmentNote(g))}"><b>${h(g.label)}${g.ai?' · 第 '+(shoot.groups.indexOf(g)+1)+' 段':''}</b><small>${g.from}–${g.end} 秒</small></button>`).join('')}</div>
       ${issues.length?`<p class="script-note">${h(issues.join(' · '))}</p>`:''}
     </div>`;
   }

@@ -33,6 +33,7 @@ export async function readMedia(url,hosts,limit,timeout,transport=fetch){
 }
 
 export function productSource(product){
+  if(product?.platform&&product.platform!=='抖音')return null;
   const evidence=product?.buyinEvidence;
   const id=String(product?.sourceProductId||evidence?.productId||'');
   if(!/^\d{8,24}$/.test(id)||evidence?.productId&&String(evidence.productId)!==id) return null;

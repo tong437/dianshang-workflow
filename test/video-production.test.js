@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createVideoPlan, normalizeVideoPlan, videoBlockers, videoTimeline } from '../dist/video-plan.js';
 import { compositionHtml, renderSubtitles } from '../server/video-render.js';
 import { createVideoProduction } from '../server/video-production.js';
+import { studioVersions, studioStoryboard } from '../dist/video-production-page.js';
 import { createWorkbenchServer } from '../server/index.js';
 
 const assets = [
@@ -56,8 +57,8 @@ test('video state persists independently, has a render preflight, and isolates t
   const directory = await mkdtemp(join(tmpdir(), 'workbench-video-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const buyin = { close: async () => {}, workspace: () => ({ state: {
-    tasks: [{id:'paper',productId:'1',brief:null},{id:'note',productId:'2'}],
-    products: [{id:'1',platform:'抖音'},{id:'2',platform:'小红书'}]
+    tasks: [{id:'paper',productId:'1',brief:null},{id:'note',productId:'2'},{id:'wechat',productId:'3'}],
+    products: [{id:'1',platform:'抖音'},{id:'2',platform:'小红书'},{id:'3',platform:'视频号',name:'新疆西梅干',sourceProductId:'123456789012'}]
   } }) };
   const server = createWorkbenchServer({ buyin, production:createVideoProduction({directory}) });
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -65,6 +66,15 @@ test('video state persists independently, has a render preflight, and isolates t
   const base = `http://127.0.0.1:${server.address().port}/api/video-production/`;
   const fetchJson = (url,method,data) => fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   assert.equal((await fetch(base+'note')).status,404);
+  const wechat=await (await fetch(base+'wechat')).json();
+  assert.equal(wechat.canSource,false);
+  assert.equal(wechat.buyinTarget,null);
+  await mkdir(join(directory,'wechat'),{recursive:true});
+  await writeFile(join(directory,'wechat','production.json'),JSON.stringify({
+    assets:[],versions:[{id:'absent',kind:'libtv',status:'ready'}]
+  }));
+  assert.equal((await fetch(base+'wechat/versions/absent/final.mp4')).status,404);
+  assert.equal((await fetch(base+'wechat')).status,200);
   const initial = await fetch(base+'paper');
   assert.equal(initial.status,200);
   assert.equal((await initial.json()).plan.title,'');
@@ -76,4 +86,41 @@ test('video state persists independently, has a render preflight, and isolates t
   const broken = await fetchJson(base+'paper/renders','POST',{selection:'both'});
   assert.equal(broken.status,400);
   assert.match((await broken.json()).error,/缺画面/);
+});
+
+test('review media is scoped to the finished version and excludes drafts and unrelated files',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'studio-review-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const production=createVideoProduction({directory});
+  const id='12345678-1234-4567-8901-123456789abc';
+  const root=join(directory,'demo'),folder=join(root,'versions',id,'review');
+  await mkdir(folder,{recursive:true});
+  const save=status=>writeFile(join(root,'production.json'),JSON.stringify({
+    assets:[],versions:[{id,kind:'libtv',status}]
+  }));
+  const file=name=>production.getFile('demo','versions',id,name);
+  for(const name of ['voice.m4a','clip0.mp4','private.json','review.json'])await writeFile(join(folder,name),'{}');
+  await save('pending');
+  assert.equal((await production.summary('demo')).featured,undefined);
+  await assert.rejects(file('clip0.mp4'));
+  await save('ready');
+  assert.equal((await production.summary('demo')).featured,id);
+  assert.equal((await file('voice.m4a')).mime,'audio/mp4');
+  assert.equal((await file('clip0.mp4')).path,join(folder,'clip0.mp4'));
+  await assert.rejects(file('private.json'));
+  await assert.rejects(file('../review.json'));
+  await assert.rejects(file('clip3.mp4'));
+});
+
+test('ordinary projects hide old alternatives while keeping current previews and LibTV films',()=>{
+  const plan={item:{kind:'product'}};
+  const draft={input:{route:'smart',seconds:35},concepts:[{plan}]};
+  assert.equal(studioStoryboard(draft),draft);
+  assert.equal(studioStoryboard({...draft,concepts:[{plan},{plan},{plan}]}),null);
+  assert.equal(studioStoryboard({...draft,input:{route:'quick',seconds:35}}),null);
+  assert.equal(studioStoryboard({...draft,input:{route:'director',seconds:20}}),null);
+  const current={kind:'quick-draft',singleOpening:true},film={kind:'libtv'};
+  const all=[{variant:'A'},{kind:'quick-draft',variant:'B'},current,film];
+  assert.deepEqual(studioVersions(all),[current,film]);
+  assert.equal(all.length,4);
 });

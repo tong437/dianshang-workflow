@@ -29,6 +29,7 @@ const staticFiles = new Map([
   ['/material-choice.js', ['material-choice.js', 'text/javascript; charset=utf-8']],
   ['/material-review.js', ['material-review.js', 'text/javascript; charset=utf-8']],
   ['/ai-board.js', ['ai-board.js', 'text/javascript; charset=utf-8']],
+  ['/detail-crop.js', ['detail-crop.js', 'text/javascript; charset=utf-8']],
   ['/libtv.js', ['libtv.js', 'text/javascript; charset=utf-8']],
   ['/script-editor.js', ['script-editor.js', 'text/javascript; charset=utf-8']],
   ['/breakdown.js', ['breakdown.js', 'text/javascript; charset=utf-8']],
@@ -48,6 +49,7 @@ const staticFiles = new Map([
   ['/pilot-page.js', ['pilot-page.js', 'text/javascript; charset=utf-8']],
   ['/reference-intake.js', ['reference-intake.js', 'text/javascript; charset=utf-8']],
   ['/video-plan.js', ['video-plan.js', 'text/javascript; charset=utf-8']],
+  ['/production-review.js', ['production-review.js', 'text/javascript; charset=utf-8']],
   ['/video-production-page.js', ['video-production-page.js', 'text/javascript; charset=utf-8']],
   ['/source-options.js', ['../browser-extension/source-options.js', 'text/javascript; charset=utf-8']],
   ['/products-template.csv', ['products-template.csv', 'text/csv; charset=utf-8']],
@@ -121,10 +123,10 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         const state = buyin.workspace().state;
         const task = state?.tasks.find(item => item.id === id);
-        const record = task && state.products.find(item => item.id === task.productId && item.platform === '抖音');
+        const record = task && state.products.find(item => item.id === task.productId && ['抖音','视频号'].includes(item.platform));
         const product=record&&{...record};
         if (!task || !product) {
-          throw new DiscoveryError(404, '抖音商品任务不存在，请先保存商品任务。');
+          throw new DiscoveryError(404, '短视频商品任务不存在，请先保存商品任务。');
         }
         if(section==='libtv'&&!fileId&&method==='POST'){
           const readFrames=async reference=>{
@@ -220,6 +222,9 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             : savedRefs.find(r => r.id === input.referenceId);
           const refs = ref ? [{ id: ref.id, title: ref.title, url: ref.url, purpose: ref.purpose, notes: ref.notes, transcript: ref.transcript }] : [];
           if (section === 'storyboard') {
+            if(input.useNarration===true&&(!ref||input.narrationReferenceId!==ref.id||input.useDeepSeek!==true||
+              input.route!=='smart'||input.videoStyle!=='C'||![30,35,40].includes(Number(input.seconds))))
+              throw new DiscoveryError(400,'请对当前主对标重新确认整条口播编排。');
             if(input.useVision===true&&(!ref||input.visionReferenceId!==ref.id||input.useDeepSeek!==true||
               input.route!=='smart'||input.videoStyle!=='C'||![30,35,40].includes(Number(input.seconds))))
               throw new DiscoveryError(400,'请对当前主对标重新确认 DeepSeek 视觉跟拍。');
@@ -252,7 +257,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           if (section === 'versions' && name === 'final.mp4' && url.searchParams.has('download')) {
             response.setHeader('Content-Disposition', 'attachment; filename="video-' + fileId + '.mp4"');
           }
-          return streamVideoFile(request, response, await production.getFile(id, section, fileId, name));
+          return await streamVideoFile(request, response, await production.getFile(id, section, fileId, name));
         }
         throw new DiscoveryError(404, '未找到制作功能。');
       }
