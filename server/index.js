@@ -114,6 +114,9 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
     try {
       const url = new URL(request.url, 'http://' + host);
       const path = url.pathname;
+      if(path==='/api/creative-films'&&request.method==='GET'){
+        return json(response,200,await production.listFilms(buyin.workspace().state?.tasks||[]));
+      }
       if(path==='/api/presenters'){
         if(request.method==='GET')return json(response,200,await presenters.list());
         if(request.method==='POST'){
@@ -143,7 +146,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         if(section==='replica'&&!fileId&&method==='POST'){
           const input=await readJson(request,65536);
-          const archive=await creativeArchive.template(input?.archive||{});
+          const archive=input?.archive?.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input?.archive||{});
           const casting=await presenters.resolve(input.casting);
           return json(response,200,await production.prepareReplica(id,product,input,archive,casting));
         }

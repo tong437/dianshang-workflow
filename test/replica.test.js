@@ -93,3 +93,49 @@ test('independent saved replica, optimistic save and LibTV preflight with a fake
   }
   assert.deepEqual(calls,['account','model','account','model']);
 });
+
+test('a reusable finished film preserves cut timing, separates the outdoor shot and isolates product inputs',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'film-test-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const dir=join(directory,'source','versions','v1','review');
+  await mkdir(dir,{recursive:true});
+  const version={id:'v1',kind:'libtv',status:'ready',reusable:true};
+  const publish=v=>writeFile(join(directory,'source','production.json'),JSON.stringify({versions:[v]}));
+  await publish(version);
+  const edges=[0,3.6,4.7,7.8,11];
+  const data={id:'v1',kind:'creative',recipe:{title:'四镜',scene:'车内固定机位'},seconds:11,
+    clips:[{prompt:'旧商品口播'}],shots:edges.slice(1).map((end,i)=>({from:edges[i],end,
+      sample:edges[i]+.2,generate:i?4:5,method:'镜头'+i,reset:i===3,action:'画面中的猫耳朵',
+      camera:'中景',adapt:['靠近','碎窗','拿起商品','街角跑出'][i]}))};
+  const save=()=>writeFile(join(dir,'review.json'),JSON.stringify(data));
+  await save();
+  const prod=createVideoProduction({directory});
+  const ref={id:'source',version:'v1',caseId:'film'};
+  const a=await prod.filmTemplate(ref);
+  assert.deepEqual(await prod.listFilms([{id:'source'},{id:'other'}]),[a]);
+  assert.doesNotMatch(JSON.stringify(a),/旧商品口播/);
+  const asset={...image,id:'hat'};
+  const plan=replicaPlan(a,casting,asset,{label:'针织帽'});
+  const b=replicaBoard(plan,[asset]);
+  assert.equal(b.shoot.billable,17);
+  assert.deepEqual(b.shoot.groups.map(g=>[g.seconds,g.length]),[[5,3.6],[4,1.1],[4,3.1],[4,3.2]]);
+  for(const g of b.shoot.groups){
+    assert.match(g.prompt,/针织帽/);
+    assert.doesNotMatch(g.prompt,/猫耳朵|旧商品口播/);
+    assert.deepEqual(g.images,['hat']);
+  }
+  assert.equal(b.shoot.groups[3].reset,true);
+  assert.doesNotMatch(b.shoot.groups[3].prompt,/车内固定/);
+  const media=b.shoot.groups.map(g=>({id:'clip'+g.index,kind:'video',width:480,height:854,duration:g.seconds,project:'one',take:takeDescription(b,g)}));
+  const state={storyboard:{previewToken:'token',concepts:[{plan}]},assets:[asset],libtvMedia:media};
+  const cut=assembleTimeline(state,{previewToken:'token',concept:0,edit:{order:plan.order},variant:'A',narrator:'captions',clips:media.map(m=>m.id)});
+  assert.deepEqual(cut.parts.map(p=>p.from),edges.slice(0,-1));
+  await assert.rejects(prod.filmTemplate({...ref,id:'../source'}),/不可用/);
+  await assert.rejects(prod.filmTemplate({...ref,version:'v2'}),/不可用/);
+  await publish({...version,reusable:false});
+  assert.deepEqual(await prod.listFilms([{id:'source'}]),[]);
+  await publish(version);
+  data.shots[1].from=0;
+  await save();
+  await assert.rejects(prod.filmTemplate(ref),/不可用/);
+});

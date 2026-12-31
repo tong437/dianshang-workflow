@@ -25,6 +25,7 @@ export function creativePicker(choices,task,draft,mainId,name,initialTemplate){
       <div class="studio-row"><select id="archive-choice" data-archive-choice data-saved="${h(saved?.archive?.version)}"><option value="">不用档案，使用下方模板</option></select>
         <button type="button" class="text-link" data-refresh-archive>刷新档案</button></div>
       <span class="muted-text" data-archive-note></span>
+      <div class="film-links" data-film-choices hidden></div>
     </div>
     <section class="creative-library">
       <div class="brief-between"><strong>创意模板</strong><button class="text-link" type="button" aria-expanded="false" data-library-toggle>全部 ${templates.length} 种 ↓</button></div>
@@ -50,10 +51,28 @@ export function mountCreativePicker(form,{name,task,readSignal,referenceTools}){
   const fit=creativeFit(name);
   const archive=q('archive-choice');
   let entries=[],loaded=false;
+  async function loadFilms(){
+    const box=q('film-choices');
+    try{
+      const response=await fetch('/api/creative-films');
+      if(!response.ok)throw Error();
+      const films=await response.json();
+      box.replaceChildren();
+      for(const film of films){
+        const a=document.createElement('a');
+        a.href='/replica?'+new URLSearchParams({id:film.id,case:'film',version:film.version,task:task.id});
+        a.target='_blank';a.rel='noopener';
+        a.textContent='复用成片 · '+film.title+' ↗';
+        box.append(a);
+      }
+      box.hidden=!films.length;
+    }catch{box.hidden=true;}
+  }
   async function loadArchive(){
     const button=q('refresh-archive');
     if(button.disabled)return;
     button.disabled=true;
+    void loadFilms();
     try{
       const response=await fetch('/api/references/creative',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'list'})});
       if(!response.ok)throw Error();

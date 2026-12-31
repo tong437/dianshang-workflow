@@ -7,7 +7,7 @@ import {mountCut,takeDescription} from './production-cut.js';
 const q=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const jpg=f=>'data:image/jpeg;base64,'+f.thumb;
+const jpg=f=>f.cut||'data:image/jpeg;base64,'+f.thumb;
 const get=async(path,data)=>{
   const response=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
   const result=await response.json();
@@ -44,14 +44,14 @@ function showFrames(plan){
   q('scene').value=plan?.replica.scene??template.scene;
   q('appearance').value=plan?.replica.appearance??template.appearance;
   q('timing').textContent=total+' 秒 · '+beats.length+' 个节拍';
-  q('explanation').textContent='保留原片 '+archive.ranges.map(r=>r.join('–')).join('、')+' 秒。'+
+  q('explanation').textContent=part.film?'左侧是定稿画面。请按新商品调整右侧的握法、比例和展示角度。合成输出无声粗剪，特效和拟音需另做。':'保留原片 '+archive.ranges.map(r=>r.join('–')).join('、')+' 秒。'+
     (window?'横向拖影并入靠近镜头，开头复用破窗片段。左侧为原片，右侧为目标画面的文字设计。':'请根据左侧原片手动替换原商品、人物和接触动作，再保存右侧设计。');
-  q('track').innerHTML=(replay?[[replay,'回放'],[split-replay,'接近目标'],[total-split,'取走与反转']]:[[total,'按核对稿顺序']])
+  q('track').innerHTML=(part.film?beats.map(b=>[b.end-b.start,h(b.label)]):replay?[[replay,'回放'],[split-replay,'接近目标'],[total-split,'取走与反转']]:[[total,'按核对稿顺序']])
     .map(([n,text])=>'<span style="flex:'+n+'">'+text+' · '+n.toFixed(1)+'s</span>').join('');
   q('frames').innerHTML=rows.map((r,i)=>{
     const s=archive.shots[r.index],frame=part.frames[Math.round((s.first+s.last)/2)];
     const samples=[...new Set([s.first,Math.round((s.first+s.last)/2),s.last])].map(n=>part.frames[n]);
-    const evidence='<details><summary>起势、过程与落点</summary><div class="rp-samples">'+samples.map(f=>
+    const evidence=part.film?'':'<details><summary>起势、过程与落点</summary><div class="rp-samples">'+samples.map(f=>
       '<figure><img loading="lazy" alt="原片 '+f.time+' 秒" src="'+jpg(f)+'"><figcaption>'+f.time+'s</figcaption></figure>').join('')+
       '</div><small>'+h(s.interaction)+'</small></details>';
     return '<article><a href="'+q('back').getAttribute('href')+'" target="_blank" rel="noopener"><img alt="原片 '+frame.time+' 秒" src="'+jpg(frame)+'"></a>'+
@@ -60,12 +60,23 @@ function showFrames(plan){
         '<label>目标关键帧与动作<textarea data-direction="'+i+'" rows="3" required maxlength="300">'+h(r.direction)+'</textarea></label>')+'</article>';
   }).join('');
 }
+function previewFilm(message){
+  if(!part?.film)return;
+  showFrames();
+  q('setup').hidden=false;
+  q('setup').querySelector('section').hidden=true;
+  q('frames').closest('section').querySelector('h2').textContent='成片分镜预览';
+  q('setup').querySelectorAll('textarea').forEach(el=>el.readOnly=true);
+  q('save').hidden=true;
+  note('note',message);
+}
 async function init(){
-  const [{state:workspace},docs,cast]=await Promise.all([get('/api/workspace'),archiveRequest({action:'list'}),get('/api/presenters')]);
+  const [{state:workspace},docs,cast,films]=await Promise.all([get('/api/workspace'),archiveRequest({action:'list'}),get('/api/presenters'),get('/api/creative-films')]);
   const cases=docs.flatMap(d=>d.cases.filter(c=>c.approved).map(c=>({...c,work:d.id})));
+  for(const film of films)cases.push({title:'成片 · '+film.title,id:'film',work:film.id,version:film.version,film});
   people=cast.filter(p=>!p.archived&&p.photos?.length);
   for(const c of cases)q('case').add(new Option(c.title,c.version));
-  const picked=cases.find(c=>c.id===params.get('case')&&c.work===params.get('id'))||(!params.has('case')&&cases[0]);
+  const picked=cases.find(c=>c.id===params.get('case')&&c.work===params.get('id')&&(!c.film||c.version===params.get('version')))||(!params.has('case')&&cases[0]);
   if(picked)q('case').value=picked.version;
   q('task').add(new Option('请选择商品任务',''));
   for(const t of workspace.tasks){
@@ -76,18 +87,30 @@ async function init(){
   q('task').value=taskId||'';
   q('case').onchange=q('task').onchange=()=>{
     const c=cases.find(c=>c.version===q('case').value);
-    if(c)location.search=new URLSearchParams({id:c.work,case:c.id,task:q('task').value});
+    if(c)location.search=new URLSearchParams({id:c.work,case:c.id,task:q('task').value,...(c.film?{version:c.version}:{})});
   };
   if(!picked)throw Error('请先在视觉拆解页保存核对稿，再选择有效档案。');
   q('back').href='/creative-analysis?id='+picked.work+'&case='+picked.id;
-  if(!q('task').value)return note('status','选择一个商品任务，开始替换人物与商品。');
+  if(picked.film){
+    q('back').href='/?task='+picked.work+'&stage=versions#briefs';
+    q('back').textContent='← 查看成片';
+    document.querySelector('h1').textContent=picked.film.title;
+    archive=picked.film;
+    part={...picked,frames:archive.shots.map((s,i)=>({time:s.time,cut:'/api/video-production/'+picked.work+'/versions/'+picked.version+'/cut'+i+'.jpg'}))};
+  }
+  if(!q('task').value){
+    previewFilm('选择商品后即可改编。');
+    return note('status','选择一个商品任务，开始替换人物与商品。');
+  }
   if(!people.length)throw Error('请先在人物库添加可用人物。');
   base='/api/video-production/'+encodeURIComponent(taskId);
-  const [doc,production]=await Promise.all([archiveRequest({action:'get',id:picked.work}),get(base)]);
+  const [doc,production]=await Promise.all([picked.film?null:archiveRequest({action:'get',id:picked.work}),get(base)]);
   state=production;
-  part=doc.cases.find(c=>c.id===picked.id&&c.version===picked.version);
-  if(!part?.review)throw Error('档案已变更，请刷新。');
-  archive={...part.review,ranges:part.ranges,id:picked.work,caseId:picked.id,version:part.version};
+  if(!picked.film){
+    part=doc.cases.find(c=>c.id===picked.id&&c.version===picked.version);
+    if(!part?.review)throw Error('档案已变更，请刷新。');
+    archive={...part.review,ranges:part.ranges,id:picked.work,caseId:picked.id,version:part.version};
+  }
   assets=planningAssets(state.assets,state.libtvMedia);
   const images=assets.filter(replicaImage);
   mountPackCrop(q('cropTool'),{sources:state.assets,url:id=>base+'/assets/'+encodeURIComponent(id),post:body=>get(base+'/libtv',body),
@@ -106,7 +129,8 @@ async function init(){
       note('status','已选中单品裁图，原图已保留。');
     }});
   if(!images.length){
-    q('status').innerHTML='还没有可用的单品图。<a href="/?task='+encodeURIComponent(taskId)+'#briefs">前往商品任务补图或裁图 →</a>';
+    q('status').innerHTML='还没有可用的单品图。<a href="/?task='+encodeURIComponent(taskId)+'&library=1#briefs">前往素材库补图 →</a>';
+    previewFilm('补充单品图后即可编辑和保存。');
     return;
   }
   const saved=state.replica?.concepts[0].plan;

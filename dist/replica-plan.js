@@ -34,6 +34,14 @@ function windowReplay(a,beats){
 }
 export function replicaDefaults(a,label){
   const {beats,total}=replicaTiming(a);
+  if(a.caseId==='film'){
+    return {total,replay:0,split:0,window:false,scene:a.scene,
+      appearance:'仅一件商品，外观、大小和材质按图一。手指接触后才随手移动，保持原有结构和正面标识。',
+      beats:beats.map(b=>{
+        const s=a.shots[b.index];
+        return {...b,label:s.purpose,direction:s.adapt,seconds:s.seconds,reset:!!s.reset};
+      })};
+  }
   const window=windowReplay(a,beats);
   const snack=/猫耳朵/.test(label);
   const grip=snack?'捏紧袋顶白色封口，薄袋轻微变形':'握牢商品上缘';
@@ -89,26 +97,29 @@ export function replicaBoard(plan,assets){
   if(!asset)throw Error('单品参考图已失效，请重新选择并保存。');
   const {scene,appearance,replay,split,window}=replica;
   const rows=['hookA',...plan.order].map(key=>({...plan.shots[key],key,asset,line:'',direct:false,sourceTime:plan.shots[key].source,source:'ai'}));
-  const lock=['图一仅参考'+product+'。'+appearance,'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look,scene,
+  const film=replica.archive.caseId==='film';
+  const lock=['图一仅参考'+product+'。'+appearance,'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look,film?'':scene,
     window?'墨镜保持一致。破窗仅用虚构视觉特效，人物无伤。':'','不复制背景广告，不加字幕、贴纸、音乐或口播。'].filter(Boolean).join('\n');
   const groups=[];
   let from=replay;
   while(from<total){
-    const boundary=split>from?split:total;
+    const shot=film&&rows.find(r=>r.start===from);
+    const boundary=film?shot.end:split>from?split:total;
     let end=Math.min(boundary,tenth(from+15));
     if(end<boundary){
       // Prefer a complete beat, reserving four seconds for the next take.
       end=rows.filter(r=>r.end>=from+4&&r.end<=Math.min(end,boundary-4)).at(-1)?.end??tenth(Math.min(end,boundary-4));
     }
     const cues=rows.filter(r=>r.start<end&&r.end>from);
-    const length=tenth(end-from),seconds=Math.max(4,Math.ceil(length));
+    const length=tenth(end-from),seconds=shot?.seconds??Math.max(4,Math.ceil(length));
     const parts=cues.map(r=>tenth(Math.max(0,r.start-from))+'–'+tenth(Math.min(end,r.end)-from)+' 秒　'+r.direction);
-    const prompt=['9:16 竖屏，'+seconds+' 秒，单个连续镜头，无声。',lock,...parts,
+    const continuity=shot?.reset?'切换新场景，按本镜描述重新构图。':scene;
+    const prompt=['9:16 竖屏，'+seconds+' 秒，单个连续镜头，无声。',lock,film?continuity:'',...parts,
       seconds>length?'从 '+length+' 秒起保持末态，留作剪辑余量。':''].filter(Boolean).join('\n');
     if(prompt.length>3000)throw Error('本段提示词超过 3000 字，请缩短动作描述。');
     groups.push({index:groups.length,from,end,length,seconds,trim:tenth(seconds-length),parts,prompt,lines:[],
       label:cues.map(r=>r.label).join(' · '),ai:true,direct:false,source:'ai',images:[asset.id],
-      portraits:casting.person.photos.slice(0,2),finish:cues.at(-1).direction,continuity:scene});
+      portraits:casting.person.photos.slice(0,2),finish:cues.at(-1).direction,continuity,...(shot?.reset?{reset:true}:{})});
     from=end;
   }
   if(replay&&!groups.some(g=>g.from===split&&g.length>=replay))throw Error('回放片段短于开场，请重新核对时间码。');

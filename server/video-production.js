@@ -472,6 +472,40 @@ export function createVideoProduction({
     }
     throw new DiscoveryError(404, '文件不存在或尚未完成。');
   }
+  // A film is opt-in. Only the reusable blocking and timings leave its review,
+  // never the old product, portraits, prompts or uploaded asset identifiers.
+  async function filmTemplate({id,version}){
+    const stale=()=>new DiscoveryError(409,'成片模板已变更或不可用，请刷新后重新选择。');
+    if(typeof id!=='string'||typeof version!=='string'||!validId(id)||!validId(version))throw stale();
+    const v=(await load(id)).versions.find(v=>v.id===version&&v.status==='ready'&&v.kind==='libtv'&&v.reusable);
+    if(!v)throw stale();
+    const dir=join(directory,id,'versions',version,'review');
+    const data=JSON.parse(await readFile(join(dir,'review.json'),'utf8').catch(()=>{throw stale();}));
+    const {recipe,shots,seconds}=data;
+    if(data.id!==version||data.kind!=='creative'||!recipe?.scene||!recipe.title||
+      !Array.isArray(shots)||!shots.length||shots.length>40||shots.at(-1).end!==seconds||seconds>40)throw stale();
+    const rows=shots.map((s,i)=>{
+      if(!s.adapt||s.from!==(shots[i-1]?.end??0)||!(s.end>s.from)||![s.from,s.end].every(t=>Number.isInteger(t*10))||
+        !Number.isInteger(s.generate)||s.generate<4||s.generate>15||s.generate<s.end-s.from||
+        !(s.sample>=s.from&&s.sample<s.end))throw stale();
+      return {start:s.from,end:s.end,first:i,last:i,time:s.sample,action:s.action,camera:s.camera,
+        purpose:s.method,adapt:s.adapt,seconds:s.generate,reset:!!s.reset};
+    });
+    return {id,version,caseId:'film',title:recipe.title,ranges:[[0,seconds]],scene:recipe.scene,shots:rows};
+  }
+  async function listFilms(tasks){
+    const films=[];
+    for(const {id} of tasks){
+      if(!validId(id))continue;
+      const p=await load(id).catch(()=>null);
+      for(const v of p?.versions||[]){
+        if(!v.reusable)continue;
+        const film=await filmTemplate({id,version:v.id}).catch(()=>null);
+        if(film)films.push(film);
+      }
+    }
+    return films;
+  }
   const retrieving=new Set();
   async function prepareReplica(taskId,product,input,archive,casting){
     const state=await summary(taskId,null,product);
@@ -494,7 +528,9 @@ export function createVideoProduction({
       const state=await summary(taskId,null,product);
       if(input?.previewToken&&state.replica?.previewToken===input.previewToken){
         if(!['assemble','preflight','draft'].includes(input.action))throw invalid('请按复刻制作单操作。');
-        if(archive)await archive.template(state.replica.concepts[0].plan.replica.archive);
+        const ref=state.replica.concepts[0].plan.replica.archive;
+        if(ref.caseId==='film')await filmTemplate(ref);
+        else if(archive)await archive.template(ref);
         return {...state,storyboard:state.replica};
       }
       return state;
@@ -562,7 +598,7 @@ export function createVideoProduction({
       })
     });
   }
-  return { prepareReplica,libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
+  return { listFilms,filmTemplate,prepareReplica,libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
 }
 
 export async function streamVideoFile(request, response, file) {
