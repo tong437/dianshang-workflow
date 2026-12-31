@@ -154,9 +154,15 @@ function singlePoster(a){
   return a.category==='营销海报'&&a.productId&&p?.spec&&!p.multi&&!p.environment&&
     p.category==='营销海报'&&p.flags?.every(f=>f==='广告文字');
 }
-export function canCrop(a){
-  if(a.kind!=='image'||a.conflict||a.alternate||a.category==='真人展示'||!['owned','licensed','preview'].includes(a.rights))return false;
+function portraitPoster(a){
   const p=a.profile;
+  return a.category==='真人展示'&&a.screened===true&&a.productId&&p?.category==='真人展示'&&
+    !p.multi&&!p.environment&&p.flags?.length===1&&p.flags[0]==='广告文字';
+}
+export function canCrop(a){
+  if(a.kind!=='image'||a.conflict||a.alternate||!['owned','licensed','preview'].includes(a.rights))return false;
+  const p=a.profile;
+  if(a.category==='真人展示')return !!portraitPoster(a);
   return canReference(a)||!!singlePoster(a)||!!(p?.usable&&!p.multi&&!p.environment&&p.category!=='真人展示'&&
     p.flags.every(flag=>flag==='广告文字'));
 }
@@ -166,6 +172,8 @@ export function validPack(pack,sources){
   if(pack.category!=='单包正面'||pack.conflict||!canReference(pack)||pack.profile?.edgeText)return false;
   const src=sources.find(a=>a.id===pack.parent&&a.kind==='image'&&!a.conflict&&!a.alternate);
   if(!src||!compatible(src,pack))return false;
+  if(src.category==='真人展示')return !!(canCrop(src)&&pack.screenedDetail===true&&pack.productId===src.productId&&
+    pack.profile?.packageFace&&pack.profile.model&&pack.region?.w>0&&pack.region.h>0&&pack.region.w*pack.region.h<.35);
   if(singlePoster(src)&&pack.screenedDetail===true)return !!(pack.productId===src.productId&&pack.profile?.model&&
     pack.region?.w>0&&pack.region.h>0&&pack.region.w*pack.region.h<.65);
   if(canCrop(src)&&!singlePoster(src))return !!(canReference(src)||pack.profile?.model);

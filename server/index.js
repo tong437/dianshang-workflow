@@ -1,6 +1,8 @@
 import {createPresenterLibrary} from './presenters.js';
 import { buyinTarget } from '../dist/product-source.js';
 import { productSource,cardGallery } from './product-material.js';
+import {createCreativeArchive} from './creative-vision.js';
+import {creativeSignal} from './creative-director.js';
 import { routeGuide,referenceCues } from './video-director.js';
 import { createBreakdowns } from './reference-breakdown.js';
 import { createServer } from 'node:http';
@@ -17,6 +19,13 @@ import { createReferenceMedia } from './video-reference-media.js';
 import { creatorHub } from './reference-search.js';
 const hub=creatorHub();
 const staticFiles = new Map([
+  ['/replica', ['replica.html','text/html; charset=utf-8']],
+  ['/replica.js', ['replica.js','text/javascript; charset=utf-8']],
+  ['/replica-plan.js', ['replica-plan.js','text/javascript; charset=utf-8']],
+  ['/replica.css', ['replica.css','text/css; charset=utf-8']],
+  ['/creative-analysis', ['creative-analysis.html','text/html; charset=utf-8']],
+  ['/creative-analysis.js', ['creative-analysis.js','text/javascript; charset=utf-8']],
+  ['/creative-analysis.css', ['creative-analysis.css','text/css; charset=utf-8']],
   ['/product-source.js', ['product-source.js', 'text/javascript; charset=utf-8']],
   ['/shoot-plan.js', ['shoot-plan.js','text/javascript; charset=utf-8']],
   ['/casting.js', ['casting.js','text/javascript; charset=utf-8']],
@@ -24,6 +33,10 @@ const staticFiles = new Map([
   ['/voice-studio.js', ['voice-studio.js', 'text/javascript; charset=utf-8']],
   ['/production-cut.js', ['production-cut.js', 'text/javascript; charset=utf-8']],
   ['/product-story.js', ['product-story.js', 'text/javascript; charset=utf-8']],
+  ['/creative-potential.js', ['creative-potential.js', 'text/javascript; charset=utf-8']],
+  ['/creative-picker.js', ['creative-picker.js', 'text/javascript; charset=utf-8']],
+  ['/creative-scenes.js', ['creative-scenes.js', 'text/javascript; charset=utf-8']],
+  ['/creative-templates.js', ['creative-templates.js', 'text/javascript; charset=utf-8']],
   ['/creative-route.js', ['creative-route.js', 'text/javascript; charset=utf-8']],
   ['/video-style.js', ['video-style.js', 'text/javascript; charset=utf-8']],
   ['/material-choice.js', ['material-choice.js', 'text/javascript; charset=utf-8']],
@@ -88,7 +101,7 @@ async function readJson(request, limit = 24_576) {
 }
 
 export function createWorkbenchServer({ buyin = createBuyinService(), production = createVideoProduction(), presenters=createPresenterLibrary(),
-  breakdowns = createBreakdowns(), readReferenceMedia = createReferenceMedia() } = {}) {
+  creativeArchive=createCreativeArchive(), breakdowns = createBreakdowns(), readReferenceMedia = createReferenceMedia() } = {}) {
   const server = createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -114,7 +127,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         response.writeHead(200,{'Content-Type':mime,'Cache-Control':'private, max-age=3600','Cross-Origin-Resource-Policy':'same-origin'});
         return response.end(bytes);
       }
-      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(guide|libtv|voices|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
+      const video = path.match(/^\/api\/video-production\/([a-zA-Z0-9_-]{1,80})(?:\/(guide|libtv|replica|voices|assets|renders|versions|drafts|storyboard|materials|product-image)(?:\/([a-zA-Z0-9_-]{1,80})(?:\/([a-z.0-9]+))?)?)?$/);
       if (video) {
         const [, id, section, fileId, name] = video;
         const method = request.method;
@@ -128,13 +141,19 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         if (!task || !product) {
           throw new DiscoveryError(404, '短视频商品任务不存在，请先保存商品任务。');
         }
+        if(section==='replica'&&!fileId&&method==='POST'){
+          const input=await readJson(request,65536);
+          const archive=await creativeArchive.template(input?.archive||{});
+          const casting=await presenters.resolve(input.casting);
+          return json(response,200,await production.prepareReplica(id,product,input,archive,casting));
+        }
         if(section==='libtv'&&!fileId&&method==='POST'){
           const readFrames=async reference=>{
             const ref=state.references?.find(r=>r.taskId===id&&r.id===reference.id&&r.url===reference.url);
             if(!ref)throw new DiscoveryError(409,'主对标已变化，请重新编排。');
             return breakdowns.frames(ref.url);
           };
-          return json(response,200,await production.libtvAction(id,product,await readJson(request,65536),presenters,readFrames));
+          return json(response,200,await production.libtvAction(id,product,await readJson(request,65536),presenters,readFrames,creativeArchive));
         }
         const source=productSource(product);
         if(source&&buyin.productHistory&&(!section||section==='materials')){
@@ -147,11 +166,12 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             {commodityId:latest.commodityId,promotionId:latest.promotionId});
         }
         const savedRefs = (state.references || []).filter(ref => ref.taskId === id);
-        if(section==='guide'&&method==='GET'&&fileId&&(!name||name==='frames')){
+        if(section==='guide'&&method==='GET'&&fileId&&(!name||name==='frames'||name==='creative')){
           const ref=savedRefs.find(r=>r.id===fileId);
           if(!ref)throw new DiscoveryError(404,'对标不在当前任务中。');
           if(name==='frames')return json(response,200,await breakdowns.frames(ref.url));
           const mediaAnalysis=ref.transcript?.trim()?null:await breakdowns.forPlan(ref.url);
+          if(name==='creative')return json(response,200,creativeSignal({...ref,mediaAnalysis}));
           return json(response,200,routeGuide({transcript:ref.transcript,mediaAnalysis},product));
         }
         if (!section && method === 'GET') {
@@ -215,10 +235,10 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           if (input.referenceId && !savedRefs.some(r => r.id === input.referenceId)) {
             throw new DiscoveryError(400, '这条参考不在当前任务中。');
           }
-          if (input.referenceId === undefined && preferred.length > 1 && !input.draftId) {
+          if (input.route !== 'creative' && input.referenceId === undefined && preferred.length > 1 && !input.draftId) {
             throw new DiscoveryError(400, '请只选择一条主对标。');
           }
-          const ref = input.referenceId === undefined ? (preferred[0] || (savedRefs.length === 1 ? savedRefs[0] : null))
+          const ref = input.route !== 'creative' && input.referenceId === undefined ? (preferred[0] || (savedRefs.length === 1 ? savedRefs[0] : null))
             : savedRefs.find(r => r.id === input.referenceId);
           const refs = ref ? [{ id: ref.id, title: ref.title, url: ref.url, purpose: ref.purpose, notes: ref.notes, transcript: ref.transcript }] : [];
           if (section === 'storyboard') {
@@ -240,11 +260,23 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
               if(!input.casting.automatic)input.casting.requestedMode=selection.requestedMode===input.casting.mode?selection.requestedMode:'';
               if(input.videoStyle==='A'&&input.casting.mode!=='product')throw new DiscoveryError(400,'商品展示只能使用仅商品模式。');
             }
+            let creativeReference,archive;
+            if(input.route==='creative'&&input.archive){
+              if(input.creativeReferenceId||input.useDeepSeek!==true)throw new DiscoveryError(400,'使用视觉档案需开启 DeepSeek 并清空其他创意参考。');
+              archive=await creativeArchive.template(input.archive);
+              if(ref?.url?.includes('/video/'+archive.id))throw new DiscoveryError(400,'请选择不同于主对标的档案。');
+            }
+            if(input.route==='creative'&&input.creativeReferenceId){
+              const idea=savedRefs.find(r=>r.id===input.creativeReferenceId);
+              if(!idea||idea.id===ref?.id||idea.url&&idea.url===ref?.url)
+                throw new DiscoveryError(400,'请为当前项目选择一条与主对标不同的创意参考。');
+              creativeReference={...idea,mediaAnalysis:idea.transcript?.trim()?null:await breakdowns.forPlan(idea.url)};
+            }
             if (refs.length && !String(input.referenceTranscript || '').trim() && !ref.transcript?.trim()) {
-              refs[0].mediaAnalysis = await breakdowns.forPlan(ref.url) || await readReferenceMedia(ref);
+              refs[0].mediaAnalysis = await breakdowns.forPlan(ref.url) || (input.route==='creative'?null:await readReferenceMedia(ref));
             }
             return json(response, 200, await production.previewQuick(id, input, product, refs, task.profile,
-              {frames:(r,media)=>visionFrames(r,media,breakdowns.frames)}));
+              {creativeReference,archive,frames:(r,media)=>visionFrames(r,media,breakdowns.frames)}));
           }
           return json(response, 202, await production.startQuick(id, input, product, refs));
         }
@@ -260,6 +292,10 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           return await streamVideoFile(request, response, await production.getFile(id, section, fileId, name));
         }
         throw new DiscoveryError(404, '未找到制作功能。');
+      }
+      if(path==='/api/references/creative'&&request.method==='POST'){
+        if(request.headers.origin!=='http://'+host)throw new DiscoveryError(403,'请从本机工作台打开创意档案。');
+        return json(response,200,await creativeArchive.run(await readJson(request,131072)));
       }
       if (path === '/api/references/analysis' && request.method === 'POST') {
         if(request.headers.origin!=='http://'+host) throw new DiscoveryError(403,'请从本机工作台拆解。');

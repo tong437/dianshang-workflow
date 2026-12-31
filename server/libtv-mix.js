@@ -8,6 +8,7 @@ import {videoTimeline} from '../dist/video-plan.js';
 import {takeIssue} from '../dist/production-cut.js';
 import {prepareDraftMedia} from './video-quick-draft.js';
 import {ffmpegPath,inspectClip} from './video-render.js';
+import {replicaBoard} from '../dist/replica-plan.js';
 import {buildBoard} from '../dist/ai-board.js';
 import {productionPlan} from '../dist/libtv.js';
 import {DiscoveryError} from './request-error.js';
@@ -60,6 +61,11 @@ export function editedBoard(state,input){
   if(!plan.item||!plan.casting||!['A','B'].includes(variant)||!edit||!Array.isArray(edit.order)||
     edit.order.length!==plan.order.length||new Set(edit.order).size!==plan.order.length||edit.order.some(k=>!plan.order.includes(k)))
     throw invalid('请用当前商品和人物重新编排完整分镜。');
+  if(plan.replica){
+    if(variant!=='A'||edit.order.some((k,i)=>k!==plan.order[i]))throw invalid('请按已保存的复刻稿制作。');
+    const assets=planningAssets(state.assets,state.libtvMedia);
+    try{return {board:replicaBoard(plan,assets),plan,assets};}catch(e){throw invalid(e.message);}
+  }
   plan.order=edit.order;
   if(typeof edit.continuity==='string')plan.continuity=edit.continuity.trim().slice(0,120);
   for(const [key,shot] of Object.entries(plan.shots)){
@@ -129,6 +135,15 @@ export function assembleTimeline(state,input){
     pictures[asset.id]=asset;
     parts.push({id:asset.id,from:segment.from,duration:segment.length,source:segment.source,layout:plan.shots[segment.lines[0]?.key]?.layout});
   }
+  if(plan.replica){
+    if(input.narrator!=='captions')throw invalid('复刻稿只合成无声画面。');
+    const {replay,split}=plan.replica;
+    if(replay){
+      const take=parts.find(p=>p.from===split);
+      if(!take||take.duration<replay)throw invalid('缺少可回放的完整动作。');
+      parts.unshift({...take,from:0,duration:replay,source:'replay'});
+    }
+  }
   for(const row of board.rows){
     const shot=plan.shots[row.key];
     shot.native=native.get(row.key);
@@ -137,7 +152,7 @@ export function assembleTimeline(state,input){
   }
   plan.previewOnly=true;
   plan.total=board.total;
-  plan.title=board.title+' · 开头 '+board.variant;
+  plan.title=plan.replica?board.title:board.title+' · 开头 '+board.variant;
   return {plan,pictures,parts,variant:board.variant,captionsOnly:input.narrator==='captions'};
 }
 
@@ -163,7 +178,7 @@ export async function renderHybrid({version,selection,directory,path,speech}){
   const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:180000});
   const rows=videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}));
   const spoken=narrationTimeline(rows);
-  const cues=track?.meta.cues||captionCues(spoken);
+  const cues=plan.replica?[]:track?.meta.cues||captionCues(spoken);
   const parts=selection.parts||rows.map(r=>({id:r.pictureId,from:r.start,duration:r.duration,layout:r.layout}));
   const filename=id=>assets[id].id+assets[id].ext;
   const scenes=parts.map(p=>({start:p.from,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
@@ -192,6 +207,6 @@ export async function renderHybrid({version,selection,directory,path,speech}){
   if(info.audio!==!!(track||audio.length)||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
     throw new Error('成片未通过时长、音轨或尺寸检查。');
   await writeFile(join(directory,'captions.srt'),subtitleFile(cues));
-  const audioSource=track?track.meta.model+' 连续配音':[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
+  const audioSource=plan.replica?'无声复刻':track?track.meta.model+' 连续配音':[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
   await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,voiceTrack:track?.meta,assets,audioSource,info},null,2));
 }

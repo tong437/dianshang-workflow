@@ -55,7 +55,7 @@ function renderBrief(board,g,sync,guide,motion){
     '动作先行':'首帧进入动作','细节引入':'局部引出整体','回到日常':'让动作落在日常环境里'
   }[l.method])).filter(Boolean);
   return [
-    subject+' · '+g.seconds+' 秒。'+(handOnly?'9:16 竖屏，生活实拍感。':board.scene),
+    subject+' · '+g.seconds+' 秒。'+(handOnly&&!board.creative?'9:16 竖屏，生活实拍感。':board.scene),
     board.shoot.lock,
     ...(g.visualNotes||[]),
     (board.item?.supplement&&g.side==='reverse'?
@@ -78,6 +78,7 @@ function renderBrief(board,g,sync,guide,motion){
 export function libtvPrompt(board,index,{sync=!!board.item,attachGuide=false,guideTime,motion,detailCrop}={}) {
   const g=windowFor(board,index);
   if(!g&&board.shoot)return '本版全部为本地画面或待补实拍，没有需生成的片段。';
+  if(board.replica)return g.prompt;
   if(g?.ai&&board.shoot&&index>=0){
     const guide=attachGuide&&g.guides?.find(f=>f.time===(guideTime??g.guide.time));
     return renderBrief(board,g,sync,guide,motion)+(detailCrop?
@@ -268,7 +269,7 @@ export function mountLibTV(root,{taskId,assets,token,projects,frames,media=[],so
     for(const btn of shoot?.querySelectorAll('[data-range][data-source="ai"]')||[]){
       btn.setAttribute('aria-pressed',String(board.shoot.segments[+btn.dataset.range]===group()));
     }
-    get('sound').textContent=group().direct?'9:16 · 同步普通话 · 先检查有声能力':'9:16 · 无声画面 · 旁白后配';
+    get('sound').textContent=board.replica?'9:16 · 无声复刻':group().direct?'9:16 · 同步普通话 · 先检查有声能力':'9:16 · 无声画面 · 旁白后配';
     get('preflight').textContent=[group().action?'单动作试片仅验证外观和动作。':'',group().direct&&'保留模型原声，回收后逐句核对口型。',issue||
       ('商品图 '+selected.length+' 张'+(details.length?' · '+details.join('、'):'')+(portrait()?' · 人物图 '+portrait().photos.length+' 张':'')+(detail.current()?' · 对标局部 1 张':'')+(recovery.frameId()?' · 上一段末帧':''))].filter(Boolean).join(' ');
     get('person-consent').disabled=busy;
@@ -481,6 +482,88 @@ export function productionPrompt(board,part){
 
 
 // Local media is task-scoped. Only an explicit draft submission can upload it.
+const cropMarkup=`    <details data-editor><summary>本地裁图 · 提取同款商品</summary>
+      <div class="pack-picker"><canvas width="360" height="360" aria-label="拖动框选商品"></canvas>
+        <div><label>商品原图<select data-source></select></label>
+        <p>在左图拖动，框住完整商品，避开人物、广告文字和其他款式。可重复框选。</p>
+        <canvas width="140" height="208" data-preview></canvas>
+        <button type="button" class="button secondary small" data-crop>检查并保存裁图</button><p role="status" data-crop-status></p></div></div>
+    </details>
+`;
+
+export function mountPackCrop(host,{sources,url,post,saved}){
+  host.innerHTML=cropMarkup;
+  const get=k=>host.querySelector('[data-'+k+']');
+  const candidates=sources.filter(a=>a.category!=='单包正面'&&canCrop(a));
+  if(!candidates.length){host.hidden=true;return;}
+  candidates.forEach((a,i)=>get('source').add(new Option('图 '+(i+1)+' · '+a.category,a.id)));
+  bindCrop({host,get,url,post,saved});
+}
+
+function bindCrop({host,get,url,post,saved,busy=()=>{}}){
+  let working=false;
+  const canvas=host.querySelector('canvas'),preview=get('preview');
+  let img,rect,start;
+  const draw=()=>{
+    const ctx=canvas.getContext('2d'),p=preview.getContext('2d');
+    const {x,y,w,h}=rect;
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const pixels=ctx.getImageData(x,y,w,h);
+    ctx.fillStyle='#05183599';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.putImageData(pixels,x,y);
+    p.clearRect(0,0,140,208);
+    const k=Math.min(140/w,208/h);
+    p.drawImage(canvas,x,y,w,h,(140-w*k)/2,(208-h*k)/2,w*k,h*k);
+    ctx.lineWidth=2;ctx.strokeStyle='#40fada';ctx.strokeRect(x,y,w,h);
+
+  };
+  get('source').onchange=()=>{
+    img=new Image();rect=null;start=null;get('crop-status').textContent='';
+    const current=img;
+    get('crop').disabled=true;
+    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+    preview.getContext('2d').clearRect(0,0,140,208);
+    if(!get('source').value)return;
+    img.onload=()=>{
+      if(current!==img)return;
+      canvas.height=Math.round(360*img.height/img.width);
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(img,0,0,360,canvas.height);
+      rect=!get('hybrid')||get('hybrid').hidden?{x:0,y:0,w:360,h:canvas.height}:suggestPack(ctx.getImageData(0,0,360,canvas.height));
+      draw();get('crop').disabled=false;
+    };
+    img.src=url(get('source').value);
+  };
+  const point=e=>{
+    const b=canvas.getBoundingClientRect();
+    return {x:Math.max(0,Math.min(canvas.width,Math.round((e.clientX-b.left)/b.width*canvas.width))),
+      y:Math.max(0,Math.min(canvas.height,Math.round((e.clientY-b.top)/b.height*canvas.height)))};
+  };
+  canvas.onpointerdown=e=>{
+    if(!rect)return;
+    start=point(e);canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove=e=>{
+    if(!start||!rect)return;
+    const {x,y}=point(e),w=Math.abs(x-start.x),h=Math.abs(y-start.y);
+    if(w<4||h<4)return;
+    rect={x:Math.min(x,start.x),y:Math.min(y,start.y),w,h};draw();
+  };
+  canvas.onpointerup=canvas.onpointercancel=()=>{start=null;};
+  get('source').onchange();
+  get('crop').onclick=async()=>{
+    if(!rect||working)return;
+    working=true;busy(true);get('crop').disabled=true;get('source').disabled=true;get('crop-status').textContent='正在本地处理裁图…';
+    const crop={x:rect.x/360,y:rect.y/canvas.height,w:rect.w/360,h:rect.h/canvas.height};
+    try{
+      const {entries}=await post({action:'crop',id:get('source').value,crop});
+      saved(entries);
+      get('crop-status').textContent='';get('editor').open=false;
+    }catch(e){get('crop-status').textContent=e.message;}
+    finally{working=false;busy(false);get('crop').disabled=false;get('source').disabled=false;}
+  };
+}
+
 function mountMedia({host,photos,cropSources,history,media,token,taskId,concept,onChange,onMedia}){
   const base='/api/video-production/'+encodeURIComponent(taskId);
   const url=id=>base+'/assets/'+encodeURIComponent(id);
@@ -490,13 +573,7 @@ function mountMedia({host,photos,cropSources,history,media,token,taskId,concept,
     <div data-clips class="clip-row"></div>
     <p class="board-meta" data-sync-status role="status"></p>
     </details>
-    <details data-editor><summary>本地裁图 · 提取同款商品</summary>
-      <div class="pack-picker"><canvas width="360" height="360" aria-label="拖动框选商品"></canvas>
-        <div><label>商品原图<select data-source></select></label>
-        <p>在左图拖动，框住完整商品，避开广告文字和其他款式。可重复框选。</p>
-        <canvas width="140" height="208" data-preview></canvas>
-        <button type="button" class="button secondary small" data-crop>检查并保存裁图</button><p role="status" data-crop-status></p></div></div>
-    </details>
+    ${cropMarkup}
     <div class="libtv-settings">
       <label>商品裁图<select data-pack></select></label>
       <label>衔接场景<select data-frame></select></label>
@@ -643,66 +720,10 @@ function mountMedia({host,photos,cropSources,history,media,token,taskId,concept,
     }catch(e){status.textContent=e.message;}
     finally{btn.disabled=false;onChange();}
   };
-  const canvas=host.querySelector('canvas'),preview=get('preview');
-  let img,rect,start;
-  const draw=()=>{
-    const ctx=canvas.getContext('2d'),p=preview.getContext('2d');
-    const {x,y,w,h}=rect;
-    ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    const pixels=ctx.getImageData(x,y,w,h);
-    ctx.fillStyle='#05183599';ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.putImageData(pixels,x,y);
-    p.clearRect(0,0,140,208);
-    const k=Math.min(140/w,208/h);
-    p.drawImage(canvas,x,y,w,h,(140-w*k)/2,(208-h*k)/2,w*k,h*k);
-    ctx.lineWidth=2;ctx.strokeStyle='#40fada';ctx.strokeRect(x,y,w,h);
-
-  };
-  get('source').onchange=()=>{
-    img=new Image();rect=null;start=null;get('crop-status').textContent='';
-    const current=img;
-    get('crop').disabled=true;
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    preview.getContext('2d').clearRect(0,0,140,208);
-    if(!get('source').value)return;
-    img.onload=()=>{
-      if(current!==img)return;
-      canvas.height=Math.round(360*img.height/img.width);
-      const ctx=canvas.getContext('2d',{willReadFrequently:true});
-      ctx.drawImage(img,0,0,360,canvas.height);
-      rect=get('hybrid').hidden?{x:0,y:0,w:360,h:canvas.height}:suggestPack(ctx.getImageData(0,0,360,canvas.height));
-      draw();get('crop').disabled=false;
-    };
-    img.src=url(get('source').value);
-  };
-  const point=e=>{
-    const b=canvas.getBoundingClientRect();
-    return {x:Math.max(0,Math.min(canvas.width,Math.round((e.clientX-b.left)/b.width*canvas.width))),
-      y:Math.max(0,Math.min(canvas.height,Math.round((e.clientY-b.top)/b.height*canvas.height)))};
-  };
-  canvas.onpointerdown=e=>{
-    if(!rect)return;
-    start=point(e);canvas.setPointerCapture(e.pointerId);
-  };
-  canvas.onpointermove=e=>{
-    if(!start||!rect)return;
-    const {x,y}=point(e),w=Math.abs(x-start.x),h=Math.abs(y-start.y);
-    if(w<4||h<4)return;
-    rect={x:Math.min(x,start.x),y:Math.min(y,start.y),w,h};draw();
-  };
-  canvas.onpointerup=canvas.onpointercancel=()=>{start=null;};
-  get('source').onchange();
-  get('crop').onclick=async()=>{
-    if(!rect||working)return;
-    working=true;get('crop').disabled=true;get('source').disabled=true;get('crop-status').textContent='正在本地处理裁图…';
-    const crop={x:rect.x/360,y:rect.y/canvas.height,w:rect.w/360,h:rect.h/canvas.height};
-    try{
-      const {entries}=await post({action:'crop',id:get('source').value,crop});
-      merge(entries);redraw();get('pack').value=entries[0].id;picks();onMedia('crop',entries[0]);
-      get('crop-status').textContent='';get('editor').open=false;get('sync-status').textContent='已保存商品裁图，原图保留。';
-    }catch(e){get('crop-status').textContent=e.message;}
-    finally{working=false;get('crop').disabled=false;get('source').disabled=false;}
-  };
+  bindCrop({host,get,url,post,busy:value=>{working=value;},saved:entries=>{
+    merge(entries);redraw();get('pack').value=entries[0].id;picks();onMedia('crop',entries[0]);
+    get('sync-status').textContent='已保存商品裁图，原图保留。';
+  }});
   redraw();
   return {imageId,frameId,afterDraft(){
     get('recovered').hidden=false;get('sync').disabled=false;attempts=0;clearTimeout(timer);

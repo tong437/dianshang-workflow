@@ -9,9 +9,10 @@ export function takeDescription(board,g){
 export function takeIssue(board,g,a){
   if(!a||a.conflict||a.kind!=='video'||!a.project)return '请先回收本段画布视频';
   if(!Number.isFinite(a.duration)||a.duration+.06<g.length||!(a.height>a.width))return '需要足够时长的竖屏视频';
+  if(board.replica&&!a.take)return '复刻只使用本分镜绑定的画面';
   if(a.take&&a.take!==takeDescription(board,g))return '片段对应旧分镜或其他版本';
   if(g.side&&!a.take)return '两面试戴只能使用已绑定本镜商品图的回收视频';
-  if(g.reset&&a.frameFrom)return '换面镜头不能沿用上一面的末帧';
+  if(g.reset&&a.frameFrom)return board.creative?'创意开场切到正文时不用上一段末帧':'换面镜头不能沿用上一面的末帧';
   if(g.direct&&(!a.audio||a.delivery!=='sync'||!a.take))return '对镜段需要与台词匹配的原声音轨';
   if(!g.direct&&a.delivery==='sync')return '画外音不能覆盖对镜口播';
   return '';
@@ -80,7 +81,11 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
       '<button type="button" class="button primary" data-assemble>合成竖屏审片稿</button></div>'+
       '<p class="board-meta">按当前时间轴剪去余量，保留对镜原声，输出 1080 × 1920 和 SRT。只在本机合成。</p><p role="status" data-mix-note></p>';
     q('sync-review').hidden=!next.shoot.groups.some(g=>g.direct);
-    q('narrator').closest('label').hidden=next.rows.every(r=>r.direct);
+    if(next.replica){
+      q('narrator').value='captions';
+      root.querySelector('.board-meta').textContent='按制作单裁去余量'+(next.replica.replay?'，复用后段开场':'')+'，在本机输出 1080 × 1920 无声审片稿。';
+    }
+    q('narrator').closest('label').hidden=!!next.replica||next.rows.every(r=>r.direct);
     for(const g of next.shoot.groups){
       const eligible=clips.filter(a=>!takeIssue(next,g,a));
       const label=document.createElement('label'),select=document.createElement('select');
@@ -92,7 +97,7 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
       for(const a of eligible)select.append(new Option((a.take?'当前分镜':'旧试片')+' · '+a.category+' · '+a.duration+' 秒 · '+a.id.slice(0,5),a.id));
       select.value=selected?.id||'';
       select.disabled=!eligible.length;
-      label.append(g.from+'–'+g.end+' 秒 '+(g.direct?'· 对镜原声':'· 画外音'),select,preview);
+      label.append(g.from+'–'+g.end+' 秒 '+(next.replica?'· 无声':g.direct?'· 对镜原声':'· 画外音'),select,preview);
       q('takes').append(label);
       function previewTake(){
         preview.pause();

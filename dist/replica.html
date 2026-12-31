@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原时长复刻 · AI 创意带货</title>
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/replica.css">
+<script type="module" src="/replica.js"></script>
+</head>
+<body>
+<div class="rp">
+<nav><a id="back" href="/creative-analysis">← 视觉拆解</a><b>AI 创意带货　/　原时长复刻</b><a href="/#briefs">创作设置 →</a></nav>
+<div class="rp-row"><h1>原时长复刻</h1><a href="#compare">成片对照 ↓</a></div>
+<p>沿用已核对的动作和时间码，替换人物与商品。复刻稿独立保存，原有分镜继续保留。</p>
+<section class="rp-grid">
+<label>已核对的创意<select id="case"></select></label><label>商品任务<select id="task"></select></label>
+</section>
+<p id="status" role="status">正在读取本地档案…</p>
+<div id="cropTool"></div>
+<form id="setup" hidden>
+<section>
+<h2>01　人物与商品</h2>
+<div class="rp-grid">
+<div class="rp-pick"><img id="portrait" alt="人物参考图"><label>出镜人物<select id="actor"></select></label></div>
+<div class="rp-pick"><a id="pack-link" target="_blank" rel="noopener"><img id="pack" alt="商品参考图"></a><div><label>单品图<select id="asset"></select></label><label>商品短名<input required id="label" maxlength="32"></label></div></div>
+<label>场景与机位<textarea required id="scene" maxlength="180" rows="3"></textarea></label>
+<label>商品外观与接触要求<textarea required id="appearance" maxlength="180" rows="3"></textarea></label>
+</div>
+<p>原片只在本机对照。提交制作时使用选定商品、人物及可选的上段末帧。请先确认素材授权。</p>
+</section>
+<section>
+<div class="rp-row"><h2>02　关键帧与动作</h2><b id="timing"></b></div>
+<p id="explanation"></p><div id="track"></div>
+<div id="frames"></div>
+<div class="rp-row save"><span id="note" role="status"></span><button class="button primary" id="save">保存复刻稿并生成制作单</button></div>
+</section>
+</form>
+<div id="ready" hidden>
+<section>
+<div class="rp-row"><h2>03　LibTV 制作单</h2><button class="button secondary" id="export">导出制作单</button></div>
+<p id="bill"></p><div id="groups"></div>
+<details class="ai-board" data-libtv></details>
+<details class="ai-board final-cut" data-cut></details>
+<p id="render" role="status"></p>
+</section>
+<section id="compare">
+<h2>04　成片对照</h2>
+<p>打开本次合成的审片稿，或选择本地视频。点击节拍逐帧对照，按动作、商品和剧情分别记录偏差。视频留在本机。</p>
+<div class="rp-grid"><label>本次合成<select id="versions"></select></label><label>本地成片<input type="file" accept="video/*" id="file"></label></div>
+<p id="check" role="status"></p>
+<div id="inspection" hidden>
+<div id="steps"></div>
+<div class="rp-row scrub"><button id="prev" class="button secondary">← 上一帧</button><input id="scrub" type="range" aria-label="原片采样帧" step="1"><button id="next" class="button secondary">下一帧 →</button></div>
+<div class="rp-pair"><figure><img alt="对应原片关键帧" id="original"><figcaption id="original-time"></figcaption></figure>
+<figure><video controls muted playsinline id="output"></video><figcaption id="target-time"></figcaption></figure>
+<div><h3 id="beat"></h3><p id="target"></p><div id="scores"></div>
+<label>偏差与调整建议<input id="remark" maxlength="200"></label>
+<div class="rp-row"><span id="count"></span><button class="button secondary" id="report">导出对照记录</button></div></div>
+</div></div>
+</section></div>
+</div></body></html>

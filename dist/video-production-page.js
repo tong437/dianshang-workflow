@@ -1,3 +1,4 @@
+import {creativePicker,mountCreativePicker} from './creative-picker.js';
 import {pickerHtml} from './presenters.js';
 import {materialReview,bindMaterialReview} from './material-review.js';
 import {routes,mountRoutes} from './creative-route.js';
@@ -60,7 +61,7 @@ export function studioVersions(versions){
 }
 export function studioStoryboard(draft){
   return draft?.concepts?.length===1&&draft.concepts[0].plan?.item&&
-    ['smart','director'].includes(draft.input?.route)&&[30,35,40].includes(draft.input.seconds)?draft:null;
+    ['smart','director','creative'].includes(draft.input?.route)&&[30,35,40].includes(draft.input.seconds)?draft:null;
 }
 
 function renderVersions(container, versions, storyboard, base) {
@@ -120,7 +121,7 @@ function renderVersions(container, versions, storyboard, base) {
   select((keep&&versions.find(v=>v.id===review.dataset.id))||versions[0]);
 }
 
-function quickEditor(state, draft, task, productLabel,people) {
+function quickEditor(state,draft,task,productLabel,people,productName,openCreative,initialTemplate) {
   const pictures = planningAssets(state.assets,state.libtvMedia).filter(a=>!a.alternate&&!a.conflict && a.kind!=='voice'&&(!a.profile||a.profile.usable));
   const conflicts = state.assets.filter(a=>a.conflict);
   const choices = state.referenceChoices || [];
@@ -132,6 +133,12 @@ function quickEditor(state, draft, task, productLabel,people) {
   return `<form data-brief-view="setup" class="brief-setup" data-quick-draft>
     <section class="panel brief-card brief-direction">
       <div class="brief-between"><h2>创作方向</h2>${draft?'<button type="button" class="text-link" data-brief-go="script">继续编辑 →</button>':''}</div>
+      <div class="route-settings">
+        <div class="brief-between"><strong data-route-label></strong><button type="button" class="text-link" data-route-auto hidden>恢复推荐</button></div>
+        <input type="hidden" name="route" value="${escape(openCreative?'creative':same&&draft.input.route!=='quick'?draft.input.route||'':'')}">
+        <div class="creation-options">${Object.entries(routes).filter(([k])=>k!=='quick').map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
+        <p data-route-note></p>
+      </div>
       <div class="field">
         <div class="brief-between"><label for="brief-ref">主对标 <span class="muted-text">可选 · 已入库 ${choices.length} 条</span></label><span class="brief-ref-tools" data-reference-tools></span></div>
         <select id="brief-ref" name="referenceId">
@@ -139,19 +146,14 @@ function quickEditor(state, draft, task, productLabel,people) {
           ${choices.map(ref=>`<option value="${escape(ref.id)}" ${refId===ref.id?'selected':''}>${escape(ref.title)}</option>`).join('')}
         </select>
       </div>
-      <div class="creation-guide">
+      <div class="creation-guide" data-guide-card>
         <strong data-guide-title></strong><p data-guide-summary></p>
         <div data-guide-selection aria-live="polite" hidden></div>
         <details data-guide-details hidden><summary></summary><p data-guide-evidence></p><ul data-guide-actions></ul>
           <p>依据本机抽帧或文稿推测，不能据此确定人物身份或对口型。对标原片不上传。</p>
         </details>
       </div>
-      <details class="brief-supplement route-settings"><summary>编排方式 <span data-route-label></span></summary>
-        <div class="brief-between"><strong>创作路线</strong><button type="button" class="text-link" data-route-auto hidden>恢复推荐</button></div>
-        <input type="hidden" name="route" value="${escape(same&&draft.input.route!=='quick'?draft.input.route||'':'')}">
-        <div class="creation-options">${Object.entries(routes).filter(([k])=>k!=='quick').map(([k,r])=>`<button type="button" data-route-choice="${k}">${r.label}<small></small></button>`).join('')}</div>
-        <p data-route-note></p>
-      </details>
+      ${creativePicker(choices,task,draft,refId,productName,initialTemplate)}
       <div class="brief-pair">
         <label class="field">商品短名<input name="productLabel" maxlength="22" placeholder="留空自动提取" value="${escape(task.profile?.label||draft?.input.productLabel||productLabel)}"></label>
         <label class="field">目标时长<select name="seconds">${[30,35,40].map(n=>`<option value="${n}" ${([30,35,40].includes(draft?.input.seconds)?draft.input.seconds:35)===n?'selected':''}>${n} 秒</option>`).join('')}</select></label>
@@ -162,7 +164,7 @@ function quickEditor(state, draft, task, productLabel,people) {
         <p class="muted-text">保留原片提到的手感、材质和日常感受。配色有变化时略去具体颜色。不同款只借拍法时可取消。</p>
       </div>
       <div class="brief-ai">
-        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" ${state.deepseekConfigured && (draft?.input.useDeepSeek ?? false) ? 'checked' : ''} ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
+        <label class="reference-reviewed"><input type="checkbox" name="useDeepSeek" autocomplete="off" ${state.deepseekConfigured ? '' : 'disabled'}>${state.deepseekConfigured?'使用 DeepSeek':'本地编排'}</label>
       <div data-vision-option hidden>
         <label class="reference-reviewed"><input type="checkbox" name="useVision" autocomplete="off">让 DeepSeek 看主对标关键帧并选择片段</label>
         <p class="muted-text">勾选即确认有权发送本次主对标的关键帧（可能含真人）、转写、字幕、画面文字和编导笔记。每段最多 3 帧。选段后仅对缺失镜头分批补看，最多 4 次视觉请求。会同时选中下方的整条口播，可单独取消。按用量计费。不会向 LibTV 自动提交原片或关键帧。</p>
@@ -178,7 +180,8 @@ function quickEditor(state, draft, task, productLabel,people) {
         <label class="field" data-narration-details hidden>对标与本款的差异（选填）<textarea rows="2" name="narrationDifferences" maxlength="200" placeholder="例如，对标有侧灯和红灯，本款未确认，请略过。已核实的卖点填在商品资料里。">${escape(draft?.input.narrationDifferences)}</textarea></label>
       </div>
       <details class="brief-cost" data-cost><summary>可能产生 API 费用 · 查看发送内容</summary>
-        <p>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。未勾选视觉和整条口播时不发送对标原文和图片。勾选后会额外发送上方列出的相应资料。均不附上人物库照片、原视频、原声音频或作品链接。</p></details>
+        <p data-creative-disclosure hidden>一次文字请求，发送商品短名、已核实事实、人群场景、创意要求、出镜方式、语气、模板草案、目标时长及参考作品的抽象拍法和时间点。选用视觉档案时会发送核对稿文字。不发送原片、图片、笔记原文、转写、商品链接或人物照片。</p>
+        <p data-follow-disclosure>发送商品短名、事实正文、人群场景、创意要求、出镜方式、讲述风格、目标时长、对标时序、分析标签、画面推测、逐镜动作及待润色口播、素材类别、审片标记和时长。未勾选视觉和整条口播时不发送对标原文和图片。勾选后会额外发送上方列出的相应资料。均不附上人物库照片、原视频、原声音频或作品链接。</p></details>
       <p class="muted-text" data-local-note hidden>跟拍优先沿用主对标口播，缺少可用原句时才补写。</p>
       </div>
       <div class="brief-generate">
@@ -217,7 +220,8 @@ function quickEditor(state, draft, task, productLabel,people) {
       <div class="brief-media">
         <strong>指定素材 <small>选填</small></strong>
         ${pictures.length ? `<select name="assetId" aria-label="画面素材"><option value="">自动分配 · ${pictures.length} 份可用</option>
-          ${pictures.map(a=>`<option value="${escape(a.id)}" ${draft?.input.assetId===a.id?'selected':''}>${escape(a.name)}</option>`).join('')}</select>` : '<p>可以先写脚本、听配音，之后再补图或视频。</p>'}
+          ${pictures.map(a=>`<option value="${escape(a.id)}" data-kind="${escape(a.kind)}" ${draft?.input.assetId===a.id?'selected':''}>${escape(a.name)}</option>`).join('')}</select>` : '<p>可以先写脚本、听配音，之后再补图或视频。</p>'}
+        <small data-creative-video-note hidden>这里选基准图。实拍视频请到「脚本与分镜」绑定到指定镜头。</small>
         ${conflicts.length?`<details class="brief-conflict"><summary>${conflicts.length} 张图片疑似不符，已排除</summary>${conflicts.map(a=>`<p>${escape(a.name)} · ${escape(a.conflict)}</p>`).join('')}</details>`:''}
       </div>
       </section>
@@ -231,7 +235,7 @@ function quickEditor(state, draft, task, productLabel,people) {
   </section>`;
 }
 
-export async function mountVideoProduction(panel, task, {openSetup=false,openLibrary=false,reviewStage,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
+export async function mountVideoProduction(panel, task, {openSetup=false,openCreative=false,initialTemplate='',openLibrary=false,productName='',reviewStage,readBuyin,readPreview,hasDetailSources,sourceLink='',productLabel='',referenceTools=()=>''}={}) {
   if (!panel || !task) return;
   const base = '/api/video-production/' + encodeURIComponent(task.id);
   let state;
@@ -278,7 +282,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
         const record=await request(url+'/review.json');
         if(!panel.isConnected)return;
         if(record.id!==version.id)throw Error('成片版本不一致');
-        const edit=library=>mountVideoProduction(panel,task,{openLibrary:library,openSetup:!library,
+        const edit=(library,creative)=>mountVideoProduction(panel,task,{openCreative:!!creative,productName,openLibrary:library,openSetup:!library,
           readBuyin,readPreview,hasDetailSources,sourceLink,productLabel,referenceTools});
         mountReview(panel,record,url,edit,reviewStage);
         return;
@@ -354,15 +358,36 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     const tools=form.querySelector('[data-reference-tools]');
     const transcript=form.querySelector('[data-transcript]');
     const updateMaterials=bindMaterialReview(form,usable,task.id,storyboard?.input.materials);
-    function updateStyle(type){
+    const suppliedLabel=fields.productLabel.value;
+    // The hat storyboard follows a single item even when a listing also
+    // mentions gloves. Preserve the full search label outside the new route.
+    const soloLabel=suppliedLabel.replace(/针织帽和手套$/,'针织帽');
+    let automaticLabel=suppliedLabel;
+    function updateStyle(type,route){
+      if(fields.productLabel.value===automaticLabel){
+        automaticLabel=route==='creative'?soloLabel:suppliedLabel;
+        fields.productLabel.value=automaticLabel;
+      }
+      if(fields.assetId){
+        const options=[...fields.assetId.options].slice(1);
+        const perShot=route==='creative'&&options.some(option=>option.dataset.kind==='video');
+        for(const option of options){
+          const hide=perShot&&option.dataset.kind==='video';
+          option.hidden=option.disabled=hide;
+          if(hide&&option.selected)fields.assetId.value='';
+        }
+        const available=options.filter(o=>!o.disabled).length;
+        fields.assetId.options[0].textContent=available?'自动分配 · '+available+' 份可用':'待补基准图';
+        form.querySelector('[data-creative-video-note]').hidden=!perShot;
+      }
       const assets=fields.assetId?.value?usable.filter(a=>a.id===fields.assetId.value):usable;
       const requested=[fields.productLabel.value,fields.fact0.value,fields.fact1.value].join(' ');
       const baseImage=chooseBase(assets,requested)||assets.find(a=>a.kind==='image'&&canReference(a)&&!a.profile);
       const conflict=!baseImage&&chooseBase(assets);
       const possible=assets.filter(a=>a.kind==='image'&&canReference(a)&&compatible(baseImage,a));
       const ready=baseImage&&canReference(baseImage);
-      form.querySelector('[data-borrow-settings]').hidden=type!=='C'||fields.route.value==='director'||!fields.referenceId.value;
-      updateMaterials(baseImage,type);
+      form.querySelector('[data-borrow-settings]').hidden=type!=='C'||route==='director'||!fields.referenceId.value;
+      updateMaterials(baseImage,type,route);
       const appearance=baseImage?[baseImage.category==='单包正面'?'单品裁图':baseImage.category,baseImage.profile?.color&&baseImage.profile.color+'色系',baseImage.profile?.spec].filter(Boolean).join(' · '):'';
       form.querySelector('[data-product-base]').innerHTML=thumbnail(baseImage,task.id)+'<div><b>'+escape(appearance||'待补基准图')+'</b><p>'+
         escape(ready?'同款参考图 '+possible.length+' 张'+(baseImage.rights==='preview'?' · 待授权':''):
@@ -371,6 +396,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       fields.referenceId.required=type==='C';
       fields.referenceId.options[0].textContent=type==='C'?'请选择主对标':'自由创作，不使用对标';
     }
+    mountCreativePicker(form,{name:productName||productLabel,task,referenceTools,
+      readSignal:id=>request(base+'/guide/'+encodeURIComponent(id)+'/creative')});
     const syncGuide=mountRoutes(form,{people,configured:state.deepseekConfigured,onStyle:updateStyle,draft:storyboard,
       readGuide:id=>request(base+'/guide/'+encodeURIComponent(id))});
     if(fields.assetId)fields.assetId.onchange=form.paintRoute;
@@ -389,7 +416,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
       panel.dispatchEvent(new CustomEvent('main-reference',{bubbles:true,detail:{task,id:fields.referenceId.value}}));
       fields.sameProduct.checked=true;fields.narrationDifferences.value='';
       for(const box of form.querySelectorAll('[name=visionProduct]'))box.checked=false;
-      fields.referenceTranscript.value='';fields.route.value='';fields.videoStyle.value='';
+      fields.referenceTranscript.value='';if(fields.route.value!=='creative')fields.route.value='';fields.videoStyle.value='';
       updateRef();
       panel.querySelector('[data-script-editor]')?.refresh?.();
     };
@@ -419,7 +446,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
     panel.innerHTML=`${state.featured?`<a class="text-link" href="?task=${encodeURIComponent(task.id)}#briefs">← 返回成片演示</a>`:''}
       <p data-production-status role="status"></p>
       ${sourceError?`<p class="script-note">百应详情取图未完成，仍保留其他来源 · ${escape(sourceError)} <button class="button secondary small" data-source-picture ${galleryPending(sourceError)?'data-open-gallery':''}>${galleryPending(sourceError)?'打开百应并补采图集':'重试'}</button></p>`:''}
-      ${quickEditor(state,storyboard,task,productLabel,people)}
+      ${quickEditor(state,storyboard,task,productLabel,people,productName||productLabel,openCreative,initialTemplate)}
       <section class="panel brief-card" data-brief-view="library" hidden>
         <div class="brief-between"><h2>任务素材库</h2>${state.canSource?'<button class="button secondary small" data-source-picture>重新查找同款图</button>':''}</div>
         <details class="asset-upload" ${state.assets.length?'':'open'}><summary>添加本地素材</summary>
@@ -535,11 +562,14 @@ export async function mountVideoProduction(panel, task, {openSetup=false,openLib
             form.paintRoute();
           }
           input.materials=form.readMaterials?.();
-          input.borrowSide=form.elements.borrowSide.checked;
+          input.borrowSide=input.route==='smart'&&input.videoStyle==='C'&&form.elements.borrowSide.checked;
           const info=form.querySelector('[data-writing]');
           form.querySelector('[data-start-production]').textContent='正在生成…';
-          info.textContent=input.useNarration?(input.useVision?'正在看图选段，再按完整语境编排并核对口播…':'正在根据对标原话和分镜编排整条口播…'):input.useVision?'正在补抽关键帧，由 DeepSeek 看图选段、核对动作并编写拍摄指令…':input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
+          info.textContent=input.route==='creative'?(input.useDeepSeek?'正在由 DeepSeek 编写开场、商品展示和片尾回扣…':'正在按模板编排创意分镜…'):input.useNarration?(input.useVision?'正在看图选段，再按完整语境编排并核对口播…':'正在根据对标原话和分镜编排整条口播…'):input.useVision?'正在补抽关键帧，由 DeepSeek 看图选段、核对动作并编写拍摄指令…':input.useDeepSeek?'正在提取对标结构，由 DeepSeek 编排脚本…':'正在分析可用素材与参考节奏…';
           storyboard=await request(base+'/storyboard','POST',input);
+          openCreative=false;
+          initialTemplate='';
+          form.elements.useDeepSeek.checked=false;
           state = await request(base);
           body('script');
           workspace.scrollIntoView({block:'start'});

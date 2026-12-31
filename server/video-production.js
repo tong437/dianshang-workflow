@@ -4,6 +4,7 @@ import {checkMaterials,compatible,planningAssets} from '../dist/material-choice.
 import {rhythm,directVoice} from './voice-direction.js';
 import {voiceStudio,cloudReady,trackContext,readTrack} from './voice-track.js';
 import {assembleHybrid,assembleTimeline,renderHybrid,editedBoard} from './libtv-mix.js';
+import {replicaPlan,replicaBoard} from '../dist/replica-plan.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
 import { scan, previewGroups } from './material-scan.js';
@@ -302,9 +303,11 @@ export function createVideoProduction({
       const products=input.useVision===true&&input.useDeepSeek===true&&input.visionReferenceId===references[0]?.id?
         await productFrames(input.visionProductIds,assets,a=>assetPath(taskId,a)):[];
       const scripts=await createScripts(product,assets,input,references,profile,generate,{...vision,products});
-      const voiceGuides=scripts.concepts.map(c=>rhythm(references[0]?.mediaAnalysis,c.plan.sourceSpan));
+      const creative=scripts.director?.creative;
+      const voiceGuides=scripts.concepts.map(c=>rhythm(creative?null:references[0]?.mediaAnalysis,c.plan.sourceSpan));
       const draft={...scripts,voiceGuides,previewToken:randomUUID(),createdAt:date(),
-        input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+        input:{...(creative?{templateId:creative.templateId,archive:creative.archive,creativeReferenceId:creative.inspiration?.id||''}:{}),
+          casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
           sameProduct:input.sameProduct!==false,useNarration:!!scripts.director?.narration?.whole,narrationDifferences:input.useNarration===true?String(input.narrationDifferences||'').slice(0,200):'',
           useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
@@ -470,7 +473,32 @@ export function createVideoProduction({
     throw new DiscoveryError(404, '文件不存在或尚未完成。');
   }
   const retrieving=new Set();
-  async function libtvAction(taskId,product,input,presenters,readFrames){
+  async function prepareReplica(taskId,product,input,archive,casting){
+    const state=await summary(taskId,null,product);
+    const assets=planningAssets(state.assets,state.libtvMedia,product);
+    let plan;
+    try{
+      plan=replicaPlan(archive,casting,assets.find(a=>a.id===input.assetId),input);
+      replicaBoard(plan,assets);
+    }catch(e){throw invalid(e.message);}
+    return modify(taskId,p=>{
+      if((p.replica?.previewToken||'')!==(input.previous||''))throw new DiscoveryError(409,'复刻稿已更新，请刷新后再保存。');
+      if(JSON.stringify(p.replica?.concepts[0].plan)===JSON.stringify(plan))return p.replica;
+      const draft={previewToken:randomUUID(),input:{casting},concepts:[{title:plan.title,plan}]};
+      p.replica=draft;
+      return draft;
+    });
+  }
+  async function libtvAction(taskId,product,input,presenters,readFrames,archive){
+    const current=async()=>{
+      const state=await summary(taskId,null,product);
+      if(input?.previewToken&&state.replica?.previewToken===input.previewToken){
+        if(!['assemble','preflight','draft'].includes(input.action))throw invalid('请按复刻制作单操作。');
+        if(archive)await archive.template(state.replica.concepts[0].plan.replica.archive);
+        return {...state,storyboard:state.replica};
+      }
+      return state;
+    };
     if(['voice','voice-plan','seed-list','seed-import'].includes(input?.action)){
       const state=await summary(taskId,null,product);
       const {board,plan}=editedBoard(state,input);
@@ -494,14 +522,14 @@ export function createVideoProduction({
       active.add(taskId);
       try{
         const assemble=input.action==='assemble'?assembleTimeline:assembleHybrid;
-        const state=await summary(taskId,null,product);
+        const state=await current();
         const selection=assemble(state,input);
         if(input.narrator==='track'){
           const {board}=editedBoard(state,input);
           if(input.action!=='assemble'||board.rows.some(r=>r.direct))throw invalid('连续配音仅适用于全画外音分镜。');
           selection.track=await readTrack(voices(taskId),input.trackId,trackContext(board,input.previewToken,input.concept));
         }
-        const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
+        const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',...(selection.plan.replica?{replicaToken:input.previewToken}:{}),seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
         await modify(taskId,p=>{p.versions.unshift(version);});
         const mark=(status,error='')=>modify(taskId,p=>{
           Object.assign(p.versions.find(v=>v.id===version.id),{status,error,finishedAt:date()});
@@ -527,14 +555,14 @@ export function createVideoProduction({
       }finally{retrieving.delete(taskId);}
     }
     return libtv(taskId,input,{presenters,readFrames,
-      load:()=>summary(taskId,null,product),
+      load:current,
       path:asset=>assetPath(taskId,asset),
       remember:project=>modify(taskId,p=>{
         p.libtvDrafts=[project,...(p.libtvDrafts||[]).filter(d=>d.uuid!==project.uuid)].slice(0,30);
       })
     });
   }
-  return { libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
+  return { prepareReplica,libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
 }
 
 export async function streamVideoFile(request, response, file) {

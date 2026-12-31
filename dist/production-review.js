@@ -19,7 +19,8 @@ export function mountReview(panel,data,url,edit,stageParam){
   const shotImage=i=>`<a target="_blank" rel="noopener" href="${url}/ref${i}.jpg"><img src="${url}/ref${i}.jpg" alt="主对标 ${shots[i].time} 秒"></a>`;
   panel.innerHTML=`<div class="film-review">
     <div class="film-bar"><strong>${h(product)}</strong><span>${h(data.name)} · ${seconds} 秒</span>
-      <button class="text-link" type="button" data-new>进入创作编辑</button></div>
+      <button class="text-link" type="button" data-new>进入创作编辑</button>
+      <button class="button secondary small" type="button" data-try-creative>试用 AI 创意带货</button></div>
     <div data-film-step="setup" class="film-grid">
       <section class="panel film-card">
         <div class="brief-between"><h2>主对标跟拍</h2>${refLink}</div>
@@ -109,11 +110,12 @@ export function mountReview(panel,data,url,edit,stageParam){
   }
   select(0);
   all('[data-clip]').forEach((btn,i)=>btn.onclick=()=>select(i));
-  function leave(isLibrary){
+  function leave(isLibrary,creative=false){
     stop();controller.abort();panel.textContent='正在载入创作资料…';
     steps.filter(b=>['script','produce'].includes(b.dataset.briefGo)).forEach(b=>b.disabled=true);
-    edit(isLibrary);
+    edit(isLibrary,creative);
   }
+  panel.querySelector('[data-try-creative]').onclick=()=>leave(false,true);
   panel.querySelector('[data-new]').onclick=()=>leave(false);
   library.addEventListener('click',()=>leave(true),{signal});
   nav.addEventListener('click',e=>{const btn=e.target.closest('[data-brief-go]');if(btn)show(btn.dataset.briefGo);},{signal});

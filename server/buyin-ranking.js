@@ -36,6 +36,8 @@ export function planBuyinSearch(input) {
   return {
     direction, audience, queries, priceMin, priceMax, productionFilter,
     videoEvidence: readVideoEvidence(input.videoEvidence),
+    minCreative: threshold(input.minCreative, 0, 100),
+    creativeWeight: threshold(input.creativeWeight, 0, 20),
     demonstrationWeight: threshold(input.demonstrationWeight, 10, 20),
     appealWeight: threshold(input.appealWeight, 10, 20),
     replenishmentWeight: threshold(input.replenishmentWeight, 10, 20),
@@ -57,6 +59,7 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
   const candidates = [];
   const summary = { unique: 0, rejected: 0, incomplete: 0, passed: 0, productionExcluded: 0 };
 
+  if (plan.minCreative) summary.creativeExcluded = 0;
   for (const card of cards) {
     const key = card.productId || card.url || `${card.title}|${card.shop}`;
     if (seen.has(key)) continue;
@@ -80,6 +83,10 @@ export function rankBuyinProducts(cards, plan, { allowUnknownEligibility = false
     if ((plan.productionFilter === 'ready' && productionRank < 2) ||
         (plan.productionFilter === 'ready_or_material' && productionRank < 1)) {
       summary.productionExcluded++;
+      continue;
+    }
+    if (plan.minCreative && strategy.creative.score < plan.minCreative) {
+      summary.creativeExcluded++;
       continue;
     }
     const base = [`到手价 ¥${card.price}`, `页面月销 ${card.monthly}`, card.pageCommission != null
@@ -107,6 +114,10 @@ function scoreProduct(card, plan, strategy, monthly, commission) {
   if (plan.demonstrationWeight) {
     extras.push(strategy.production.label);
     breakdown.制作 = plan.demonstrationWeight * productionRank / 2;
+  }
+  if (plan.creativeWeight) {
+    breakdown.创意潜力 = plan.creativeWeight * strategy.creative.score / 100;
+    extras.push('创意潜力 '+strategy.creative.score+' · '+strategy.creative.templates[0]);
   }
   if (plan.appealWeight && strategy.appeal.score !== null) {
     extras.push(strategy.appeal.label);

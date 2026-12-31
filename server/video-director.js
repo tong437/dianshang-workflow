@@ -1,3 +1,4 @@
+import {creativeInstruction,creativePlan} from './creative-director.js';
 import {retainNarration,torchClaim,referencePolicy} from './reference-narration.js';
 import {directNarration,narrationInstruction} from './follow-narration.js';
 import {directVision} from './deepseek-vision.js';
@@ -98,11 +99,12 @@ export function creativeContext(product,assets,input,refs,profile={},vision){
   const source=ref?structure.label:'未选参考 · 自由创作';
   const route=input.route??(input.casting&&ref?'smart':'director');
   if(!Object.hasOwn(routes,route))throw Error('请选择有效的创作路线。');
-  if(guided&&ref&&!beats.length)throw Error('这条主对标还没有可用拆解，请先拆解视频、补充逐字稿或选择自由创作。');
+  if(guided&&route!=='creative'&&ref&&!beats.length)throw Error('这条主对标还没有可用拆解，请先拆解视频、补充逐字稿或选择自由创作。');
   if(route==='quick'&&(!ref||!beats.length))throw Error('快速参考需要可用的主对标拆解或逐字稿，请先分析原作。');
   const guide=analyzeBeats(beats,structure.source==='analysis'?ref?.mediaAnalysis:null);
   const recommendation=recommend(guide,label,!!ref);
-  const style=input.casting?.mode==='product'?'A':route==='quick'?'C':styleOf(input.videoStyle|| (guided?recommendation.style:'B'));
+  if(route==='creative'&&input.seconds!=null&&![30,35,40].includes(Number(input.seconds)))throw Error('AI 创意带货仅支持 30、35 或 40 秒。');
+  const style=input.casting?.mode==='product'?'A':route==='creative'?'B':route==='quick'?'C':styleOf(input.videoStyle|| (guided?recommendation.style:'B'));
   if(style==='C'&&(!ref||structure.source==='title'||!beats.length))throw Error('对标结构原创需要主对标的片段拆解或逐字稿。');
   const context={style,styleBrief:styles[style].brief,referenceMedian:medianDuration(beats),product:guided?item.subject:label,verified,situation,focus,arc,
     item:{kind:item.kind,topic:item.topic,limit:item.limit,action:item.action,color:item.color||undefined},
@@ -114,10 +116,10 @@ export function creativeContext(product,assets,input,refs,profile={},vision){
   }
   if(route==='smart')context.adaptation={format:context.performance?.mode||(style==='A'?'商品展示':style==='B'?'生活场景':recommendation.kind),
     opening:guide.opening,interaction:guide.evidence,check:guide.complexity};
-  const follow=route!=='director'&&style==='C'&&target>=30&&target<=40;
+  const follow=['smart','quick'].includes(route)&&style==='C'&&target>=30&&target<=40;
   if(input.materials)item.materials=verifiedMaterials(assets,baseImage,input.materials);
   if(item.materials?.reverseId){
-    if(item.kind!=='hat'||!follow||!['face','half'].includes(input.casting?.mode))
+    if(item.kind!=='hat'||route!=='creative'&&(!follow||!['face','half'].includes(input.casting?.mode)))
       throw Error('两面试戴需要选择针织帽主对标跟拍，并安排人物出镜。');
     item.sides=true;
     item.limit='每段仅展示本段商品图中的一面，固定帽型、图案和颜色。换面由剪辑完成，段内不翻转、不变色。';
@@ -131,7 +133,7 @@ export function creativeContext(product,assets,input,refs,profile={},vision){
   const sequence=follow?selectSequence(structure,beats,item,target,input.casting,facts,support,vision):null;
   if(sequence&&structure.source==='analysis'&&ref.mediaAnalysis?.created)
     item.followSource={created:ref.mediaAnalysis.created,id:ref.id};
-  if((input.useVision!==true||vision)&&item.sides&&!sequence?.steps.some(s=>s.side==='reverse'))
+  if(route!=='creative'&&(input.useVision!==true||vision)&&item.sides&&!sequence?.steps.some(s=>s.side==='reverse'))
     throw Error('所选片段没有完整的换面前后对照，请核对拆解或取消双面试戴。');
   if(sequence){
     if(input.casting){
@@ -159,7 +161,7 @@ verified 是唯一事实来源。先写生活里有意思的瞬间、动作和�
 export async function brainstorm(context,transport=fetch){
   const key=process.env.DEEPSEEK_API_KEY?.trim();
   if(!key) throw Error('未配置 DeepSeek');
-  const system=context.narration?narrationInstruction:context.sequence?polishInstruction:context.adaptation?instruction.replace('三条有独立价值的短片','一条短片，只输出一个方案')
+  const system=context.creative?creativeInstruction:context.narration?narrationInstruction:context.sequence?polishInstruction:context.adaptation?instruction.replace('三条有独立价值的短片','一条短片，只输出一个方案')
     .replace('其余两案分别换一个消费问题、叙事顺序和画面组织。三案都要','按照 adaptation 选择出镜形式，只借用可核实的动作、节奏，保持原创。方案要'):context.singlePlan?instruction
       .replace('三条有独立价值的短片','一条短片，只输出一个方案')
       .replace('其余两案分别换一个消费问题、叙事顺序和画面组织。三案都要','方案要'):instruction;
@@ -673,6 +675,11 @@ async function followSequence(ctx,input,generate,vision){
 
 export async function createScripts(product,assets,input,refs,profile,generate=brainstorm,visualOptions){
   let ctx=creativeContext(product,assets,input,refs,profile),vision;
+  if(ctx.route==='creative'){
+    if(input.useVision||input.useNarration)throw Error('AI 创意带货本次只接收文字线索，请关闭跟拍视觉和原声编排。');
+    const scripts=await creativePlan(ctx,input,product,visualOptions?.creativeReference,generate,visualOptions?.archive);
+    return {...scripts,conflicts:assets.filter(a=>a.conflict).map(a=>a.conflict)};
+  }
   if(input.useNarration===true&&(!ctx.follow||ctx.route!=='smart'||!ctx.casting||!ctx.ref?.id||
     input.useDeepSeek!==true||input.narrationReferenceId!==ctx.ref.id||!ctx.sequence&&input.useVision!==true))
     throw Error('整条口播需要可跟拍的分镜，请对当前主对标重新勾选确认。');
