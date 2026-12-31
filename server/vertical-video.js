@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
@@ -112,8 +113,11 @@ export async function renderVertical(cwd,output,parts,ffmpeg,cues=captionCues(pa
       const args=[],filters=[];
       if(video){
         args.push('-i',picture);
-        const trim='trim=start='+(part.offset||0)+':duration='+part.duration+',setpts=PTS-STARTPTS,fps=30';
-        filters.push('[0:v]'+trim+',scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=0.15[v0]');
+        const speed=part.speed??1;
+        const fade=Math.min(.18,part.duration/2);
+        const transition=part.join==='flash'?',fade=t=in:c=white:d='+Math.min(.10,fade):part.join==='fade'?',fade=t=in:d='+fade:'';
+        const trim='trim=start='+(part.offset||0)+':duration='+(part.duration*speed)+',setpts=(PTS-STARTPTS)/'+speed+',fps=30'+transition;
+        filters.push('[0:v]'+trim+',scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=0.25[v0]');
       }else{
         const mime=/\.png$/i.test(picture)?'png':/\.webp$/i.test(picture)?'webp':'jpeg';
         const image='data:image/'+mime+';base64,'+await readFile(picture,'base64');
@@ -125,6 +129,13 @@ export async function renderVertical(cwd,output,parts,ffmpeg,cues=captionCues(pa
         filters.push("[0:v]format=yuv444p,zoompan=z='"+zoom+"':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d="+frames+":s=1080x1920:fps=30,setsar=1[v0]");
       }
       let n=0;
+      for(const at of part.glass||[]){
+        const file=fileURLToPath(new URL('./effects/shatter.mp4',import.meta.url));
+        args.push('-i',file);
+        const input=++n;
+        filters.push('['+input+':v]scale=1080:1920,format=rgba,colorkey=0x000000:0.045:0.34,setpts=PTS-STARTPTS+'+at+'/TB[glass'+n+']');
+        filters.push('[v'+(n-1)+'][glass'+n+']overlay=eof_action=pass:repeatlast=0[v'+n+']');
+      }
       for(const cue of cues){
         if(cue.end<=part.start||cue.from>=round(part.start+part.duration))continue;
         const png=await page.evaluate(layer,{caption:cue.text});

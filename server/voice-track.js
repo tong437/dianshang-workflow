@@ -222,7 +222,7 @@ export function voiceStudio({speech=speakLocally,cloud=synthesizeCloud}={}){
         for(const m of stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g))
           pauses.push({from:Number(m[1])-Number(m[2]),end:Number(m[1])});
       }
-      const parts=seedTiming(board.rows,speech,info.duration,pauses);
+      const parts=seedTiming(board.rows.filter(r=>letters(r.line)),speech,info.duration,pauses);
       const cues=[];
       const segments=[];
       if(parts){

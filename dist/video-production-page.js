@@ -93,6 +93,20 @@ function renderVersions(container, versions, storyboard, base) {
         <a href="${folder}/manifest.json" download="version-${escape(v.variant)}.json">分镜与依据</a></div>`:
         '<p role="status">'+escape(labels[v.status]||v.status)+'</p>'}
       ${v.error?'<p class="form-error">'+escape(v.error)+'</p>':''}</div>`;
+    if(v.status==='ready'&&v.canArchive){
+      const accept=document.createElement('button');
+      accept.className='button secondary small';accept.type='button';
+      accept.disabled=!!v.reusable;
+      accept.textContent=v.reusable?'已存入成片模板库':'验收并存为可复用模板';
+      accept.onclick=async()=>{
+        accept.disabled=true;accept.textContent='正在归档…';
+        try{
+          await request(base+'/libtv','POST',{action:'accept-film',version:v.id,approved:true,previewToken:v.replicaToken});
+          v.reusable=true;accept.textContent='已入库 · 在 AI 创意带货中刷新档案即可复用';
+        }catch(e){accept.disabled=false;accept.textContent=e.message+' 点击重试';}
+      };
+      review.querySelector('.review-info').append(accept);
+    }
     const player=review.querySelector('video');
     if(player)player.onerror=()=>{
       if(player.isConnected)player.replaceWith('视频暂时无法播放，请检查本机文件或切换版本。');

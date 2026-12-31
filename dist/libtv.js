@@ -269,7 +269,7 @@ export function mountLibTV(root,{taskId,assets,token,projects,frames,media=[],so
     for(const btn of shoot?.querySelectorAll('[data-range][data-source="ai"]')||[]){
       btn.setAttribute('aria-pressed',String(board.shoot.segments[+btn.dataset.range]===group()));
     }
-    get('sound').textContent=board.replica?'9:16 · 无声复刻':group().direct?'9:16 · 同步普通话 · 先检查有声能力':'9:16 · 无声画面 · 旁白后配';
+    get('sound').textContent=group().direct?'9:16 · 同步普通话 · 先检查有声能力':board.replica&&board.replica.post?.mode!=='voice'?'9:16 · 音效后配':'9:16 · 无声画面 · 旁白后配';
     get('preflight').textContent=[group().action?'单动作试片仅验证外观和动作。':'',group().direct&&'保留模型原声，回收后逐句核对口型。',issue||
       ('商品图 '+selected.length+' 张'+(details.length?' · '+details.join('、'):'')+(portrait()?' · 人物图 '+portrait().photos.length+' 张':'')+(detail.current()?' · 对标局部 1 张':'')+(recovery.frameId()?' · 上一段末帧':''))].filter(Boolean).join(' ');
     get('person-consent').disabled=busy;

@@ -1,3 +1,5 @@
+import {mountVoice} from './voice-studio.js';
+import {autoFinish,effects,scores,joins} from './creative-finish.js';
 import {planningAssets} from './material-choice.js';
 import {photoUrl} from './casting.js';
 import {compareTime,replicaBoard,replicaDefaults,replicaImage} from './replica-plan.js';
@@ -44,7 +46,7 @@ function showFrames(plan){
   q('scene').value=plan?.replica.scene??template.scene;
   q('appearance').value=plan?.replica.appearance??template.appearance;
   q('timing').textContent=total+' 秒 · '+beats.length+' 个节拍';
-  q('explanation').textContent=part.film?'左侧是定稿画面。请按新商品调整右侧的握法、比例和展示角度。合成输出无声粗剪，特效和拟音需另做。':'保留原片 '+archive.ranges.map(r=>r.join('–')).join('、')+' 秒。'+
+  q('explanation').textContent=part.film?'左侧是定稿画面。请按新商品调整右侧的握法、比例和展示角度。合成时自动精剪、转场和混音。复杂视觉特效需单独制作。':'保留原片 '+archive.ranges.map(r=>r.join('–')).join('、')+' 秒。'+
     (window?'横向拖影并入靠近镜头，开头复用破窗片段。左侧为原片，右侧为目标画面的文字设计。':'请根据左侧原片手动替换原商品、人物和接触动作，再保存右侧设计。');
   q('track').innerHTML=(part.film?beats.map(b=>[b.end-b.start,h(b.label)]):replay?[[replay,'回放'],[split-replay,'接近目标'],[total-split,'取走与反转']]:[[total,'按核对稿顺序']])
     .map(([n,text])=>'<span style="flex:'+n+'">'+text+' · '+n.toFixed(1)+'s</span>').join('');
@@ -65,6 +67,7 @@ function previewFilm(message){
   showFrames();
   q('setup').hidden=false;
   q('setup').querySelector('section').hidden=true;
+  q('director').hidden=true;
   q('frames').closest('section').querySelector('h2').textContent='成片分镜预览';
   q('setup').querySelectorAll('textarea').forEach(el=>el.readOnly=true);
   q('save').hidden=true;
@@ -73,7 +76,7 @@ function previewFilm(message){
 async function init(){
   const [{state:workspace},docs,cast,films]=await Promise.all([get('/api/workspace'),archiveRequest({action:'list'}),get('/api/presenters'),get('/api/creative-films')]);
   const cases=docs.flatMap(d=>d.cases.filter(c=>c.approved).map(c=>({...c,work:d.id})));
-  for(const film of films)cases.push({title:'成片 · '+film.title,id:'film',work:film.id,version:film.version,film});
+  for(const film of films.filter(f=>!f.seven))cases.push({title:'成片 · '+film.title,id:'film',work:film.id,version:film.version,film});
   people=cast.filter(p=>!p.archived&&p.photos?.length);
   for(const c of cases)q('case').add(new Option(c.title,c.version));
   const picked=cases.find(c=>c.id===params.get('case')&&c.work===params.get('id')&&(!c.film||c.version===params.get('version')))||(!params.has('case')&&cases[0]);
@@ -145,23 +148,63 @@ async function init(){
   portraits();
   q('actor').onchange=q('asset').onchange=portraits;
   showFrames(plan);
+  paintSound(plan?.replica.post||archive.post||autoFinish(archive,template.beats,q('label').value));
+  q('direct').onclick=direct;
+  q('delivery').onchange=()=>{if(q('delivery').value!=='none')q('soundRows').parentElement.open=true;};
   q('setup').hidden=false;
   q('setup').oninput=invalidate;
   q('setup').onchange=invalidate;
   q('setup').onsubmit=save;
   const valid=plan&&matchingActor&&matchingAsset;
   note('status',saved&&!valid?'档案、商品图或人物已有变化。保存将替换此任务的上一个复刻稿，原商品分镜不受影响。':'');
-  if(valid)ready(state.replica);
+  if(valid&&plan.replica.post)ready(state.replica);
+  else if(valid)note('note','已载入旧稿。保存后启用自动剪辑和声音，已有成片保留。');
   else note('note','仅在本机编排，不调用模型。');
+}
+const options=(values,selected)=>Object.entries(values).map(([v,label])=>'<option value="'+v+'" '+(selected===v?'selected':'')+'>'+label+'</option>').join('');
+function paintSound(post){
+  q('delivery').value=post.mode;
+  q('music').innerHTML=options(scores,post.music);
+  q('soundSummary').textContent='逐镜核对台词、音效与转场';
+  q('soundRows').innerHTML=post.shots.map((s,i)=>{
+    const b=template.beats[i],limit=(b.end-b.start-.01).toFixed(2);
+    return '<div class="rp-sound"><label>'+b.start+'s · '+h(b.label)+'<input maxlength="180" placeholder="本镜无台词" '+(b.start<template.replay?'disabled':'')+' value="'+h(s.line)+'"></label>'+
+      '<label>动作音效<select>'+options(effects,s.effect)+'</select></label><label>镜内秒数<input type="number" step=".01" min="0" max="'+limit+'" value="'+s.at+'"></label>'+
+      '<label>入镜转场<select>'+options(joins,s.join)+'</select></label></div>';
+  }).join('');
+  q('soundRows').parentElement.open=post.mode!=='none';
+}
+function soundPlan(){
+  return {mode:q('delivery').value,music:q('music').value,shots:[...q('soundRows').children].map(el=>{
+    const [line,effect,at,join]=el.querySelectorAll('input,select');
+    return {line:line.value,effect:effect.value,at:+at.value,join:join.value};
+  })};
+}
+async function direct(){
+  if(!confirm('向 DeepSeek 发送商品名称、外观和场景描述、镜头文字和参考口播，改编当前草稿？不发送图片、视频或音频。可能产生 API 费用。'))return;
+  q('setup').inert=true;note('directState','正在按商品适配…');
+  try{
+    const {post,directions}=await get(base+'/replica',{...formData(),action:'direct',confirm:true});
+    document.querySelectorAll('[data-direction]').forEach(el=>el.value=directions[+el.dataset.direction]);
+    paintSound(post);invalidate();
+    note('directState','DeepSeek 已改编，请检查接触动作和台词，保存后生效。');
+  }catch(e){note('directState',e.message,true);}
+  finally{q('setup').inert=false;}
 }
 async function save(event){
   event.preventDefault();
   if(!dirty&&!q('ready').hidden){q('ready').scrollIntoView({behavior:'smooth'});return;}
+  const data=formData();
+  await persist(data);
+}
+function formData(){
   const {id,version}=person();
   const directions=template.beats.map((b,i)=>document.querySelector('[data-direction="'+i+'"]')?.value.replace(/\s+/g,' ')||b.direction);
-  const data={previous:state.replica?.previewToken,archive:{id:archive.id,caseId:archive.caseId,version:archive.version},
+  return {post:soundPlan(),previous:state.replica?.previewToken,archive:{id:archive.id,caseId:archive.caseId,version:archive.version},
     casting:{id,version,mode:'half'},label:q('label').value,assetId:q('asset').value,directions,
     appearance:q('appearance').value.replace(/\s+/g,' '),scene:q('scene').value.replace(/\s+/g,' ')};
+}
+async function persist(data){
   q('setup').inert=true;
   try{
     state.replica=await get(base+'/replica',data);
@@ -180,7 +223,7 @@ function ready(draft){
   q('ready').hidden=false;
   q('bill').textContent='成片 '+board.total+' 秒，计划生成 '+groups.length+' 段共 '+billable+' 秒。'+
     (board.replica.replay?'片头复用第 2 段前 '+board.replica.replay+' 秒。':'')+'预检和创建草稿均需手动操作。';
-  q('groups').innerHTML=groups.map((g,i)=>'<details><summary>第 '+(i+1)+' 段　'+g.from+'–'+g.end+'s　'+h(g.label)+'　·　生成 '+g.seconds+'s，取前 '+g.length+'s</summary><pre>'+h(g.prompt)+'</pre></details>').join('');
+  q('groups').innerHTML=groups.map((g,i)=>'<details><summary>第 '+(i+1)+' 段　'+g.from+'–'+g.end+'s　'+h(g.label)+'　·　生成 '+g.seconds+'s，成片 '+g.length+'s</summary><pre>'+h(g.prompt)+'</pre></details>').join('');
   q('export').onclick=()=>download(plan.title+'-制作单',{plan,groups,billable});
   const opts={taskId,token,concept:0,assets,media:state.libtvMedia??=[],sourceAssets:state.assets,projects:state.libtvDrafts??[],
     frames:Promise.resolve(null),readEdit:()=>({order:plan.order})};
@@ -190,6 +233,12 @@ function ready(draft){
     old.replaceWith(node);return node;
   };
   const cut=replace('data-cut'),libtv=replace('data-libtv');
+  const voiceRoot=replace('data-replica-voice');
+  if(board.replica.post?.mode==='voice'){
+    opts.voice=mountVoice(voiceRoot,opts,state,()=>cut.onvoicechange?.());
+    opts.voice.update(board,false);
+    voiceRoot.open=true;
+  }else voiceRoot.hidden=true;
   const sync=mountCut(cut,opts);
   sync(board,false);
   mountLibTV(libtv,{...opts,onMedia:()=>sync(board,false)})(board,false);
@@ -269,7 +318,24 @@ function compare(board,token){
   picks.forEach(el=>el.onchange=saveRecord);
   q('remark').oninput=saveRecord;
   q('report').onclick=()=>download(board.title+'-对照记录',{token,source:key,expected:board.total,actual:video.duration,records});
+  function approval(v){
+    q('approval').hidden=!v;
+    if(!v)return;
+    note('acceptNote',v.reusable?'已存入成片模板库':'验收会保留当前版本的分段、镜头和混音记录。');
+    q('accept').hidden=!!v.reusable;q('reused').hidden=!v.reusable;
+    q('reused').href='/replica?'+new URLSearchParams({case:'film',id:taskId,version:v.id});
+    q('accept').onclick=async()=>{
+      q('accept').disabled=true;note('acceptNote','正在提取定稿画面和原段…');
+      try{
+        await get(base+'/libtv',{action:'accept-film',version:v.id,previewToken:token,approved:true});
+        v.reusable=true;
+        if(versions.value===v.id&&!file.files.length)approval(v);
+      }catch(e){note('acceptNote',e.message,true);}
+      finally{q('accept').disabled=false;}
+    };
+  }
   function load(){
+    approval(null);
     q('inspection').hidden=true;
     note('check','');
     if(localUrl)URL.revokeObjectURL(localUrl);
@@ -291,6 +357,7 @@ function compare(board,token){
         if(saved?.length===records.length)records=saved;
       }catch{}
       q('inspection').hidden=false;
+      if(!blob&&!diff)approval(state.versions.find(v=>v.id===versions.value&&v.replicaToken===token));
       jump(0);
     };
     video.src=localUrl||base+'/versions/'+versions.value+'/final.mp4';

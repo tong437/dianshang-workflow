@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {readdir,readFile,rm,mkdtemp,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
+import {infer} from './reference-inference.js';
 import {inspectClip,ffmpegPath} from './video-render.js';
 import {createReferenceMedia,normalizeDouyinWork,resolveDouyinWork} from './video-reference-media.js';
 import {DiscoveryError} from './request-error.js';
@@ -123,6 +124,9 @@ export async function extractFrames(file,ranges,expected){
     const files=(await readdir(dir)).sort();
     if(files.length!==indices.length)fail('时间码与抽帧数量不匹配。');
     const frames=await Promise.all(files.map(async(f,i)=>({time:indices[i]/10,thumb:await readFile(join(dir,f),'base64')})));
-    return {duration,digest,frames};
+    // Only run the local speech recognizer once for the complete source.
+    if(ranges)return {duration,digest,frames};
+    const transcript=info.audio?await infer(dir,ff,file,duration,true,[]).catch(()=>null):{speech:[]};
+    return {duration,digest,frames,speech:transcript?.speech??null};
   }finally{await rm(dir,{recursive:true,force:true});}
 }

@@ -5,7 +5,7 @@ const times=r=>r.map(([a,b])=>a+'–'+b).join('、')+' 秒';
 const panel=q('#workspace'),library=q('#library'),status=q('#status');
 let doc,part,busy=false,dirty=false;
 const metaFields={title:'档案名称',hook:'开场悬念',story:'商品作用与结局',edit:'播放顺序与回放'};
-const shotFields={action:'动作顺序',interaction:'视线、接触与遮挡',subject:'主体与位置',camera:'机位与运镜',setting:'空间层次',color:'光线与色调',purpose:'叙事作用',confidence:'把握程度'};
+const shotFields={dialogue:'广告原话 · 排除教程解说和歌词',delivery:'说话方式 · 对镜或旁白',action:'动作顺序',interaction:'视线、接触与遮挡',subject:'主体与位置',camera:'机位与运镜',setting:'空间层次',color:'光线与色调',purpose:'叙事作用',confidence:'把握程度'};
 const post=async body=>{
   const res=await fetch('/api/references/creative',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await res.json();
@@ -55,13 +55,16 @@ function render(index=-1){
   part=doc.cases[index]||doc.overview;
   history.replaceState(null,'','?id='+doc.id+(part.id?'&case='+part.id:''));
   const label=part.ranges?'片段精拆':'全片识别';
+  const speech=doc.speech?.filter(s=>!part.ranges||part.ranges.some(([a,b])=>s.start<b&&s.end>a));
   panel.innerHTML='<div class="line"><h2>原片 '+seconds(doc.duration)+'</h2><a href="'+h(doc.url)+'" target="_blank" rel="noreferrer">抖音原作 ↗</a></div>'+
     '<nav><button data-tab="-1" aria-pressed="'+!part.ranges+'">全片与选段</button>'+doc.cases.map((c,i)=>'<button data-tab="'+i+'" aria-pressed="'+(part===c)+'">'+h(c.review?.title||c.analysis?.title||times(c.ranges))+(c.review?' · 已核对':'')+'</button>').join('')+'</nav>'+
     '<section class="intro"><div class="line"><h3>'+label+'　'+(part.ranges?times(part.ranges):'')+'</h3><small>'+part.frames.length+' 帧'+(part.meta?'　'+h(part.meta.model)+'　'+part.meta.tokens+' tokens':'')+'</small></div>'+
+    (speech?.length?'<details><summary>本地口播转写 · '+speech.length+' 段</summary>'+speech.map(s=>'<p>'+s.start+'–'+s.end+'s　'+h(s.text)+'</p>').join('')+'</details>':
+    speech?'<p>未检出可用人声，请核对原片。</p>':'<p>本地转写不可用或旧档案尚未转写。<button data-transcribe>重新提取口播</button></p>')+
     (part.analysis&&part.ranges?'<details><summary>查看全部选段画面</summary>'+strip(part.frames)+'</details>':strip(part.frames))+
     (part.analysis?'<small>已读取本机缓存，查看与校正不会再次请求模型。</small>':
     (part.unparsed?'<details><summary>上次返回未通过校验，展开核对</summary><pre>'+h(part.unparsed)+'</pre></details>':'')+
-    '<p>将发送上方 '+part.frames.length+' 张图片（可能含真人和字幕）及时间码。每次识别单独计费，不发音频或完整视频。</p><button data-run class="solid">DeepSeek '+label+'</button>')+'</section>'+
+    '<p>将发送上方 '+part.frames.length+' 张图片（可能含真人和字幕）、时间码和相关转写。每次识别单独计费，不发音频或完整视频。</p><button data-run class="solid">DeepSeek '+label+'</button>')+'</section>'+
     (part.ranges?part.analysis?review():'<p>先查看抽帧，需调整时回到「全片与选段」重新选择。</p>':overview());
 }
 function discard(){return !dirty||confirm('尚有未保存的镜头校正，确定离开吗？');}
@@ -129,7 +132,8 @@ panel.onclick=e=>{
   if('add'in d)q('#ranges').insertAdjacentHTML('beforeend',rangeRow('',''));
   if('remove'in d)btn.parentElement.remove();
   if('prepare'in d)void run('prepare',{ranges:[...panel.querySelectorAll('.range')].map(row=>[...row.querySelectorAll('input')].map(el=>el.valueAsNumber))});
-  if('run'in d&&confirm('向 DeepSeek 发送这 '+part.frames.length+' 张原片抽帧和时间码？含人物画面，可能扣费。'))void run('recognize',{confirm:true});
+  if('transcribe'in d)void run('transcribe');
+  if('run'in d&&confirm('向 DeepSeek 发送这 '+part.frames.length+' 张原片抽帧、相关口播转写和时间码？含人物画面，可能扣费。'))void run('recognize',{confirm:true});
   if('save'in d)void run('review',{edit:{...values(q('#summary')),shots:[...panel.querySelectorAll('[data-shot]')].map(values)}});
 };
 const args=new URLSearchParams(location.search);

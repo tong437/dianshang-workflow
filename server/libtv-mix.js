@@ -1,3 +1,4 @@
+import {finishCuts,editSettings,mixFinish} from './creative-edit.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
@@ -10,7 +11,8 @@ import {prepareDraftMedia} from './video-quick-draft.js';
 import {ffmpegPath,inspectClip} from './video-render.js';
 import {replicaBoard} from '../dist/replica-plan.js';
 import {buildBoard} from '../dist/ai-board.js';
-import {productionPlan} from '../dist/libtv.js';
+import {autoFinish} from '../dist/creative-finish.js';
+import {productionPlan,libtvPrompt} from '../dist/libtv.js';
 import {DiscoveryError} from './request-error.js';
 
 const exec=promisify(execFile);
@@ -106,6 +108,11 @@ export function assembleTimeline(state,input){
   if(!Array.isArray(input.clips)||input.clips.length!==board.shoot.groups.length)
     throw invalid('请为每个生成段匹配已回收视频。');
   const base=assets.find(a=>a.id===board.item.anchor);
+  if(plan.creative){
+    const shots=board.rows.map(r=>({dialogue:r.line,delivery:r.direct?'对镜':'旁白',action:r.action}));
+    plan.finish=autoFinish({shots},board.rows.map((r,index)=>({...r,index})),board.product);
+    plan.finish.shots.forEach((s,i)=>{if(board.rows[i].source==='proof'){s.effect='none';s.join='cut';}});
+  }
   const pictures={},parts=[],used=new Set(),native=new Map();
   let next=0;
   for(const segment of board.shoot.segments){
@@ -133,10 +140,13 @@ export function assembleTimeline(state,input){
         throw invalid('有镜头缺少足够时长的实拍或同款干净原图。');
     }
     pictures[asset.id]=asset;
-    parts.push({id:asset.id,from:segment.from,duration:segment.length,source:segment.source,layout:plan.shots[segment.lines[0]?.key]?.layout});
+    const edit=plan.replica?.post||plan.finish?(!segment.ai?{locked:true}:
+      editSettings(segment,asset,input.cuts?.[next-1],plan.replica?.replay&&segment.from===plan.replica.split)):null;
+    parts.push({...(edit?{edit}:{}),id:asset.id,from:segment.from,duration:segment.length,source:segment.source,layout:plan.shots[segment.lines[0]?.key]?.layout});
   }
   if(plan.replica){
-    if(input.narrator!=='captions')throw invalid('复刻稿只合成无声画面。');
+    const voice=plan.replica.post?.mode==='voice';
+    if(voice?input.narrator!=='track':input.narrator!=='captions')throw invalid(voice?'请先生成并确认连续配音。':'无声画面或对镜原声不能覆盖旁白。');
     const {replay,split}=plan.replica;
     if(replay){
       const take=parts.find(p=>p.from===split);
@@ -153,7 +163,9 @@ export function assembleTimeline(state,input){
   plan.previewOnly=true;
   plan.total=board.total;
   plan.title=plan.replica?board.title:board.title+' · 开头 '+board.variant;
-  return {plan,pictures,parts,variant:board.variant,captionsOnly:input.narrator==='captions'};
+  return {plan,pictures,parts,variant:board.variant,...(plan.replica?.post||plan.finish?{productAsset:base,
+    shoot:board.shoot.segments.map(g=>({from:g.from,end:g.end,seconds:g.seconds||g.length,local:!g.ai,
+      prompt:g.ai?(g.prompt||libtvPrompt(board,board.shoot.groups.indexOf(g))):'本地商品素材',label:g.label}))}:{}),captionsOnly:input.narrator==='captions'};
 }
 
 // A comma between adjacent excerpts is a single utterance. Keep the
@@ -176,12 +188,15 @@ export async function renderHybrid({version,selection,directory,path,speech}){
     skipVoice:shot=>!!track||captionsOnly||!!shot.native});
   const ffmpeg=await ffmpegPath();
   const run=(...args)=>exec(ffmpeg,['-nostdin','-y','-v','error',...args],{cwd:directory,timeout:180000});
+  if(selection.productAsset)await run('-i',path(selection.productAsset),'-frames:v','1','product.jpg');
   const rows=videoTimeline(variant,plan).map(s=>({...plan.shots[s.key],...s}));
   const spoken=narrationTimeline(rows);
-  const cues=plan.replica?[]:track?.meta.cues||captionCues(spoken);
+  const cues=plan.replica&&!plan.replica.post?[]:track?.meta.cues||captionCues(spoken);
   const parts=selection.parts||rows.map(r=>({id:r.pictureId,from:r.start,duration:r.duration,layout:r.layout}));
   const filename=id=>assets[id].id+assets[id].ext;
-  const scenes=parts.map(p=>({start:p.from,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
+  const finish=plan.replica?.post||plan.finish?await finishCuts(parts,assets,rows,plan,directory,ffmpeg):null;
+  const scenes=parts.map(p=>({start:p.from,
+    glass:finish?.events.filter(e=>e.name==='glass'&&e.time>=p.from&&e.time<Math.round((p.from+p.duration)*100)/100).map(e=>e.time-p.from),offset:p.offset,speed:p.speed,join:p.join,duration:p.duration,layout:p.layout,picture:filename(p.id),kind:assets[p.id].kind,crop:assets[p.id].crop}));
   await renderVertical(directory,'picture.mp4',scenes,ffmpeg,cues);
   const total=Math.round(rows.reduce((n,r)=>n+r.duration,0)*10)/10;
   const audio=spoken.filter(r=>r.native||r.voiceId);
@@ -202,11 +217,12 @@ export async function renderHybrid({version,selection,directory,path,speech}){
     filters.push(audio.map((_,i)=>'[a'+i+']').join('')+'amix=inputs='+audio.length+':normalize=0,apad,atrim=duration='+total+'[voice]');
     args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[voice]','-c:a','aac','-b:a','160k');
   }else args.push('-map','0:v','-an');
-  await run(...args,'-c:v','copy','-t',String(total),'-movflags','+faststart','final.mp4');
+  const mixed=finish&&await mixFinish({run,directory,finish,total,audio,track,filename});
+  if(!mixed)await run(...args,'-c:v','copy','-t',String(total),'-movflags','+faststart','final.mp4');
   const info=await inspectClip(join(directory,'final.mp4'));
-  if(info.audio!==!!(track||audio.length)||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
+  if(info.audio!==!!(mixed||track||audio.length)||info.width!==1080||info.height!==1920||Math.abs(info.duration-total)>.1)
     throw new Error('成片未通过时长、音轨或尺寸检查。');
   await writeFile(join(directory,'captions.srt'),subtitleFile(cues));
-  const audioSource=plan.replica?'无声复刻':track?track.meta.model+' 连续配音':[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
-  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,voiceTrack:track?.meta,assets,audioSource,info},null,2));
+  const audioSource=finish?[track?.meta.model,audio.some(r=>r.native)&&'LibTV 对镜原声',audio.some(r=>r.voiceId)&&'本地旁白',finish.events.length&&'动作音效',finish.music!=='none'&&'原创配乐'].filter(Boolean).join(' + ')||'无声':plan.replica?'无声复刻':track?track.meta.model+' 连续配音':[rows.some(r=>r.native)&&'LibTV 对镜原声',rows.some(r=>r.voiceId)&&'本地旁白'].filter(Boolean).join(' + ')||'仅字幕';
+  await writeFile(join(directory,'manifest.json'),JSON.stringify({...version,status:'ready',variant,plan,parts,cues,finish,shoot:selection.shoot,voiceTrack:track?.meta,assets,audioSource,info},null,2));
 }

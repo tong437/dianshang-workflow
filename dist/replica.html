@@ -29,6 +29,12 @@
 </section>
 <section>
 <div class="rp-row"><h2>02　关键帧与动作</h2><b id="timing"></b></div>
+<div id="director">
+<div class="rp-row"><button type="button" id="direct" class="button secondary">DeepSeek 按商品改编动作和声音</button><small id="directState" role="status">按新商品调整握法、朝向、口播和音效，保留镜头节奏。</small></div>
+<div class="rp-grid"><label>口播安排<select id="delivery"><option value="none">纯剧情 · 无口播</option><option value="voice">画外音 · 连续配音</option><option value="sync">对镜说话 · LibTV 同步人声</option></select></label>
+<label>自动配乐<select id="music"></select></label></div>
+<details><summary id="soundSummary"></summary><div id="soundRows"></div></details>
+</div>
 <p id="explanation"></p><div id="track"></div>
 <div id="frames"></div>
 <div class="rp-row save"><span id="note" role="status"></span><button class="button primary" id="save">保存复刻稿并生成制作单</button></div>
@@ -39,6 +45,7 @@
 <div class="rp-row"><h2>03　LibTV 制作单</h2><button class="button secondary" id="export">导出制作单</button></div>
 <p id="bill"></p><div id="groups"></div>
 <details class="ai-board" data-libtv></details>
+<details class="ai-board" data-replica-voice hidden></details>
 <details class="ai-board final-cut" data-cut></details>
 <p id="render" role="status"></p>
 </section>
@@ -46,12 +53,13 @@
 <h2>04　成片对照</h2>
 <p>打开本次合成的审片稿，或选择本地视频。点击节拍逐帧对照，按动作、商品和剧情分别记录偏差。视频留在本机。</p>
 <div class="rp-grid"><label>本次合成<select id="versions"></select></label><label>本地成片<input type="file" accept="video/*" id="file"></label></div>
-<p id="check" role="status"></p>
+<div class="rp-row" id="approval" hidden><button type="button" class="button primary" id="accept">验收并存为可复用模板</button><a id="reused" hidden>用这条成片改编其他商品 →</a><span role="status" id="acceptNote"></span></div>
+<p id="check"  role="status"></p>
 <div id="inspection" hidden>
 <div id="steps"></div>
 <div class="rp-row scrub"><button id="prev" class="button secondary">← 上一帧</button><input id="scrub" type="range" aria-label="原片采样帧" step="1"><button id="next" class="button secondary">下一帧 →</button></div>
 <div class="rp-pair"><figure><img alt="对应原片关键帧" id="original"><figcaption id="original-time"></figcaption></figure>
-<figure><video controls muted playsinline id="output"></video><figcaption id="target-time"></figcaption></figure>
+<figure><video controls playsinline id="output"></video><figcaption id="target-time"></figcaption></figure>
 <div><h3 id="beat"></h3><p id="target"></p><div id="scores"></div>
 <label>偏差与调整建议<input id="remark" maxlength="200"></label>
 <div class="rp-row"><span id="count"></span><button class="button secondary" id="report">导出对照记录</button></div></div>

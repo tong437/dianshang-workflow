@@ -1,6 +1,7 @@
 import {createPresenterLibrary} from './presenters.js';
 import { buyinTarget } from '../dist/product-source.js';
 import { productSource,cardGallery } from './product-material.js';
+import {directReplica} from './replica-director.js';
 import {createCreativeArchive} from './creative-vision.js';
 import {creativeSignal} from './creative-director.js';
 import { routeGuide,referenceCues } from './video-director.js';
@@ -24,6 +25,7 @@ const staticFiles = new Map([
   ['/replica-plan.js', ['replica-plan.js','text/javascript; charset=utf-8']],
   ['/replica.css', ['replica.css','text/css; charset=utf-8']],
   ['/creative-analysis', ['creative-analysis.html','text/html; charset=utf-8']],
+  ['/creative-finish.js', ['creative-finish.js','text/javascript; charset=utf-8']],
   ['/creative-analysis.js', ['creative-analysis.js','text/javascript; charset=utf-8']],
   ['/creative-analysis.css', ['creative-analysis.css','text/css; charset=utf-8']],
   ['/product-source.js', ['product-source.js', 'text/javascript; charset=utf-8']],
@@ -147,6 +149,8 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         if(section==='replica'&&!fileId&&method==='POST'){
           const input=await readJson(request,65536);
           const archive=input?.archive?.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input?.archive||{});
+          if(archive.seven)throw new DiscoveryError(400,'请在创作设置中按七镜改编。');
+          if(input.action==='direct')return json(response,200,await directReplica(archive,product,input));
           const casting=await presenters.resolve(input.casting);
           return json(response,200,await production.prepareReplica(id,product,input,archive,casting));
         }
@@ -266,7 +270,7 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
             let creativeReference,archive;
             if(input.route==='creative'&&input.archive){
               if(input.creativeReferenceId||input.useDeepSeek!==true)throw new DiscoveryError(400,'使用视觉档案需开启 DeepSeek 并清空其他创意参考。');
-              archive=await creativeArchive.template(input.archive);
+              archive=input.archive.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input.archive);
               if(ref?.url?.includes('/video/'+archive.id))throw new DiscoveryError(400,'请选择不同于主对标的档案。');
             }
             if(input.route==='creative'&&input.creativeReferenceId){

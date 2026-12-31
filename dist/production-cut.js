@@ -2,7 +2,7 @@
 // Use an exact, local description instead of matching by length or list index.
 export function takeDescription(board,g){
   return JSON.stringify([board.product,board.scene,board.shoot.lock,board.casting?.person?.id,board.casting?.person?.version,
-    board.variant,board.rows[0]?.line,g.from,g.end,g.source,g.parts,g.lines,g.images,g.portraits,g.direct,g.continuity,g.finish,
+    board.variant,board.replica?'':board.rows[0]?.line,g.from,g.end,g.source,g.parts,g.lines,g.images,g.portraits,g.direct,g.continuity,g.finish,
     ...(g.visualNotes?.length?[g.visualNotes]:[]),...(g.guide?[board.item.guideSource,g.guide]:[])]);
 }
 
@@ -45,7 +45,7 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
       option.dataset.id=track.id;
       picker.value='track';
     }
-    const issue=picker.value==='track'&&!track?'配音已更改，请重新确认或改选本机旁白':blocked?'请先处理分镜中的提示':proof?'还需同款实拍':localIssue?'请替换未核对的原图':
+    const issue=picker.value==='track'&&!track?'请在配音制作中试听并确认配音':blocked?'请先处理分镜中的提示':proof?'还需同款实拍':localIssue?'请替换未核对的原图':
       partial?'还有 '+partial+' 段画面待回收或选择':duplicates?'同一视频不能重复使用':broken?'前一段与衔接末帧不符，请换回对应片段':
       old&&!q('review').checked?'请核对所选旧试片':board.shoot.groups.some(g=>g.direct)&&!q('lips').checked?'请先检查对镜台词和口型':'';
     q('assemble').disabled=active||!!issue;
@@ -56,6 +56,14 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
     if(active||!update())return;
     const payload={action:'assemble',previewToken:token,concept,edit:readEdit(),variant:board.variant,
       reviewed:q('review').checked,lipReviewed:q('lips').checked,narrator:q('narrator').value,trackId:voice?.confirmed()?.id,clips:[...root.querySelectorAll('[data-take]')].map(el=>el.value)};
+    if(board.replica?.post||board.creative){
+      payload.cuts=board.shoot.groups.map(g=>{
+        const panel=root.querySelector('[data-trim="'+g.index+'"]');
+        if(!panel?.querySelector('input[type=checkbox]').checked)return null;
+        const [offset,speed]=panel.querySelectorAll('input[type=number]');
+        return {offset:+offset.value,speed:+speed.value,join:panel.querySelector('select').value};
+      });
+    }
     active=true;update();q('mix-note').textContent='正在准备当前版本…';
     try{
       const r=await fetch(uri+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -82,8 +90,8 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
       '<p class="board-meta">按当前时间轴剪去余量，保留对镜原声，输出 1080 × 1920 和 SRT。只在本机合成。</p><p role="status" data-mix-note></p>';
     q('sync-review').hidden=!next.shoot.groups.some(g=>g.direct);
     if(next.replica){
-      q('narrator').value='captions';
-      root.querySelector('.board-meta').textContent='按制作单裁去余量'+(next.replica.replay?'，复用后段开场':'')+'，在本机输出 1080 × 1920 无声审片稿。';
+      q('narrator').value=next.replica.post?.mode==='voice'?'track':'captions';
+      root.querySelector('.board-meta').textContent=next.replica.post?'按动作自动选取画面、变速和混音。对镜原声与回放保持原速。展开精剪可手动覆盖，成片总时长不变。':'按制作单裁去余量'+(next.replica.replay?'，复用后段开场':'')+'，在本机输出 1080 × 1920 无声审片稿。';
     }
     q('narrator').closest('label').hidden=!!next.replica||next.rows.every(r=>r.direct);
     for(const g of next.shoot.groups){
@@ -97,8 +105,27 @@ export function mountCut(root,{taskId,token,concept,media,readEdit,voice}){
       for(const a of eligible)select.append(new Option((a.take?'当前分镜':'旧试片')+' · '+a.category+' · '+a.duration+' 秒 · '+a.id.slice(0,5),a.id));
       select.value=selected?.id||'';
       select.disabled=!eligible.length;
-      label.append(g.from+'–'+g.end+' 秒 '+(next.replica?'· 无声':g.direct?'· 对镜原声':'· 画外音'),select,preview);
+      label.append(g.from+'–'+g.end+' 秒 '+(g.direct?'· 对镜原声':next.replica&&next.replica.post?.mode!=='voice'?'· 剧情':'· 画外音'),select,preview);
       q('takes').append(label);
+      if((next.replica?.post||next.creative)&&!g.direct&&!(next.replica?.replay&&g.from===next.replica.split)){
+        const panel=document.createElement('details');
+        panel.className='trim-options';panel.dataset.trim=g.index;
+        panel.innerHTML='<summary>精剪第 '+(g.index+1)+' 段 · 默认自动</summary><div>'+
+          '<label><input type="checkbox">手动覆盖</label><label>原段起点（秒）<input type="number" min="0" step=".01" value="0"></label>'+
+          '<label>播放倍速<input type="number" min=".5" max="2" step=".01" value="1"></label>'+
+          '<label>转场<select><option value="cut">直切</option><option value="flash">闪白</option><option value="fade">淡入</option></select></label><small></small></div>';
+        const [manual,offset,speed]=panel.querySelectorAll('input');
+        const transition=panel.querySelector('select');
+        transition.closest('label').hidden=g.from===0;
+        panel.oninput=e=>{
+          if(e.target!==manual)manual.checked=true;
+          const start=manual.checked?+offset.value:0,rate=manual.checked?+speed.value:1;
+          if(Number.isFinite(preview.duration))preview.currentTime=Math.max(0,start);
+          preview.playbackRate=Math.min(2,Math.max(.5,rate));
+          panel.querySelector('small').textContent=manual.checked?'取至原段 '+(start+rate*g.length).toFixed(2)+' 秒':'自动选段';
+        };
+        q('takes').append(panel);
+      }
       function previewTake(){
         preview.pause();
         if(select.value)preview.src=uri+'/assets/'+encodeURIComponent(select.value);

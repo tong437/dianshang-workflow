@@ -123,3 +123,18 @@ test('拆解入口、样式及脚本可用，阻止外站发起模型请求',asy
   assert.equal((await post('https://example.org')).status,403);
   assert.deepEqual(await (await post(root)).json(),[]);
 });
+
+test('精拆只带选段转写，缺乏对应证据的广告台词不进入复刻',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'speech-case-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const speech=[{start:.1,end:.7,text:'看看这个！'},{start:1.15,end:1.9,text:'教程插页'}];
+  const archive=createCreativeArchive({directory,read:async()=>({duration:4,digest:'clip',frames,speech}),
+    request:async data=>{
+      assert.deepEqual(data.speech,[speech[0]]);
+      return {answer:{...answer,shots:answer.shots.map((s,i)=>({...s,dialogue:i?'编造的台词':'看看这个',delivery:'旁白'}))}};
+    }});
+  const opened=await archive.run({action:'open',url});
+  const doc=await archive.run({id,action:'prepare',revision:opened.revision,ranges});
+  const out=await archive.run({id,action:'recognize',revision:doc.revision,caseId:doc.cases[0].id,confirm:true});
+  assert.deepEqual(out.cases[0].analysis.shots.map(s=>[s.dialogue,s.delivery]),[['看看这个','旁白'],['','']]);
+});

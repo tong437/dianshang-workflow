@@ -45,7 +45,7 @@ export function volumePeaks(pcm){
 
 export async function directVoice(board,plan,guide,{key=process.env.DEEPSEEK_API_KEY,transport=fetch}={}){
   if(!key?.trim())throw invalid('请先在服务端配置 DeepSeek。');
-  const rows=board.rows.map(r=>({start:r.start,end:r.end,action:r.action,line:r.line,locked:!!plan.shots[r.key].fact}));
+  const rows=board.rows.map(r=>({start:r.start,end:r.end,action:r.action||r.direction,line:r.line,locked:!!plan.shots[r.key].fact}));
   const context={product:plan.productLabel,seconds:board.total,tone:plan.casting?.person?.tone,rows,guide};
   try{
     const response=await transport('https://api.deepseek.com/chat/completions',{

@@ -58,27 +58,29 @@ export function mountCreativePicker(form,{name,task,readSignal,referenceTools}){
       if(!response.ok)throw Error();
       const films=await response.json();
       box.replaceChildren();
-      for(const film of films){
+      for(const film of films.filter(f=>!f.seven)){
         const a=document.createElement('a');
         a.href='/replica?'+new URLSearchParams({id:film.id,case:'film',version:film.version,task:task.id});
         a.target='_blank';a.rel='noopener';
         a.textContent='复用成片 · '+film.title+' ↗';
         box.append(a);
       }
-      box.hidden=!films.length;
-    }catch{box.hidden=true;}
+      box.hidden=!box.childElementCount;
+      return films.filter(f=>f.seven).map(f=>({id:'film',work:f.id,title:'成片 · '+f.title,version:f.version}));
+    }catch{box.hidden=true;return [];}
   }
   async function loadArchive(){
     const button=q('refresh-archive');
     if(button.disabled)return;
     button.disabled=true;
-    void loadFilms();
+    const films=loadFilms();
     try{
       const response=await fetch('/api/references/creative',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'list'})});
       if(!response.ok)throw Error();
       const items=await response.json();
       const selected=archive.value||(!loaded&&archive.dataset.saved);
       entries=items.flatMap(r=>r.cases.filter(c=>c.approved).map(c=>({...c,work:r.id})));
+      entries.push(...await films);
       archive.innerHTML='<option value="">不用档案，使用下方模板</option>'+entries.map(c=>'<option value="'+h(c.version)+'">'+h(c.title)+'</option>').join('');
       if(selected){
         if(!entries.some(c=>c.version===selected))archive.add(new Option('档案已修改，请重新选择',selected));
@@ -198,7 +200,7 @@ export function mountCreativePicker(form,{name,task,readSignal,referenceTools}){
     selector.disabled=!!archive.value;
     root.querySelector('.creative-library').hidden=!!archive.value;
     q('inspiration-status').hidden=q('creative-tools').hidden=!!archive.value;
-    q('archive-note').innerHTML=archive.value?picked?
+    q('archive-note').innerHTML=picked?.id==='film'?'已选验收成片。DeepSeek 依照原有剧情、动作和台词改编七镜，商品实拍需重新绑定。':archive.value?picked?
       '<a href="/creative-analysis?id='+picked.work+'&case='+picked.id+'" target="_blank" rel="noopener">查看核对稿 ↗</a>　<a href="/replica?task='+encodeURIComponent(task.id)+'&id='+picked.work+'&case='+picked.id+'" target="_blank" rel="noopener">按原时长复刻 ↗</a>　留在本页则按 30–40 秒七镜改编，需勾选 DeepSeek。未通过校验会保留本地模板。':
       '请重新选择有效档案。':entries.length?'选择后按整条事件改编，主对标仍提供本品动作。':'在拆解页保存核对稿后，点刷新档案。';
     fields.referenceId.options[0].textContent='仅用本品资料，不选主对标';
