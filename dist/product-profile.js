@@ -59,3 +59,10 @@ export function assessProduct(product, assets = []) {
     clues, contexts, imageCount: images.length
   };
 }
+
+// Old profiles have no source metadata. Keep every non-empty legacy entry.
+export function profileEntry(saved, key, assessment) {
+  const suggestion = assessment[key].slice(0,280);
+  const manual = saved.manualFields?.includes(key) ?? Boolean(saved[key]?.trim());
+  return {suggestion, manual, value: manual ? saved[key] ?? '' : suggestion};
+}

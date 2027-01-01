@@ -6,7 +6,7 @@ import { creativeQueries } from './creative-templates.js';
 import { ideas, rank, recommendWorks, mainWork } from './studio.js';
 import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
 import {creativeHome} from './creative-picker.js';
-import { assessProduct } from './product-profile.js';
+import { assessProduct, profileEntry } from './product-profile.js';
 import { mountCreativeHome, mountVideoProduction, studioVersions, uploadFields, uploadMaterial } from './video-production-page.js';
 import { syncWechatProducts, findPoolProduct, addSelected, categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, sameWork, findLocalReferences } from './model.js';
 import { wechatCategories, sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
@@ -890,17 +890,11 @@ document.addEventListener('click', event => {
       if(!box.hidden) box.querySelector('select').focus();
       break;
     }
-    case 'use-profile': {
-      const assessment=assessProduct(productOf(task),projects.get(id)?.files);
-      let count=0;
-      for(const [key] of profileFields){
-        const field=button.form.elements.namedItem(key);
-        if(!field.value.trim() && assessment[key]){
-          field.value=assessment[key].slice(0,field.maxLength);
-          count++;
-        }
-      }
-      notify(count?'已填入 '+count+' 项，请核对后保存':'没有可填入的空白项');
+    case 'restore-profile': {
+      const field=button.closest('[data-profile-entry]').querySelector('textarea');
+      field.value=field.dataset.suggestion;
+      markProfileField(field,false);
+      field.focus();
       break;
     }
     case 'analyze-work': {
@@ -1248,6 +1242,9 @@ document.addEventListener('change', event => {
 
 document.addEventListener('input', event => {
   const form = event.target.form;
+  if (form?.dataset.form === 'profile' && event.target.hasAttribute('data-suggestion')) {
+    markProfileField(event.target,event.target.value!==event.target.dataset.suggestion);
+  }
   if (form?.dataset.form === 'pool-limits') {
     const key = event.target.dataset.range || event.target.name;
     const slider = form.querySelector(`[data-range="${key}"]`);
@@ -1379,7 +1376,17 @@ document.addEventListener('submit', async event => {
       if(!form.isConnected) return;
       form.reset();
       const panel=form.closest('.product-profile');
-      panel.querySelector('[data-profile-overview]').innerHTML=profileOverview(task);
+      const project=projects.get(task.id);
+      const assessment=assessProduct(productOf(task),project?.files);
+      panel.querySelector('[data-profile-overview]').innerHTML=profileOverview(task,assessment);
+      if(!project?.error){
+        for(const field of panel.querySelectorAll('textarea[data-suggestion]')){
+          field.dataset.suggestion=assessment[field.name].slice(0,field.maxLength);
+          const manual=field.dataset.manual==='true';
+          if(!manual) field.value=field.dataset.suggestion;
+          markProfileField(field,manual);
+        }
+      }
       panel.querySelector('.profile-materials details').open=true;
       panel.querySelector('[data-upload-box]').hidden=true;
       notify(projects.get(task.id)?.error?'已上传，请刷新查看素材':'素材已保存到当前商品');
@@ -1389,7 +1396,8 @@ document.addEventListener('submit', async event => {
       const {label,type,feature,persona,scene,audience,question,pending}=Object.fromEntries(data);
       const facts=[0,1].map(i=>({text:data.get('fact'+i).trim(),source:data.get('source'+i).trim()})).filter(f=>f.text||f.source);
       if(facts.some(f=>!f.source||!f.text)) throw new Error('商品事实与核对来源需成对填写。');
-      task.profile={...task.profile,label:label.trim(),type:type.trim(),feature,persona,scene,audience,question,pending,facts};
+      const manualFields=[...form.querySelectorAll('[data-manual="true"]')].map(field=>field.name);
+      task.profile={...task.profile,manualFields,label:label.trim(),type:type.trim(),feature,persona,scene,audience,question,pending,facts};
       delete task.lastSearch;
       delete task.lastCreativeSearch;
       persist('创作资料已保存');
@@ -2461,17 +2469,38 @@ function projectPanel(task){
     ${!data?.featured&&data?.versions?.length?`<details><summary>制作历史 · ${data.versions.length} 个版本</summary>${data.versions.map(v=>`<p>${html(new Date(v.createdAt).toLocaleString('zh-CN'))} · ${html(v.kind==='libtv'?'LibTV':'本地预演')}　${v.status==='ready'?href(location.origin+'/api/video-production/'+task.id+'/versions/'+v.id+'/final.mp4','预览视频'):html(v.status)}</p>`).join('')}</details>`:''}
     <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${data?.featured?`<a class="button secondary small" href="/?task=${encodeURIComponent(task.id)}&stage=setup#briefs">查看制作过程</a>`:''}${routeButton(task,'briefs','AI 创意带货',true)}</div>`;
 }
-function profileOverview(task) {
+function markProfileField(field,manual){
+  field.dataset.manual=String(manual);
+  const row=field.closest('[data-profile-entry]');
+  row.querySelector('button').hidden=!manual;
+  row.querySelector('small').textContent=manual?'已手动编辑':field.value?'工作台评估':'待补充';
+}
+
+function profileInput(saved,assessment,[key,title,hint]){
+  const {suggestion,manual,value}=profileEntry(saved,key,assessment);
+  return `<div class="field" data-profile-entry>
+    <div class="profile-label"><label for="profile-${key}">${title}</label>
+      <small>${manual?'已手动编辑':value?'工作台评估':'待补充'}</small>
+      <button type="button" class="profile-restore" data-action="restore-profile" aria-label="恢复${title}的工作台评估" ${manual?'':'hidden'}>恢复默认</button>
+    </div>
+    <textarea id="profile-${key}" name="${key}" rows="2" maxlength="280" data-manual="${manual}" data-suggestion="${html(suggestion)}" placeholder="${hint}">${html(value)}</textarea>
+  </div>`;
+}
+
+function profileOverview(task,assessment) {
   const p=productOf(task), project=projects.get(task.id);
   const assets=project?.files || [];
-  const assessment=assessProduct(p,assets);
+
   const url=id=>'/api/video-production/'+encodeURIComponent(task.id)+'/assets/'+encodeURIComponent(id);
   const evidenceLinks=rows=>rows.map(c=>`<a href="${url(c.id)}" title="${html(c.name)}" target="_blank" rel="noopener">${html(c.text)} ↗</a>`).join(' ');
   const collected=assets.filter(a=>a.rights==='preview').length;
   const scan=project?.scan;
-  return `<div class="profile-head"><h2>工作台评估</h2>${badge('待核实','blue')}</div>
-    <p>根据商品标题${assessment.imageCount?`和 ${assessment.imageCount} 张候选图`:''}整理。画像为选题推测，未经买家数据验证。</p>
-    <dl class="profile-grid">${profileFields.map(([key,title])=>`<div><dt>${title}</dt><dd>${html(assessment[key])||'线索不足，待补充'}</dd></div>`).join('')}</dl>
+  return `<div class="profile-head"><h2>商品特色与顾客画像</h2>${badge('待核实','blue')}</div>
+    <p>默认采用工作台评估，可直接修改。保存后，手动编辑的字段不会随采集更新。</p>
+    <details class="profile-method"><summary>工作台如何评估？</summary>
+      <p>从商品标题提取特色，按品类规则推测用户群体、购买动机、场景和顾虑。画像未经真实买家数据验证。</p>
+      <p>${assessment.imageCount?`本次参考 ${assessment.imageCount} 张候选图，排除款式冲突和近似图后，提取场景词补充使用场景。图片规格单独列出，需核对后再作为商品事实。`:'当前没有可参考的图片，仅根据商品标题评估。'}</p>
+    </details>
     ${assessment.clues.length?`<p class="profile-clues">图片规格与特色 ${evidenceLinks(assessment.clues)}　可能涉及不同款式，请逐图核对。</p>`:''}
     ${assessment.contexts.length?`<p class="profile-clues">图片场景词 ${evidenceLinks(assessment.contexts)}</p>`:''}
     <div class="profile-head profile-materials">
@@ -2488,23 +2517,21 @@ function profileOverview(task) {
 
 function profilePage(task){
   const p=productOf(task), saved=task.profile||{}, info=ideas(p,saved);
+  const assessment=assessProduct(p,projects.get(task.id)?.files);
   const field=(key,label,value='',max=60)=>`<label class="field">${label}<input name="${key}" maxlength="${max}" value="${html(value)}"></label>`;
   return `<section class="panel studio product-profile">
-    <div data-profile-overview>${profileOverview(task)}</div>
+    <div data-profile-overview>${profileOverview(task,assessment)}</div>
     <div data-upload-box hidden>${uploadFields(task.id,true)}</div>
     <details class="profile-record"><summary>选品记录 · ${html(p.category)} · ${p.price==null?'价格未知':money(p.price)}</summary>
     <p>${html(p.source)} · ${html(p.verification)}　${productLink(p)}</p>
     <p>${html(p.reason)}　价格与促销请在发布前重新核对。</p></details>
-  </section>
-  <form class="panel studio product-profile" data-form="profile" data-id="${html(task.id)}">
-    <div class="profile-head"><h2>我的补充</h2><button type="button" class="button secondary small" data-action="use-profile" data-id="${html(task.id)}">用评估填空</button></div>
-    <p>只填入空白项。重新采集不会改写已保存的内容。</p>
-    <div class="profile-inputs">${profileFields.map(([key,title,hint])=>`<label class="field">${title}<textarea name="${key}" rows="2" maxlength="280" placeholder="${hint}">${html(saved[key])}</textarea></label>`).join('')}
+    <form data-form="profile" data-id="${html(task.id)}">
+    <div class="profile-inputs">${profileFields.map(field=>profileInput(saved,assessment,field)).join('')}
       <label class="field">待核实卖点<textarea name="pending" rows="2" maxlength="280" placeholder="还需向商家确认或实拍验证的内容">${html(saved.pending)}</textarea></label></div>
     <div class="production-fields">${field('label','商品短名',info.label,22)}${field('type','品类关键词',info.type,24)}</div>
     <h2>已核实的商品事实</h2><p>只有手动填写并注明来源的事实会作为已核实卖点带入分镜。</p>
     <div class="production-fields">${[0,1].map(i=>field('fact'+i,'事实 '+(i+1),saved.facts?.[i]?.text,30)+field('source'+i,'核对来源',saved.facts?.[i]?.source,280)).join('')}</div>
-    <p class="form-error" role="alert" hidden></p><div class="studio-row"><button class="button primary">保存资料</button><button class="button secondary" value="search">保存并找对标</button></div></form>`;
+    <p class="form-error" role="alert" hidden></p><div class="studio-row"><button class="button primary">保存资料</button><button class="button secondary" value="search">保存并找对标</button></div></form></section>`;
 }
 function onlinePanel(task){
   const info=ideas(productOf(task),task.profile);

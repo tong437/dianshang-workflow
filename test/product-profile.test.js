@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assessProduct} from '../dist/product-profile.js';
+import {assessProduct, profileEntry} from '../dist/product-profile.js';
 
 test('image evidence links to the original and ignores conflicts, alternates and non-images',()=>{
   const asset={id:'photo',kind:'image',profile:{spec:'280抽',words:['洗手台 客厅','不适用厨房','满减50元起']}};
@@ -31,4 +31,15 @@ test('unknown products show only available evidence',()=>{
   assert.equal(result.persona,'');
   assert.equal(result.audience,'');
   assert.equal(result.scene,'');
+});
+
+test('defaults follow new evidence while legacy notes and intentional blanks survive',()=>{
+  const assessment={scene:'书桌整理、宿舍'};
+  const entry=saved=>profileEntry(saved,'scene',assessment);
+  assert.equal(entry({}).value,assessment.scene);
+  assert.equal(entry({scene:'原备注'}).value,'原备注');
+  assert.equal(entry({scene:''}).value,assessment.scene);
+  assert.equal(entry({scene:'书桌整理',manualFields:[]}).value,assessment.scene);
+  assert.equal(entry({scene:'手动补充',manualFields:['scene']}).value,'手动补充');
+  assert.equal(entry({scene:'',manualFields:['scene']}).value,'');
 });
