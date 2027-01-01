@@ -2,7 +2,7 @@ import {resolveSample,samplePreview,sampleFile} from './creative-samples.js';
 import {createPresenterLibrary} from './presenters.js';
 import { buyinTarget } from '../dist/product-source.js';
 import { productSource,cardGallery } from './product-material.js';
-import {directReplica} from './replica-director.js';
+import {directReplica,directorHistory} from './replica-director.js';
 import {createCreativeArchive} from './creative-vision.js';
 import {creativeSignal} from './creative-director.js';
 import { routeGuide,referenceCues } from './video-director.js';
@@ -26,6 +26,7 @@ const staticFiles = new Map([
   ['/creative-library.css', ['creative-library.css','text/css; charset=utf-8']],
   ['/replica', ['replica.html','text/html; charset=utf-8']],
   ['/replica.js', ['replica.js','text/javascript; charset=utf-8']],
+  ['/replica-skills.js', ['replica-skills.js','text/javascript; charset=utf-8']],
   ['/replica-plan.js', ['replica-plan.js','text/javascript; charset=utf-8']],
   ['/replica.css', ['replica.css','text/css; charset=utf-8']],
   ['/creative-analysis', ['creative-analysis.html','text/html; charset=utf-8']],
@@ -109,6 +110,7 @@ async function readJson(request, limit = 24_576) {
 
 export function createWorkbenchServer({ buyin = createBuyinService(), production = createVideoProduction(), presenters=createPresenterLibrary(),
   creativeArchive=createCreativeArchive(), breakdowns = createBreakdowns(), readReferenceMedia = createReferenceMedia() } = {}) {
+  const history=directorHistory();
   const server = createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -167,9 +169,14 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
           const archive=input?.archive?.caseId==='sample'?resolveSample(input.archive,product.name):
             input?.archive?.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input?.archive||{});
           if(archive.archiveOnly)throw new DiscoveryError(400,'这条记录需要单独核对实拍或换面素材，请查看原成片。');
-          if(input.action==='direct')return json(response,200,await directReplica(archive,product,input));
+          if(input.action==='direct'){
+            const result=await directReplica(archive,product,input);
+            history.record(id,archive,input,result);
+            return json(response,200,result);
+          }
+          const adaptation=history.match(id,archive,input);
           const casting=await presenters.resolve(input.casting);
-          return json(response,200,await production.prepareReplica(id,product,input,archive,casting));
+          return json(response,200,await production.prepareReplica(id,product,input,{...archive,adaptation},casting));
         }
         if(section==='libtv'&&!fileId&&method==='POST'){
           const readFrames=async reference=>{

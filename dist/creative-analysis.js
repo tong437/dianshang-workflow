@@ -14,9 +14,18 @@ const post=async body=>{
 };
 const msg=(s,error=false)=>{status.className=error?'error':'';status.textContent=s};
 async function reload(){
-  const entries=await post({action:'list'});
+  const [entries,wx]=await Promise.all([post({action:'list'}),post({action:'channels'}).catch(()=>null)]);
   library.innerHTML='<option value="">本机档案 · '+entries.length+'</option>'+entries.map(r=>
     '<option value="'+r.id+'">'+h(r.cases.find(c=>c.title)?.title||r.title?.slice(0,24)||r.id)+' · '+seconds(r.duration)+'</option>').join('');
+  const group=document.createElement('optgroup');
+  group.label=wx?'CreatorHub · 视频号（'+wx.length+'）':'视频号索引暂不可用';
+  for(const item of wx||[])group.append(new Option(item.title,item.url));
+  if(!wx?.length){
+    const notice=new Option(wx?'暂无已下载的视频号作品':'请检查本机 CreatorHub','');
+    notice.disabled=true;
+    group.append(notice);
+  }
+  library.append(group);
   library.value=doc?.id||'';
 }
 function strip(frames,offset=0){
@@ -31,9 +40,10 @@ function field(obj,labels,original){
     return '<label>'+label+'<textarea class="'+(change?'changed':'')+'" data-k="'+key+'" maxlength="'+(key==='action'?320:200)+'" rows="'+(value?.length>30?3:2)+'">'+h(value)+'</textarea></label>';
   }).join('');
 }
+const motionFields={trajectory:'主体轨迹与落点',pace:'速度与停顿',layers:'前后景运动',light:'光向与焦点',transition:'入镜方式'};
 function review(){
   const raw=part.analysis,r=part.review||raw;
-  const highlights=r.shots.map((s,i)=>'<button data-jump="'+i+'"><img alt="" src="data:image/jpeg;base64,'+part.frames[Math.floor((s.first+s.last)/2)].thumb+'">'+(i+1)+' · '+s.start+'s</button>').join('');
+  const highlights=r.shots.map((s,i)=>'<button data-jump="'+i+'"><img alt="" src="data:image/jpeg;base64,'+part.frames[s.pivot??Math.floor((s.first+s.last)/2)].thumb+'">'+(i+1)+' · '+s.start+'s</button>').join('');
   return '<section><div class="strip">'+highlights+'</div><div class="line"><h2>核对镜头 · '+r.shots.length+' 个动作节拍</h2><span class="chip">'+(part.review?'已保存核对稿':'待核对')+'</span></div>'+
     '<p class="note">每张卡标注所见关键帧的时间，单帧不代表镜头时长。可直接修改描述，浅黄色标出与模型原稿不同的字段。</p>'+
     '<div class="grid" id="summary">'+field(r,metaFields,raw)+'</div>'+
@@ -42,7 +52,8 @@ function review(){
     '<label><input id="productOnly" type="checkbox" '+(r.productOnly?'checked':'')+'> 仅商品或局部手部，无需人物图</label></div></div>'+
     r.shots.map((s,i)=>'<article data-shot><div class="line"><h3>'+String(i+1).padStart(2,'0')+'　'+(s.start===s.end?seconds(s.start):times([[s.start,s.end]]))+'</h3><small>'+h(s.purpose)+'</small></div>'+
       strip(part.frames.slice(s.first,s.last+1),s.first)+'<div class="grid">'+field(s,shotFields,raw.shots[i])+'</div>'+
-      '<details><summary>对照模型原稿</summary>'+Object.entries(shotFields).map(([k,label])=>'<p><b>'+label+'</b>　'+h(raw.shots[i][k])+'</p>').join('')+'</details></article>').join('')+
+      '<details><summary>运动与光影'+(s.pivotTime!=null?' · 关键变化取样 '+seconds(s.pivotTime):'')+'</summary><div class="grid">'+field(s,motionFields,raw.shots[i])+'</div></details>'+
+      '<details><summary>对照模型原稿</summary>'+Object.entries({...shotFields,...motionFields}).map(([k,label])=>'<p><b>'+label+'</b>　'+h(raw.shots[i][k])+'</p>').join('')+'</details></article>').join('')+
     '<details><summary>查看原始拆解 JSON</summary><pre>'+h(JSON.stringify(raw,null,2))+'</pre></details>'+
     '<div class="line save">'+(part.review?'<a href="/replica?id='+doc.id+'&case='+part.id+'&version='+part.version+taskParam+'">用这条广告 →</a>':'')+'<span class="note">勾选完整广告后入库，未勾选时仅保留核对稿。</span><button data-export>导出镜头卡</button><button class="solid" data-save>保存核对稿</button></div></section>';
 }
@@ -59,12 +70,13 @@ function render(index=-1){
   history.replaceState(null,'','?id='+doc.id+(part.id?'&case='+part.id:'')+taskParam);
   const label=part.ranges?'片段精拆':'全片识别';
   const speech=doc.speech?.filter(s=>!part.ranges||part.ranges.some(([a,b])=>s.start<b&&s.end>a));
-  panel.innerHTML='<div class="line"><h2>原片 '+seconds(doc.duration)+'</h2><a href="'+h(doc.url)+'" target="_blank" rel="noreferrer">抖音原作 ↗</a></div>'+
-    '<nav><button data-tab="-1" aria-pressed="'+!part.ranges+'">全片与选段</button>'+doc.cases.map((c,i)=>'<button data-tab="'+i+'" aria-pressed="'+(part===c)+'">'+h(c.review?.title||c.analysis?.title||times(c.ranges))+(c.review?' · 已核对':'')+'</button>').join('')+'</nav>'+
-    '<section class="intro"><div class="line"><h3>'+label+'　'+(part.ranges?times(part.ranges):'')+'</h3><small>'+part.frames.length+' 帧'+(part.meta?'　'+h(part.meta.model)+'　'+part.meta.tokens+' tokens':'')+'</small></div>'+
+  panel.innerHTML='<div class="line"><h2>原片 '+seconds(doc.duration)+'</h2><a href="'+h(doc.url)+'" target="_blank" rel="noreferrer">查看原作 ↗</a></div>'+
+    '<nav><button data-tab="-1" aria-pressed="'+!part.ranges+'">全片与选段</button>'+doc.cases.map((c,i)=>'<button data-tab="'+i+'" aria-pressed="'+(part===c)+'">'+(c.upgradeOf?'新版 · ':'')+h(c.review?.title||c.analysis?.title||times(c.ranges))+(c.review?' · 已核对':'')+'</button>').join('')+'</nav>'+
+    '<section class="intro"><div class="line"><h3>'+label+'　'+(part.ranges?times(part.ranges):'')+'</h3><small>'+part.frames.length+' 帧'+(part.meta?'　'+h(part.meta.model)+(part.meta.skill?' · '+h(part.meta.skill):'')+'　'+part.meta.tokens+' tokens':'')+'</small></div>'+
     (speech?.length?'<details><summary>本地口播转写 · '+speech.length+' 段</summary>'+speech.map(s=>'<p>'+s.start+'–'+s.end+'s　'+h(s.text)+'</p>').join('')+'</details>':
     speech?'<p>未检出可用人声，请核对原片。</p>':'<p>本地转写不可用或旧档案尚未转写。<button data-transcribe>重新提取口播</button></p>')+
-    (part.analysis&&part.ranges?'<details><summary>查看全部选段画面</summary>'+strip(part.frames)+'</details>':strip(part.frames))+
+    (part.analysis&&part.ranges?'<details><summary>查看全部选段画面</summary>'+strip(part.frames)+
+      (!part.meta?.skill&&!part.upgradeOf?'<button data-upgrade>另备新版精拆帧</button> <small>保留旧稿，识别另行确认。</small>':'')+'</details>':strip(part.frames))+
     (part.analysis?'<small>已读取本机缓存，查看与校正不会再次请求模型。</small>':
     (part.unparsed?'<details><summary>上次返回未通过校验，展开核对</summary><pre>'+h(part.unparsed)+'</pre></details>':'')+
     '<p>将发送上方 '+part.frames.length+' 张图片（可能含真人和字幕）、时间码和相关转写。每次识别单独计费，不发音频或完整视频。</p><button data-run class="solid">DeepSeek '+label+'</button>')+'</section>'+
@@ -80,7 +92,7 @@ async function run(action,data={}){
   try{
     doc=await post({id:doc?.id,revision:doc?.revision,caseId,action,...data});
     q('#url').value=doc.url;
-    const index=action==='prepare'?doc.cases.findIndex(c=>JSON.stringify(c.ranges)===JSON.stringify(data.ranges)):
+    const index=action==='prepare'?doc.cases.findIndex(c=>(data.upgrade?c.upgradeOf===caseId:!c.upgradeOf)&&JSON.stringify(c.ranges)===JSON.stringify(data.ranges)):
       action==='open'||action==='get'?doc.cases.findIndex(c=>c.id===data.selected):doc.cases.findIndex(c=>c.id===caseId);
     render(index);
     msg(action==='review'?(part.review?.completeAd?'已存入成片模板库，原始记录保留。':'核对稿已保存，未列入成片模板库。'):'本机已保存 · '+doc.id);
@@ -98,7 +110,7 @@ async function run(action,data={}){
   finally{busy=false;document.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=false);}
 }
 q('#open').onsubmit=e=>{e.preventDefault();void run('open',{url:q('#url').value});};
-library.onchange=()=>{const id=library.value;library.value=doc?.id||'';if(id)void run('get',{id});};
+library.onchange=()=>{const id=library.value;library.value=doc?.id||'';if(id.startsWith('https://'))void run('open',{url:id});else if(id)void run('get',{id});};
 const values=root=>Object.fromEntries([...root.querySelectorAll('[data-k]')].map(el=>[el.dataset.k,el.value]));
 panel.oninput=e=>{
   if(e.target.id==='completeAd')q('#adOptions').hidden=!e.target.checked;
@@ -119,7 +131,7 @@ panel.onclick=e=>{
   if('jump'in d)panel.querySelectorAll('[data-shot]')[+d.jump].scrollIntoView({block:'start'});
   if('export'in d){
     const current={...values(q('#summary')),shots:part.analysis.shots.map((s,i)=>({...s,...values(panel.querySelectorAll('[data-shot]')[i])}))};
-    const data={url:doc.url,ranges:part.ranges,model:part.meta.model,status:dirty?'未保存':part.review?'核对稿':'模型原稿',...current};
+    const data={url:doc.url,ranges:part.ranges,model:part.meta.model,skill:part.meta.skill,status:dirty?'未保存':part.review?'核对稿':'模型原稿',...current};
     const link=document.createElement('a');
     link.download='镜头卡-'+doc.id+'.json';
     link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -136,6 +148,7 @@ panel.onclick=e=>{
   }
   if('add'in d)q('#ranges').insertAdjacentHTML('beforeend',rangeRow('',''));
   if('remove'in d)btn.parentElement.remove();
+  if('upgrade'in d)void run('prepare',{ranges:part.ranges,upgrade:true});
   if('prepare'in d)void run('prepare',{ranges:[...panel.querySelectorAll('.range')].map(row=>[...row.querySelectorAll('input')].map(el=>el.valueAsNumber))});
   if('transcribe'in d)void run('transcribe');
   if('run'in d&&confirm('向 DeepSeek 发送这 '+part.frames.length+' 张原片抽帧、相关口播转写和时间码？含人物画面，可能扣费。'))void run('recognize',{confirm:true});

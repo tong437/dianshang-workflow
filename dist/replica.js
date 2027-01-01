@@ -70,11 +70,11 @@ function showFrames(plan){
   q('track').innerHTML=(part.film||part.sample?beats.map(b=>[b.end-b.start,h(b.label)]):replay?[[replay,'回放'],[split-replay,'接近目标'],[total-split,'取走与反转']]:[[total,'按核对稿顺序']])
     .map(([n,text])=>'<span style="flex:'+n+'">'+text+' · '+n.toFixed(1)+'s</span>').join('');
   q('frames').innerHTML=rows.map((r,i)=>{
-    const s=archive.shots[r.index],frame=part.frames[Math.round((s.first+s.last)/2)];
-    const samples=[...new Set([s.first,Math.round((s.first+s.last)/2),s.last])].map(n=>part.frames[n]);
+    const s=archive.shots[r.index],frame=part.frames[s.pivot??Math.round((s.first+s.last)/2)];
+    const samples=[...new Set([s.first,s.pivot??Math.round((s.first+s.last)/2),s.last])].map(n=>part.frames[n]);
     const evidence=part.film||part.sample?'':'<details><summary>起势、过程与落点</summary><div class="rp-samples">'+samples.map(f=>
       '<figure><img loading="lazy" alt="原片 '+f.time+' 秒" src="'+jpg(f)+'"><figcaption>'+f.time+'s</figcaption></figure>').join('')+
-      '</div><small>'+h(s.interaction)+'</small></details>';
+      '</div><small>'+h([s.interaction,s.trajectory,s.pace,s.layers,s.light,s.transition].filter(Boolean).join(' · '))+'</small></details>';
     return '<article><a href="'+h(q('back').getAttribute('href'))+'" target="_blank" rel="noopener noreferrer"><img alt="原片 '+frame.time+' 秒" src="'+jpg(frame)+'"></a>'+
       '<div><b>'+r.start+'–'+r.end+'s　'+h(r.label)+'</b><p>'+h(s.action)+'</p><small>原片 '+(part.sample?s.time:s.start+'–'+s.end)+'s · '+h(s.camera)+'</small>'+evidence+'</div>'+
       (r.start<replay?'<div><b>剪辑回放 · 无需生成</b><p>'+h(r.direction)+'</p></div>':
@@ -163,7 +163,7 @@ async function init(){
     q('actor').closest('.rp-pick').hidden=true;
     q('delivery').querySelector('option[value=sync]').remove();
     q('material-note').textContent='原片只在本机对照。生成只用本品图，可加画外音。';
-    q('directState').textContent='只微调本品接触动作与已有的口播。';
+    q('directState').textContent='按原片调整接触、轨迹和光影，保留已有口播节奏。';
   }
   q('catalogue').href='/creative-library'+(taskId?'?task='+encodeURIComponent(taskId):'');
   if(taskId)q('settings').href='/?task='+encodeURIComponent(taskId)+'&creative=1#briefs';
@@ -283,7 +283,7 @@ async function direct(){
     const {post,directions}=await get(base+'/replica',{...formData(),action:'direct',confirm:true});
     document.querySelectorAll('[data-direction]').forEach(el=>el.value=directions[+el.dataset.direction]);
     paintSound(post);invalidate();q('edit-shots').open=true;
-    note('directState','DeepSeek 已改编，请检查接触动作和台词，保存后生效。');
+    note('directState','DeepSeek 已按 Seedance 与 TVC 技能微调，请核对动作和台词。');
   }catch(e){note('directState',e.message,true);}
   finally{q('setup').inert=false;}
 }
@@ -320,7 +320,14 @@ function ready(draft){
   prepared=true;
   q('bill').textContent='成片 '+board.total+' 秒，计划生成 '+groups.length+' 段共 '+billable+' 秒。'+
     (board.replica.replay?'片头复用第 2 段前 '+board.replica.replay+' 秒。':'')+'预检和创建草稿均需手动操作。';
-  q('groups').innerHTML=groups.map((g,i)=>'<details><summary>第 '+(i+1)+' 段　'+g.from+'–'+g.end+'s　'+h(g.label)+'　·　生成 '+g.seconds+'s，成片 '+g.length+'s</summary><pre>'+h(g.prompt)+'</pre></details>').join('');
+  const info=plan.replica.production;
+  const log=info?[
+    info.breakdown?'视觉精拆 · '+info.breakdown.skill+' · '+info.breakdown.frames+' 帧':'沿用已有镜头，未记录新版视觉精拆',
+    info.adaptation?'文字微调 · '+info.adaptation.model+' · '+info.adaptation.skills.join('、'):'没有与当前稿匹配的模型微调记录',
+    '本地编排 · '+info.compiler+' · '+info.director,...info.rules,...info.checks
+  ]:[];
+  q('planSummary').textContent='分段提示词与制作单'+(info?' · 导演检查'+(info.checks.length?'有 '+info.checks.length+' 条提醒':'已完成'):' · 历史版本');
+  q('groups').innerHTML=(info?'<pre>'+h(log.join('\n'))+'</pre>':'')+groups.map((g,i)=>'<details><summary>第 '+(i+1)+' 段　'+g.from+'–'+g.end+'s　'+h(g.label)+'　·　生成 '+g.seconds+'s，成片 '+g.length+'s</summary><pre>'+h(g.prompt)+'</pre></details>').join('');
   q('export').onclick=()=>download(plan.title+'-制作单',{plan,groups,billable});
   const opts={taskId,token,concept:0,assets,media:state.libtvMedia??=[],sourceAssets:state.assets,projects:state.libtvDrafts??[],
     frames:Promise.resolve(null),readEdit:()=>({order:plan.order})};

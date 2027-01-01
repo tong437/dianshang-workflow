@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {readdir,readFile,rm,mkdtemp,stat} from 'node:fs/promises';
+import {channelsLibrary,channelsWork} from './creative-channels.js';
 import {join} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
 import {infer} from './reference-inference.js';
@@ -12,10 +13,27 @@ import {DiscoveryError} from './request-error.js';
 const exec=promisify(execFile);
 export const fail=(msg,status=400)=>{throw new DiscoveryError(status,msg)};
 export const hash=data=>createHash('sha256').update(data).digest('hex');
-export async function resolveSource(value){
+function tiktokWork(value){
+  let u;
+  try{u=new URL(value);}catch{return null;}
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!['www.tiktok.com','tiktok.com'].includes(u.hostname))return null;
+  const match=u.pathname.match(/^\/@([\w.]{1,64})\/video\/(\d{10,25})\/?$/);
+  if(!match||/^\.+$/.test(match[1]))return null;
+  const [,author,id]=match;
+  return {id,author,url:'https://www.tiktok.com/@'+author+'/video/'+id};
+}
+export async function resolveSource(value,channelRoot){
   const text=String(value||'').replaceAll('\\','');
-  const work=normalizeDouyinWork(text.match(/https?:\/\/[^\s，。]+/)?.[0]);
-  if(!work)fail('请粘贴抖音分享文案或作品链接。');
+  const link=text.match(/https?:\/\/[^\s，。；！？【】<>“”]+/)?.[0];
+  const channel=channelsWork(link);
+  if(channel){
+    const [match]=await channelsLibrary(channelRoot,channel);
+    return match?.work||channel;
+  }
+  const local=tiktokWork(link);
+  if(local)return local;
+  const work=normalizeDouyinWork(link);
+  if(!work)fail('请粘贴抖音分享文案、视频号作品链接或已采集的 TikTok 完整作品链接。');
   return resolveDouyinWork(work).catch(()=>fail('短链解析失败，请粘贴作品完整链接。'));
 }
 
@@ -31,7 +49,39 @@ async function sharedFile(id){
   }
 }
 
-export async function readSource(work,analyze){
+// TikTok imports only reuse local CreatorHub files. Never follow a shared URL
+// or fall back to the Douyin downloader when the collection is absent.
+async function collectedVideo({author,id},root){
+  const list=dir=>readdir(dir,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+  for(const job of await list(root)){
+    if(!job.isDirectory()||!/^job_\d+$/.test(job.name))continue;
+    const dir=join(root,job.name);
+    for(const keyword of await list(dir)){
+      if(!keyword.isDirectory())continue;
+      const folder=join(dir,keyword.name);
+      const user=(await list(folder)).find(d=>d.isDirectory()&&d.name.toLowerCase()===author.toLowerCase());
+      if(!user)continue;
+      const files=join(folder,user.name);
+      const video=(await list(files)).find(f=>f.isFile()&&f.name.startsWith(id+'_')&&/\.mp4$/i.test(f.name));
+      if(video)return join(files,video.name);
+    }
+  }
+  fail('CreatorHub 本机采集库没有这条 TikTok 视频，请确认作者、作品链接和本地视频文件。',404);
+}
+
+export async function readSource(work,analyze,collectionRoot=join(homedir(),'.local/share/affiliate-workbench/creatorhub/data/media/keyword-collections')){
+  const channel=channelsWork(work.url);
+  if(channel||work.id?.startsWith('wx-')){
+    if(channel?.id!==work.id)fail('视频号编号与链接不一致。');
+    const [record]=await channelsLibrary(join(collectionRoot,'../..'),channel);
+    if(!record)fail('CreatorHub 本机没有这条视频号的 MP4。请在 CreatorHub 完成视频下载，或从下拉列表选择本机作品。',404);
+    return analyze(record.path);
+  }
+  const local=tiktokWork(work.url);
+  if(local){
+    if(local.id!==work.id)fail('作品编号与链接不一致。');
+    return analyze(await collectedVideo(local,collectionRoot));
+  }
   const file=await sharedFile(work.id);
   if(file)return analyze(file);
   const result=await createReferenceMedia({analyze})(work);
@@ -71,10 +121,16 @@ export function motionTrace(data){
 export function sampleIndices(trace,ranges,detail){
   const kept=new Set(),extras=[];
   const cap=detail?96:80;
+  const dense=detail&&ranges.reduce((sum,[s,e])=>sum+Math.ceil(e*10)-Math.ceil(s*10),0)<=cap;
   for(const [start,end] of ranges){
     const a=Math.ceil(start*10),b=Math.min(trace.length-1,Math.ceil(end*10)-1);
     if(b<a)fail('片段内没有可用画面。');
     kept.add(a);kept.add(b);
+    // Preserve brief contacts and reversals at the native analysis rate for short ads.
+    if(dense){
+      for(let i=a+1;i<b;i++)kept.add(i);
+      continue;
+    }
     const stride=detail?Math.max(5,Math.ceil(ranges.reduce((s,r)=>s+r[1]-r[0],0)*10/48)):Math.max(10,Math.ceil(trace.length/52));
     for(let i=a;i<=b;i+=stride){
       let best=i;

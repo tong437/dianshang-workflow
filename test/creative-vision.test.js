@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {motionTrace,sampleIndices,checkRanges,resolveSource} from '../server/creative-frames.js';
+import {motionTrace,sampleIndices,checkRanges,resolveSource,readSource} from '../server/creative-frames.js';
 import {createCreativeArchive,parseAnalysis,recognize} from '../server/creative-vision.js';
 import {createScripts} from '../server/video-director.js';
 import {createWorkbenchServer} from '../server/index.js';
@@ -14,6 +14,44 @@ const frames=[0,.1,.5,2.2,3,3.8].map(time=>({time,thumb:'test-only-'+time}));
 const ranges=[[0,1],[2,4]];
 const answer={title:'借物',shots:[{first:0,last:2,action:'停下观察'},{first:3,last:5,action:'拿起道具'}]};
 const summary={summary:'选段',cases:[{title:'第一条',ranges}],skip:[{start:1,end:2,why:'插页'}]};
+
+test('TikTok 完整链接从 CreatorHub 本地采集任务读取，选段与再次打开复用原作',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'creator-local-'));
+  t.after(()=>rm(root,{force:true,recursive:true}));
+  const original='https://www.tiktok.com/@demo.lab/video/'+id;
+  const folder=join(root,'job_9','AI product video','demo.lab');
+  await mkdir(folder,{recursive:true});
+  const video=join(folder,id+'_demo.mp4');
+  await writeFile(video,'test');
+  let reads=0;
+  const archive=createCreativeArchive({directory:join(root,'analysis'),
+    read:(work,inspect)=>readSource(work,inspect,root),
+    inspect:async(path,range,digest)=>{
+      assert.equal(path,video);
+      if(reads++){assert.deepEqual(range,ranges);assert.equal(digest,'local');}
+      return {frames,duration:4,digest:'local'};
+    }});
+  const doc=await archive.run({action:'open',url:'分享 '+original+'?lang=en&t=discard'});
+  assert.equal(doc.url,original);
+  const updated=await archive.run({action:'prepare',id,revision:doc.revision,ranges});
+  assert.equal(updated.cases.length,1);
+  assert.equal((await archive.run({action:'open',url:original})).revision,updated.revision);
+  await assert.rejects(archive.run({action:'open',url}),/平台和作者/);
+  await assert.rejects(archive.run({action:'open',url:original.replace('demo.lab','other')}),/平台和作者/);
+  assert.equal(reads,2);
+});
+
+test('TikTok 缺少对应作者的本地视频时停止，封面或近似编号不能代替原片',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'creator-missing-'));
+  t.after(()=>rm(root,{force:true,recursive:true}));
+  const folder=join(root,'job_1','ads','maker');
+  await mkdir(folder,{recursive:true});
+  await writeFile(join(folder,id+'_cover.jpg'),'');
+  await writeFile(join(folder,id+'1_other.mp4'),'');
+  const work=await resolveSource('https://tiktok.com/@maker/video/'+id+'/');
+  await assert.rejects(readSource(work,()=>assert.fail('不应读取其他作品'),root),/CreatorHub/);
+  await assert.rejects(resolveSource('https://vm.tiktok.com/short/'),/完整作品链接/);
+});
 
 test('分享文案可解析，抽帧时保留区间边界、局部动作峰与原片时间',async()=>{
   assert.equal((await resolveSource('视频 '+url+' 其他文字')).id,id);

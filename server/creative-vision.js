@@ -1,3 +1,5 @@
+import {channelsLibrary} from './creative-channels.js';
+import {breakdown} from './ad-skills.js';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {mkdir,readFile,readdir,writeFile,rename} from 'node:fs/promises';
@@ -21,7 +23,7 @@ export async function recognize({frames,ranges,duration,speech},{transport=fetch
   frames.forEach(({time,thumb},i)=>content.push({type:'text',text:JSON.stringify({i,t:time})},
     {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+thumb}}));
   const body=JSON.stringify({model,thinking:{type:'disabled'},response_format:{type:'json_object'},temperature:0.1,
-    max_tokens:ranges?6000:3000,messages:[{role:'system',content:ranges?detail:overview},{role:'user',content}]});
+    max_tokens:ranges?9000:3000,messages:[{role:'system',content:ranges?detail+'\n'+breakdown.instruction:overview},{role:'user',content}]});
   if(Buffer.byteLength(body)>32*1024*1024)fail('抽帧过多，请缩短选段。');
   let res;
   try{
@@ -29,11 +31,12 @@ export async function recognize({frames,ranges,duration,speech},{transport=fetch
       signal:AbortSignal.timeout(160000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body});
     if(!res.ok)throw Error();
     const data=await res.json();
-    return {answer:JSON.parse(data.choices[0].message.content),tokens:Number(data.usage?.total_tokens)||0,model,created:new Date().toISOString()};
+    return {...(ranges?{skill:breakdown.id}:{}),answer:JSON.parse(data.choices[0].message.content),tokens:Number(data.usage?.total_tokens)||0,model,created:new Date().toISOString()};
   }catch{fail('视觉请求未完成'+(res&&!res.ok?'（HTTP '+res.status+'）':'')+'。本地关键帧已保留，未自动重试。',502);}
 }
 
 const fields=['dialogue','delivery','subject','action','camera','setting','color','interaction','purpose','confidence'];
+const motionFields=['trajectory','pace','layers','transition','light'];
 const words=(obj,keys)=>Object.fromEntries(keys.map(k=>[k,clean(obj?.[k],k==='action'?320:200)]));
 export function parseAnalysis(answer,{frames,ranges,duration}){
   const problem=()=>fail('模型结果缺少有效的时间或镜头依据，请核对原始返回，未自动重试。',422);
@@ -59,7 +62,11 @@ export function parseAnalysis(answer,{frames,ranges,duration}){
     const start=frames[s.first].time,end=frames[s.last].time;
     if(!ranges.some(([a,b])=>start>=a&&end<b))problem();
     prev=s.last;
-    return {first:s.first,last:s.last,start,end,...words(s,fields)};
+    const pivot=s.pivot;
+    if(pivot!=null&&(!Number.isInteger(pivot)||pivot<s.first||pivot>s.last))problem();
+    const motion=Object.fromEntries(Object.entries(words(s,motionFields)).filter(([,v])=>v));
+    return {first:s.first,last:s.last,start,end,...words(s,fields),...motion,
+      ...(pivot!=null?{pivot,pivotTime:frames[pivot].time}:{})};
   });
   if(prev!==frames.length-1)problem();
   const story=Object.entries(words(answer,['goal','conflict','turn','payoff','sound'])).filter(([,v])=>v);
@@ -67,9 +74,9 @@ export function parseAnalysis(answer,{frames,ranges,duration}){
   return {...words(answer,['title','hook','story','edit']),...(sourceLabel?{sourceLabel}:{}),...Object.fromEntries(story),shots};
 }
 
-const idPattern=/^\d{10,25}$/;
+const idPattern=/^(?:\d{10,25}|wx-[a-f0-9]{32})$/;
 export function createCreativeArchive({directory=join(homedir(),'.config','affiliate-workbench','creative-analysis'),
-  resolve=resolveSource,read=readSource,inspect=extractFrames,request=recognize}={}){
+  channels=channelsLibrary,resolve=resolveSource,read=readSource,inspect=extractFrames,request=recognize}={}){
   const busy=new Set();
   const catalog=new Map();
   function describe(c){
@@ -103,7 +110,7 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
   async function list(){
     const names=await readdir(directory).catch(e=>{if(e.code==='ENOENT')return [];throw e});
     const results=[];
-    for(const name of names.filter(n=>/^\d{10,25}\.json$/.test(n))){
+    for(const name of names.filter(n=>n.endsWith('.json')&&idPattern.test(n.slice(0,-5)))){
       const id=name.slice(0,-5);
       results.push(catalog.get(id)||record(await load(id)));
     }
@@ -116,11 +123,13 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
   async function template({id,caseId,version}){
     const c=(await load(id))?.cases.find(x=>x.id===caseId);
     if(!c?.review||!version||version!==c.version)fail('拆解档案未核对或已变更，请刷新后重新选择。',409);
-    return {id,caseId,version,ranges:c.ranges,...c.review};
+    return {id,caseId,version,ranges:c.ranges,...c.review,
+      ...(c.meta?.skill?{breakdown:{skill:c.meta.skill,model:c.meta.model,frames:c.frames.length}}:{})};
   }
   async function run(input){
     const action=input?.action;
     if(action==='list')return list();
+    if(action==='channels')return channels();
     const work=action==='open'?await resolve(input.url):null;
     const id=work?.id??input?.id;
     if(typeof id!=='string'||!idPattern.test(id))fail('请先选择作品。');
@@ -128,6 +137,7 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
     busy.add(id);
     try{
       let doc=await load(id);
+      if(work&&doc&&work.url.toLowerCase()!==doc.url.toLowerCase())fail('同编号档案的作品链接不同，请核对平台和作者。',409);
       if(action==='open'&&!doc){
         const {duration,digest,frames,speech}=await read(work,file=>inspect(file));
         doc={id,url:work.url,created:new Date().toISOString(),duration,digest,speech:speech??null,overview:{frames},cases:[]};
@@ -141,11 +151,15 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
         doc.speech=source.speech??null;
       }else if(action==='prepare'){
         const ranges=checkRanges(input.ranges,doc.duration);
-        const key=hash(JSON.stringify(ranges)).slice(0,20);
+        // A second pass is opt-in. The old review/version and all its takes stay usable.
+        const previous=input.upgrade?doc.cases.find(c=>c.id===input.caseId):null;
+        if(input.upgrade&&(!previous?.analysis||previous.meta?.skill||JSON.stringify(previous.ranges)!==JSON.stringify(ranges)))
+          fail('请选择已有旧稿的原选段。');
+        const key=hash(JSON.stringify(previous?[breakdown.id,ranges]:ranges)).slice(0,20);
         if(doc.cases.some(c=>c.id===key))return doc;
         if(doc.cases.length>=20)fail('每条作品最多保留 20 组选段。');
         const {frames}=await read({id,url:doc.url},file=>inspect(file,ranges,doc.digest));
-        doc.cases.push({id:key,frames,ranges});
+        doc.cases.push({id:key,frames,ranges,...(previous?{upgradeOf:previous.id}:{})});
       }else{
         const part=input.caseId===undefined?doc.overview:doc.cases.find(c=>c.id===input.caseId);
         if(!part)fail('找不到该选段。');
@@ -169,7 +183,7 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
         }else if(action==='review'&&part.ranges&&part.analysis){
           const edit=input.edit;
           if(edit?.shots?.length!==part.analysis.shots.length||!Array.isArray(edit.shots))fail('校正镜头数量不符。');
-          const shots=part.analysis.shots.map((s,i)=>({...edit.shots[i],first:s.first,last:s.last}));
+          const shots=part.analysis.shots.map((s,i)=>({...s,...edit.shots[i],first:s.first,last:s.last,pivot:s.pivot}));
           const review=parseAnalysis({...edit,shots},part);
           if(edit.completeAd===true){
             review.completeAd=true;

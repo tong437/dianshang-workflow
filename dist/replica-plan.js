@@ -1,3 +1,4 @@
+import {directShots,compileBeats} from './replica-skills.js';
 import {archiveStory} from './story-cards.js';
 import {autoFinish,validateFinish} from './creative-finish.js';
 import {canReference} from './material-choice.js';
@@ -55,6 +56,15 @@ export function templateSound(a,base,label,review){
   return post;
 }
 
+// Keep relative holds such as “停留 0.5 秒”. Source clock labels belong
+// to the reference card, not the model's segment-local timeline.
+function sourceDirection(s,source,label){
+  return swapLabel([s.action,s.camera,s.interaction].filter(Boolean).join(' '),source,label)
+    .replace(/(?:第\s*)?(\d+(?:\.\d+)?)\s*(?:[–~至-]\s*\d+(?:\.\d+)?)?\s*秒(?:时)?/g,
+      (text,n,index,value)=>+n>=s.start&&+n<=s.end&&!/(?:停留|持续|保持|用时|历时|约|最后)\s*$/.test(value.slice(0,index))?'':text)
+    .replace(/[\p{Cc}]/gu,' ').trim().slice(0,300);
+}
+
 export function replicaDefaults(a,label){
   const {beats,total}=replicaTiming(a);
   if(a.caseId==='film'||a.caseId==='sample'){
@@ -87,7 +97,7 @@ export function replicaDefaults(a,label){
     beats:beats.map((b,i)=>{
       const s=a.shots[b.index];
       return {...b,label:window?['预告 · 举起','预告 · 裂开','预告 · 停顿','靠近','发现目标','破窗特效','接触','取走','迟到一步'][i]:s.purpose||'镜头 '+(i+1),
-        direction:directions?.[i]||swapLabel([s.action,s.camera,s.interaction].filter(Boolean).join(' '),a.sourceLabel,label).replace(/[\p{Cc}]/gu,' ').slice(0,300)};
+        direction:directions?.[i]||sourceDirection(s,a.sourceLabel,label)};
     })};
 }
 
@@ -114,10 +124,12 @@ export function replicaPlan(archive,casting,asset,input){
     shots[key]={...b,direction,label:b.label,duration:tenth(b.end-b.start),narration:post?.shots[i].line||'',caption:post?.shots[i].line||'',pictureId:asset.id,
       ...(caseId==='sample'?{source:s.time}:{}),sourceAction:s.action,sourceCamera:s.camera,first:s.first,last:s.last};
   }
+  const production=directShots(archive,Object.values(shots),{scene,appearance,productLabel,asset});
+  if(archive.adaptation)production.adaptation=archive.adaptation;
   const {total,replay,split,window}=base;
   const storyCard=!archive.completeAd&&archiveStory(archive);
   return {...(storyCard?{storyCard}:{}),title:productLabel+' · '+title,productLabel,casting,total,order,shots,item:{anchor:asset.id,subject:productLabel},
-    replica:{...(archive.grouped?{grouped:true}:{}),...(post?{post}:{}),archive:{id,caseId,version,ranges,title},scene,appearance,replay,split,window},previewOnly:true};
+    replica:{production,...(archive.grouped?{grouped:true}:{}),...(post?{post}:{}),archive:{id,caseId,version,ranges,title},scene,appearance,replay,split,window},previewOnly:true};
 }
 
 export function replicaBoard(plan,assets){
@@ -128,7 +140,7 @@ export function replicaBoard(plan,assets){
   const sync=replica.post?.mode==='sync';
   const rows=['hookA',...plan.order].map(key=>({...plan.shots[key],key,asset,action:plan.shots[key].direction,line:plan.shots[key].narration||'',direct:sync&&!!plan.shots[key].narration,sourceTime:plan.shots[key].source,source:'ai'}));
   const film=replica.archive.caseId==='film';
-  const lock=['图一仅参考'+product+'。'+appearance,casting.person?'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look:'仅展示商品与道具，不出现人脸或人物全身。',film?'':scene,
+  const lock=['图一仅参考'+product+'。'+appearance,casting.person?'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look:'仅展示商品与道具，不出现人脸或人物全身。',film?'':scene,...(replica.production?.rules||[]),
     window?'墨镜保持一致。破窗仅用虚构视觉特效，人物无伤。':'',sync?'不复制背景广告，不加字幕、贴纸和音乐。':'不复制背景广告，不加字幕、贴纸、音乐或口播。'].filter(Boolean).join('\n');
   const groups=[];
   let from=replay;
@@ -145,14 +157,15 @@ export function replicaBoard(plan,assets){
     const lines=cues.filter(r=>r.direct).map(r=>({key:r.key,at:r.start,end:r.end,line:r.line,direct:true}));
     if(lines.some(l=>l.at<from||l.end>end))throw Error('对镜台词跨生成段，请改用旁白。');
     const direct=lines.length>0;
-    const parts=cues.map(r=>tenth(Math.max(0,r.start-from))+'–'+tenth(Math.min(end,r.end)-from)+' 秒　'+r.direction+(r.direct?'。对镜说普通话「'+r.line+'」':''));
-    const continuity=shot?.reset?'切换新场景，按本镜描述重新构图。':scene;
-    const prompt=['9:16 竖屏，'+seconds+' 秒，单个连续镜头，'+(direct?'仅说指定台词，嘴部清晰，口型逐字同步。其他时间闭口，不加音效或旁白。':'无声。'),lock,film?continuity:'',...parts,
+    const {parts,mode}=compileBeats(cues,from,end,direct,replica.production);
+    const reset=shot?.reset||(replica.production&&cues[0]?.reset&&cues[0].start===from);
+    const continuity=reset?'切换新场景，按本镜描述重新构图。':scene;
+    const prompt=['9:16 竖屏，'+seconds+' 秒，'+mode+'，'+(direct?'仅说指定台词，嘴部清晰，口型逐字同步。其他时间闭口，不加音效或旁白。':'无声。'),lock,film?continuity:'',...parts,
       seconds>length?'从 '+length+' 秒起保持末态，留作剪辑余量。':''].filter(Boolean).join('\n');
     if(prompt.length>3000)throw Error('本段提示词超过 3000 字，请缩短动作描述。');
     groups.push({index:groups.length,from,end,length,seconds,trim:tenth(seconds-length),parts,prompt,lines,
       label:cues.map(r=>r.label).join(' · '),ai:true,direct,source:'ai',images:[asset.id],
-      portraits:casting.person?.photos.slice(0,2)||[],finish:cues.at(-1).direction,continuity,...(shot?.reset?{reset:true}:{})});
+      portraits:casting.person?.photos.slice(0,2)||[],finish:cues.at(-1).direction,continuity,...(reset?{reset:true}:{})});
     from=end;
   }
   if(replay&&!groups.some(g=>g.from===split&&g.length>=replay))throw Error('回放片段短于开场，请重新核对时间码。');
