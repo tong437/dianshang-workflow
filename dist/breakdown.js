@@ -1,6 +1,6 @@
 export function analyzeButton(work,html) {
   return work?.platform==='抖音' && work.contentType!=='image'
-    ? `<button type="button" class="button secondary small" data-action="analyze-work" data-value="${html(work.url)}">拆解视频</button>` : '';
+    ? `<button type="button" class="button secondary small" data-action="analyze-work" data-value="${html(work.url)}">拆解视频</button><a class="button secondary small" href="/creative-analysis?url=${encodeURIComponent(work.url)}${work.taskId?`&amp;task=${encodeURIComponent(work.taskId)}`:''}" target="_blank" rel="noopener">拆解为广告模板</a>` : '';
 }
 
 const seconds = n => Number(n.toFixed(2))+'s';

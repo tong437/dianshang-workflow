@@ -1,5 +1,7 @@
+import {creativePotential} from '../dist/creative-potential.js';
+
 export const productionLabels = {
-  ready: '现有素材可做',
+  ready: '有图可试排',
   needs_material: '补素材后可做',
   deferred: '本轮暂缓'
 };
@@ -7,32 +9,22 @@ export const productionLabels = {
 const demonstrations = [
   {
     terms: /垃圾袋|抽绳袋/,
-    pitch: '家居清理和收纳场景',
-    scenes: ['用 AI 生成厨房或桌面清理场景', '叠加商品原图，介绍包装与适用场景', '保留真实包装，说明规格'],
     sceneMatch: '家务 清洁 厨房 租房 宿舍'
   },
   {
     terms: /收纳盒|收纳筐|整理箱|置物架/,
-    pitch: '把同类物件集中收纳',
-    scenes: ['用 AI 生成待收纳的桌面场景', '叠加商品原图，示意分类摆放', '保留商品原图，说明放置位置'],
     sceneMatch: '收纳 家居 桌面 租房 宿舍'
   },
   {
     terms: /纸巾|手帕纸|湿巾|抽纸|卷纸|卫生纸/,
-    pitch: '从日常取用场景介绍商品',
-    scenes: ['用 AI 生成桌面或随身收纳场景', '叠加商品原图，介绍包装与取用场景', '用原图和已核实的信息收尾'],
     sceneMatch: '家居 家务 清洁 通勤 宿舍'
   },
   {
     terms: /零食|饼干|坚果|果干|咖啡|冲饮|早餐食品/,
-    pitch: '从一个具体食用场景介绍包装与份量',
-    scenes: ['用 AI 生成办公桌、通勤包或早餐场景', '叠加食品原图，展示可核对的包装与规格', '用原图说明适合携带或分装的场景'],
     sceneMatch: '办公室 零食 早餐 通勤'
   },
   {
     terms: /保温杯|水杯|随行杯|便当盒|餐盒|文件夹|笔袋|数据线|充电线/,
-    pitch: '展示商品在日常随身场景中的用途',
-    scenes: ['用 AI 生成办公、出行或学习场景', '叠加商品原图，切换已核实的外观细节', '保留商品原图，介绍可核对的规格和用途'],
     sceneMatch: '办公 通勤 学生 宿舍 旅行'
   }
 ];
@@ -42,7 +34,7 @@ const durableGoods = /收纳盒|收纳筐|整理箱|置物架|保温杯|露营�
 const physicalClaims = /防漏|不漏|不渗|防水|吸水|湿水不破|承重|耐磨|去污|除菌|灭菌|妆效|持妆|防晒/;
 const highFidelity = /试穿|上身|上脚|上脸|粉底|口红|服装|连衣裙|羽绒服|鞋靴|机械|发动机/;
 
-function videoProduction(card) {
+function videoProduction(card,creative) {
   const demonstration = demonstrations.find(item => item.terms.test(card.title));
   const claim = card.title.match(physicalClaims)?.[0];
   const complex = highFidelity.test(card.title);
@@ -58,15 +50,15 @@ function videoProduction(card) {
   return {
     status,
     label: productionLabels[status],
-    pitch: demonstration?.pitch || '展示商品原貌与已核实的用途',
-    scenes: demonstration?.scenes || ['用 AI 生成与用途对应的场景', '叠加商品原图或已核实的视频片段', '用真实商品素材说明可核对的信息'],
+    seconds:35,templateId:creative.templateId,
     materials,
     risk
   };
 }
 
 export function evaluateBuyinStrategy(card, plan) {
-  const production = videoProduction(card);
+  const creative = creativePotential(card);
+  const production = videoProduction(card, creative);
   const sceneMatch = demonstrations.find(item => item.terms.test(card.title))?.sceneMatch || '';
   const terms = (plan.audience || '').match(/[\p{L}\p{N}]+/gu)?.filter(term => term.length >= 2) || [];
   const audienceMatch = terms.find(term => `${card.title} ${sceneMatch}`.includes(term));
@@ -86,7 +78,7 @@ export function evaluateBuyinStrategy(card, plan) {
     ? { score: Math.min(1, evidence.median / 0.1), label: '已有对标互动数据',
       detail: `${evidence.samples} 个对标作品，公开互动率中位数 ${(evidence.median * 100).toFixed(1)}%。` }
     : { score: null, label: '内容吸引力待验证', detail: '需要至少两个带播放和互动数据的同商品对标作品。' };
-  return { production, appeal, replenishment, audience };
+  return { production, creative, appeal, replenishment, audience };
 }
 
 // The workbench only submits numeric metrics for references already linked to a product task.

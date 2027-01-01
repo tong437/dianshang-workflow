@@ -206,23 +206,24 @@ async function readWorkFromBrowser(target, launch) {
   } finally { await browser.close().catch(()=>{}); }
 }
 
+export async function resolveDouyinWork(target,transport=fetch) {
+  for (let i=0;i<3&&!target.id;i++) {
+    const response = await transport(target.url,{redirect:'manual',signal:AbortSignal.timeout(8000)});
+    const location = response.headers.get('location');
+    await response.body?.cancel();
+    target = location && normalizeDouyinWork(new URL(location,target.url).href);
+    if (!target) break;
+  }
+  if (!target?.id) throw new Error('这条抖音短链未解析到视频，请检查分享链接。');
+  return target;
+}
+
 export function createReferenceMedia({ transport=fetch, analyze=readVideo,
   launch=launchBrowser, readWork=readWorkFromBrowser }={}) {
   const cache = new Map();
   const pending = new Map();
-  async function resolve(target) {
-    for (let i=0;i<3&&!target.id;i++) {
-      const response = await transport(target.url,{redirect:'manual',signal:AbortSignal.timeout(8000)});
-      const location = response.headers.get('location');
-      await response.body?.cancel();
-      target = location && normalizeDouyinWork(new URL(location,target.url).href);
-      if (!target) break;
-    }
-    if (!target?.id) throw new Error('这条抖音短链未解析到视频，请检查分享链接。');
-    return target;
-  }
   async function acquire(target) {
-    const resolved=await resolve(target);
+    const resolved=await resolveDouyinWork(target,transport);
     if (cache.has(resolved.id)) return cache.get(resolved.id);
     const {urls,userAgent}=await readWork(resolved,launch);
     let directory;

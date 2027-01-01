@@ -1,7 +1,9 @@
 import {mountPicker} from './presenters.js';
 import {medianDuration} from './video-style.js';
 
+// Also used to validate archived production plans on the server.
 export const routes={
+  creative:{label:'AI 创意带货',note:'按成片模板换品。'},
   quick:{label:'快速参考',note:'本地套用动作和节奏，生成一案。无需 DeepSeek。'},
   smart:{label:'主对标跟拍',note:'先选高价值片段，按原顺序重拍。商品以本品为准，可让 DeepSeek 选段并编排整条口播。'},
   director:{label:'原创编导',note:'从商品特点出发，编排整条口播和分镜。'}
@@ -88,7 +90,7 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     el('route-note').textContent=quick&&!guide?.total&&!guide?.manual&&!reading?'快速参考需要主对标。请先拆解视频或补充逐字稿。':routes[route].note;
     el('guide-title').textContent=reading?'正在读取本地拆解…':'建议拍法 · '+rec.kind;
     el('guide-summary').textContent=reading?'':failed?'本地拆解读取失败，请重新拆解或切换到自由创作。':rec.reason;
-    const follow=route!=='director'&&videoStyle==='C';
+    const follow=['quick','smart'].includes(route)&&videoStyle==='C';
     const chosen=follow&&guide?.selections?.[fields.seconds.value];
     fields.sameProduct.disabled=!follow||!fields.referenceId.value;
     el('match-option').hidden=fields.sameProduct.disabled;
@@ -143,10 +145,11 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     el('cost').hidden=!enabled;
     useAI.closest('.brief-ai').hidden=quick||!configured;
     el('local-note').hidden=enabled||quick||!configured||!follow||!fields.referenceId.value;
+    fields.focus.placeholder='例如，像朋友分享试戴感受。跟拍时优先沿用原口播。';
     fields.focus.disabled=!enabled;
     fields.focus.closest('label').hidden=!enabled;
     el('start-production').textContent=(draft?'重新生成':'生成')+(route==='director'?'原创分镜':quick?'快速分镜':chosen?'跟拍分镜':'改编方案');
-    onStyle(videoStyle);
+    onStyle(videoStyle,route);
     picker.render(rec,videoStyle);
   }
   async function sync(){
@@ -170,9 +173,12 @@ export function mountRoutes(form,{people,configured,readGuide,onStyle,draft}){
     paint();
   }
   form.querySelectorAll('[data-route-choice]').forEach(btn=>btn.onclick=()=>{
-    fields.route.value=btn.dataset.routeChoice;paint();
+    fields.route.value=btn.dataset.routeChoice;
+    if(fields.route.value==='smart')fields.videoStyle.value='C';
+    if(fields.route.value==='director'&&fields.videoStyle.value==='C')fields.videoStyle.value='';
+    paint();
   });
-  el('route-auto').onclick=()=>{fields.route.value='';paint();};
+  el('route-auto').onclick=()=>{fields.route.value='';fields.videoStyle.value='';paint();};
   fields.seconds.onchange=fields.focus.oninput=fields.productLabel.oninput=fields.videoStyle.onchange=fields.useDeepSeek.onchange=paint;
   fields.useNarration.onchange=paint;
   fields.useVision.onchange=()=>{

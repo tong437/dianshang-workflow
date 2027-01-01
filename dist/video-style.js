@@ -39,7 +39,7 @@ export function editPlan(value,rows,beats){
   const target=Math.max(1,Math.round(total/pace));
   // A visual plan already describes continuous movements. Do not shift
   // automatic insert shots into its local fallback rows to meet a cut quota.
-  const visualPlan=rows.some(r=>r.cue?.evidence?.vision);
+  const visualPlan=rows.some(r=>r.creativePhase||r.cue?.evidence?.vision);
   const counts=rows.map(()=>1);
   for(let i=rows.length;!visualPlan&&i<target;i++){
     let pick=-1;

@@ -1,9 +1,13 @@
+import {filmStory,reusablePost} from './film-stories.js';
+import {resolveSample} from './creative-samples.js';
+import {archiveFilm} from './film-review.js';
 import {seedStudio} from './seed-voice.js';
 import {inspectProfiles} from './material-profile.js';
 import {checkMaterials,compatible,planningAssets} from '../dist/material-choice.js';
 import {rhythm,directVoice} from './voice-direction.js';
 import {voiceStudio,cloudReady,trackContext,readTrack} from './voice-track.js';
 import {assembleHybrid,assembleTimeline,renderHybrid,editedBoard} from './libtv-mix.js';
+import {replicaPlan,replicaBoard} from '../dist/replica-plan.js';
 import {collectLibTV} from './libtv-media.js';
 import { createLibTV } from './libtv.js';
 import { scan, previewGroups } from './material-scan.js';
@@ -302,9 +306,11 @@ export function createVideoProduction({
       const products=input.useVision===true&&input.useDeepSeek===true&&input.visionReferenceId===references[0]?.id?
         await productFrames(input.visionProductIds,assets,a=>assetPath(taskId,a)):[];
       const scripts=await createScripts(product,assets,input,references,profile,generate,{...vision,products});
-      const voiceGuides=scripts.concepts.map(c=>rhythm(references[0]?.mediaAnalysis,c.plan.sourceSpan));
+      const creative=scripts.director?.creative;
+      const voiceGuides=scripts.concepts.map(c=>rhythm(creative?null:references[0]?.mediaAnalysis,c.plan.sourceSpan));
       const draft={...scripts,voiceGuides,previewToken:randomUUID(),createdAt:date(),
-        input:{casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
+        input:{...(creative?{templateId:creative.templateId,storyId:creative.storyId||'',archive:creative.archive,creativeReferenceId:creative.inspiration?.id||''}:{}),
+          casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
           sameProduct:input.sameProduct!==false,useNarration:!!scripts.director?.narration?.whole,narrationDifferences:input.useNarration===true?String(input.narrationDifferences||'').slice(0,200):'',
           useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
           focus:String(input.focus||'').slice(0,160),referenceTranscript:String(input.referenceTranscript||'').slice(0,8000)},
@@ -469,14 +475,108 @@ export function createVideoProduction({
     }
     throw new DiscoveryError(404, '文件不存在或尚未完成。');
   }
-  const retrieving=new Set();
-  async function libtvAction(taskId,product,input,presenters,readFrames){
-    if(['voice','voice-plan','seed-list','seed-import'].includes(input?.action)){
+  // A film is opt-in. Only the reusable blocking and timings leave its review,
+  // never the old product, portraits, prompts or uploaded asset identifiers.
+  async function filmTemplate({id,version}){
+    const stale=()=>new DiscoveryError(409,'成片模板已变更或不可用，请刷新后重新选择。');
+    if(typeof id!=='string'||typeof version!=='string'||!validId(id)||!validId(version))throw stale();
+    const v=(await load(id)).versions.find(v=>v.id===version&&v.status==='ready'&&v.kind==='libtv'&&v.reusable);
+    if(!v)throw stale();
+    const dir=join(directory,id,'versions',version,'review');
+    const data=JSON.parse(await readFile(join(dir,'review.json'),'utf8').catch(()=>{throw stale();}));
+    const {recipe,shots,seconds}=data;
+    if(data.id!==version||data.kind!=='creative'||!recipe?.scene||!recipe.title||
+      !Array.isArray(shots)||!shots.length||shots.length>40||shots.at(-1).end!==seconds||seconds>40)throw stale();
+    const {clean,storyCard,story}=filmStory(data);
+    const rows=shots.map((s,i)=>{
+      if(!s.adapt||s.from!==(shots[i-1]?.end??0)||!(s.end>s.from)||![s.from,s.end].every(t=>Number.isInteger(t*10))||
+        !Number.isInteger(s.generate)||s.generate<4||s.generate>15||!recipe.grouped&&s.generate+.001<s.end-s.from||
+        !(s.sample>=s.from&&s.sample<s.end))throw stale();
+      return {start:s.from,end:s.end,first:i,last:i,time:s.sample,action:clean(s.adapt),camera:clean(s.camera),
+        dialogue:'',delivery:s.delivery||'',purpose:clean(s.method),adapt:clean(s.adapt),seconds:s.generate,reset:!!s.reset};
+    });
+    return {id,version,caseId:'film',...(recipe.productOnly||data.mode==='商品展示'?{productOnly:true}:{}),seven:!!recipe.seven,
+      archiveOnly:!!recipe.archiveOnly||!!(recipe.seven&&shots.some(s=>s.method?.startsWith('实拍'))),title:clean(recipe.title),ranges:[[0,seconds]],scene:clean(recipe.scene),
+      ...(storyCard?{storyCard,story}:{}),grouped:!!recipe.grouped,replay:recipe.replay||0,split:recipe.split||0,post:reusablePost(recipe.post),shots:rows};
+  }
+  async function listFilms(tasks){
+    const films=[];
+    for(const {id} of tasks){
+      if(!validId(id))continue;
+      const p=await load(id).catch(()=>null);
+      for(const v of p?.versions||[]){
+        if(!v.reusable)continue;
+        const film=await filmTemplate({id,version:v.id}).catch(()=>null);
+        if(film)films.push(film);
+      }
+    }
+    return films;
+  }
+  const retrieving=new Set(),accepting=new Set();
+  async function acceptFilm(taskId,input){
+    if(!validId(taskId)||typeof input.version!=='string'||!validId(input.version)||input.approved!==true)throw invalid('请先验收当前成片。');
+    if(accepting.has(taskId))throw new DiscoveryError(409,'正在归档，请稍候。');
+    accepting.add(taskId);
+    try{
+      const version=(await load(taskId)).versions.find(v=>v.id===input.version&&v.kind==='libtv'&&v.status==='ready'&&v.replicaToken&&v.replicaToken===input.previewToken);
+      if(!version)throw invalid('请选择本次复刻稿已合成的成片。');
+      if(!version.reusable){
+        await archiveFilm(join(directory,taskId,'versions',version.id),taskId,version);
+        await modify(taskId,p=>{
+          const target=p.versions.find(v=>v.id===version.id&&v.status==='ready'&&v.replicaToken===input.previewToken);
+          if(!target)throw invalid('版本已变更。');
+          target.reusable=true;target.approvedAt=date();
+        });
+      }
+      return filmTemplate({id:taskId,version:version.id});
+    }finally{accepting.delete(taskId);}
+  }
+  async function prepareReplica(taskId,product,input,archive,casting){
+    const state=await summary(taskId,null,product);
+    const assets=planningAssets(state.assets,state.libtvMedia,product);
+    let plan;
+    try{
+      plan=replicaPlan(archive,casting,assets.find(a=>a.id===input.assetId),input);
+      replicaBoard(plan,assets);
+    }catch(e){throw invalid(e.message);}
+    return modify(taskId,p=>{
+      if((p.replica?.previewToken||'')!==(input.previous||''))throw new DiscoveryError(409,'复刻稿已更新，请刷新后再保存。');
+      if(JSON.stringify(p.replica?.concepts[0].plan)===JSON.stringify(plan))return p.replica;
+      const draft={previewToken:randomUUID(),input:{casting},concepts:[{title:plan.title,plan}]};
+      p.replica=draft;
+      return draft;
+    });
+  }
+  async function libtvAction(taskId,product,input,presenters,readFrames,archive){
+    if(input?.action==='accept-film')return acceptFilm(taskId,input);
+    const current=async()=>{
       const state=await summary(taskId,null,product);
+      if(input?.previewToken&&state.replica?.previewToken===input.previewToken){
+        if(!['assemble','preflight','draft','voice','voice-plan','seed-list','seed-import','seed-start','seed-poll'].includes(input.action))throw invalid('请按复刻制作单操作。');
+        const ref=state.replica.concepts[0].plan.replica.archive;
+        if(ref.caseId==='sample')resolveSample(ref,product.name);
+        else if(ref.caseId==='film')await filmTemplate(ref);
+        else if(archive)await archive.template(ref);
+        return {...state,storyboard:state.replica};
+      }
+      return state;
+    };
+    if(['voice','voice-plan','seed-list','seed-import','seed-start','seed-poll'].includes(input?.action)){
+      const state=await current();
       const {board,plan}=editedBoard(state,input);
       if(board.rows.some(r=>r.direct))throw invalid('连续配音需要所有镜头使用画外音。');
       if(input.action==='voice-plan')return directVoice(board,plan,state.storyboard.voiceGuides?.[input.concept]);
       const context=trackContext(board,input.previewToken,input.concept);
+      if(input.action==='seed-start'||input.action==='seed-poll'){
+        const paragraphs=input.settings?.paragraphs;
+        if(!Array.isArray(paragraphs)||paragraphs.some(p=>typeof p?.text!=='string'))throw invalid('请填写口播稿。');
+        const text=paragraphs.map(p=>p.text).join('');
+        if(!text||typeof text!=='string'||(input.action==='seed-start'&&input.approved!==true))throw invalid('请确认使用 LibTV 生成口播。');
+        const job=input.action==='seed-start'?await seed.start({text,rate:Math.round(input.settings.rate*100),
+          reference:await seed.preset(),mood:'natural',approved:true}):await seed.get(input.seedId);
+        if(job.text!==text.trim())throw invalid('口播稿已改变，请重新选择录音。');
+        return {id:job.id,state:job.state,phase:job.phase,error:job.error};
+      }
       if(input.action==='seed-list'){
         const jobs=await seed.list();
         return {takes:jobs.filter(j=>j.state==='ready').map(({id,text,seconds,match})=>({id,text,seconds,match}))};
@@ -494,14 +594,14 @@ export function createVideoProduction({
       active.add(taskId);
       try{
         const assemble=input.action==='assemble'?assembleTimeline:assembleHybrid;
-        const state=await summary(taskId,null,product);
+        const state=await current();
         const selection=assemble(state,input);
         if(input.narrator==='track'){
           const {board}=editedBoard(state,input);
           if(input.action!=='assemble'||board.rows.some(r=>r.direct))throw invalid('连续配音仅适用于全画外音分镜。');
           selection.track=await readTrack(voices(taskId),input.trackId,trackContext(board,input.previewToken,input.concept));
         }
-        const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
+        const version={id:randomUUID(),variant:selection.variant||'A',kind:'libtv',...(selection.plan.replica||selection.plan.finish?{replicaToken:input.previewToken,canArchive:!!(selection.plan.replica?.post||selection.plan.finish)}:{}),seconds:selection.plan.total||30,previewOnly:true,status:'running',createdAt:date(),title:selection.plan.title};
         await modify(taskId,p=>{p.versions.unshift(version);});
         const mark=(status,error='')=>modify(taskId,p=>{
           Object.assign(p.versions.find(v=>v.id===version.id),{status,error,finishedAt:date()});
@@ -527,14 +627,14 @@ export function createVideoProduction({
       }finally{retrieving.delete(taskId);}
     }
     return libtv(taskId,input,{presenters,readFrames,
-      load:()=>summary(taskId,null,product),
+      load:current,
       path:asset=>assetPath(taskId,asset),
       remember:project=>modify(taskId,p=>{
         p.libtvDrafts=[project,...(p.libtvDrafts||[]).filter(d=>d.uuid!==project.uuid)].slice(0,30);
       })
     });
   }
-  return { libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
+  return { listFilms,filmTemplate,prepareReplica,libtvAction, summary, upload, sourcePicture, collectPictures, save, start, previewQuick, startQuick, getFile, removeAsset };
 }
 
 export async function streamVideoFile(request, response, file) {

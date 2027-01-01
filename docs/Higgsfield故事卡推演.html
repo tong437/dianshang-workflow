@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>故事卡推演 · AI 创意带货</title>
+<style>
+:root{color-scheme:light;--ink:#1d302f;--mute:#566765;--paper:#f6f5f0;--hot:#a83c20;--line:#d8ded6;--green:#166553}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 4vw 36px;max-width:1320px;color:var(--ink);background:var(--paper);font:15px/1.62 system-ui,"PingFang SC",sans-serif}
+header,nav,.bar,.row,footer{display:flex;align-items:center;gap:16px}
+header,footer,.bar{justify-content:space-between}
+header{height:62px;border-bottom:1px solid var(--line)}
+header strong{letter-spacing:.06em;display:flex;align-items:center;gap:10px}
+header strong:before{content:"";display:block;width:17px;height:19px;background:#d65532;box-shadow:inset 4px 0 #ffab74;border-radius:2px;transform:rotate(-9deg)}
+button,a{font:inherit;color:inherit;cursor:pointer}
+button{border:1px solid var(--line);padding:6px 15px;background:#fff;border-radius:7px}
+button:hover,button:focus-visible,summary:focus-visible{outline:2px solid #e58752;outline-offset:1px}
+a{font-size:13px;text-underline-offset:4px;text-decoration-color:#a1aaa8}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(28px,3vw,40px);line-height:1.35;letter-spacing:.02em}
+h2{font-size:clamp(21px,2.2vw,30px);line-height:1.38;margin:8px 0 14px}
+h3{font-size:20px}
+.intro{margin:23px 0 20px;display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+.intro p,small,footer{color:var(--mute);font-size:14px}
+#nav{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}
+#nav button{text-align:left;padding:12px 16px;line-height:1.5;position:relative;border-radius:11px}
+#nav strong{display:block;font-size:18px}
+#nav small{display:block;margin-top:3px;font-size:13px}
+#nav button[aria-pressed=true]{color:white;background:#163e3a;border-color:#163e3a}
+#nav button[aria-pressed=true] small{color:#c6e2da}
+#nav button[aria-pressed=true]:after{content:"";background:#ffaa70;position:absolute;right:14px;top:17px;width:8px;height:8px;border-radius:50%}
+.panel{display:grid;grid-template-columns:41% 1fr;border:1px solid var(--line);border-radius:15px;overflow:hidden;background:white}
+.media{background:#172927;color:#f5f4ed;padding:21px 22px;display:flex;flex-direction:column;justify-content:space-between;gap:11px}
+.media small{color:#c1d4d1;font-size:13px}
+.media .bar{gap:6px}
+.stills{display:flex;gap:6px}
+figure{flex:1}
+img{width:100%;border-radius:6px;display:block;aspect-ratio:9/16;object-fit:contain;background:#101d1b}
+.wide{display:grid;grid-template-columns:1fr 1fr}
+.wide img{aspect-ratio:16/9}
+.wide figure:last-child{grid-column:1/3;width:51%;margin:auto}
+figcaption{margin-top:4px;color:#c1d4d1;font:12px/1.5 ui-monospace,monospace;text-align:center}
+.media p{font-size:13px;line-height:1.7;color:#dde9e6}
+.content{padding:23px 27px;display:flex;flex-direction:column;justify-content:center}
+.tag{font-size:13px;font-weight:600;color:var(--hot);letter-spacing:.04em}
+.ok{color:var(--green)}
+dl,dt,dd{margin:0}
+dl{display:grid;grid-template-columns:5.3em 1fr;row-gap:9px}
+dt{font-weight:600}
+dd{color:#42504e}
+.test{background:#f4f5f0;padding:12px 14px;margin-top:17px;border-radius:8px}
+.test p{font-size:14px;margin-top:9px;min-height:3.2em}
+.switch{display:flex;gap:4px;flex-wrap:wrap}
+.switch button{font-size:13px;padding:5px 12px;background:transparent;color:var(--mute);border:none}
+.switch button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 5px #18282220;font-weight:600}
+#toolbar{margin:24px 0 10px}
+#toolbar small{display:block;margin-top:3px;font-size:13px}
+#toolbar .switch{background:#e7ebe5;border-radius:9px;padding:4px}
+.grid{display:grid;grid-template-columns:115px 1fr 1.1fr;background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.grid>div{padding:14px 18px;border-top:1px solid #e5e8e3}
+.grid .th{font-size:13px;font-weight:600;background:#e7ebe5;border:0}
+.grid .cue{font-size:14px;font-variant-numeric:tabular-nums;color:var(--green);font-weight:600}
+.cue span{display:block;color:var(--mute);font-weight:400;font-size:12px}
+.grid .draft{background:#f3f9f5}
+.grid .th.draft{background:#dceedf;color:#1d5746}
+.grid .old{color:var(--mute)}
+.grid em{font-size:14px;display:block;font-style:normal;margin-top:5px;color:#586865}
+.draft em{color:#1b604d}
+.grid.solo{grid-template-columns:115px 1fr}
+.solo .old,.grid label{display:none}
+.summary{font-size:14px;margin-top:12px}
+.summary b{color:var(--hot)}
+footer{margin-top:28px;border-top:1px solid var(--line);padding-top:15px;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:900px){
+  body{padding:0 18px 24px}.panel{grid-template-columns:1fr}
+  .media{padding:18px}.stills{max-width:410px;width:100%;align-self:center}
+  .intro{gap:4px;display:block}.intro p{margin-top:6px}
+  #nav{grid-template-columns:1fr 1fr}#nav strong{font-size:16px}
+  .content{padding:19px}.grid>div{padding:12px}
+}
+@media(max-width:610px){
+  body{font-size:14px;padding:0 12px 20px}header{height:auto;padding:12px 0;flex-wrap:wrap;gap:9px}nav{gap:13px}
+  .intro{margin:13px 0} #nav{gap:6px;margin-bottom:12px}#nav button{padding:11px}#nav small{font-size:12px}
+  #nav button[aria-pressed=true]:after{display:none}
+  #toolbar,footer{align-items:flex-start;flex-direction:column;gap:10px}
+  .media .bar{flex-wrap:wrap}.media,.content{padding:14px}
+  .grid,.grid.solo{display:block}.grid .th{display:none}.grid label{display:block;font-weight:600;font-size:12px;margin-bottom:3px}
+  .grid .cue{display:flex;gap:20px;align-items:center;background:#e7ebe5;padding:8px 12px}
+  .test{padding:10px}.switch button{padding:5px 8px}dl{grid-template-columns:5.2em 1fr}
+}
+@media print{body{padding:0;max-width:none}header,nav,#nav,.switch,footer{display:none}.panel{break-inside:avoid}.grid>div{break-inside:avoid}}
+</style>
+<header><strong>AI 创意带货　/　设计研究</strong><nav><a href="https://higgsfield.ai/blog/micro-drama-ads-higgsfield-ads-studio" target="_blank" rel="noopener">官方案例 ↗</a><a href="http://127.0.0.1:4173/creative-library" target="_blank" rel="noopener">本机模板库 ↗</a></nav></header>
+<main>
+<div class="intro"><h1>故事卡推演</h1><p>选一个案例，看看观众为什么要等到最后一镜。</p></div>
+<div id="nav" role="group" aria-label="选择案例"></div>
+<section class="panel" aria-label="参考画面与故事">
+<div class="media">
+  <div class="bar"><strong id="source"></strong><a id="origin" target="_blank" rel="noopener"></a></div>
+  <div class="stills" id="images"></div>
+  <p id="caption"></p>
+</div>
+<div class="content">
+  <span id="role" class="tag"></span><h2 id="question"></h2>
+  <dl id="brief"></dl>
+  <div class="test">
+    <div class="switch" id="check" role="group" aria-label="推演商品作用">
+      <button>拿掉商品</button><button>换个商品</button><button>试拍前核对</button>
+    </div>
+    <p id="why" aria-live="polite"></p>
+  </div>
+</div>
+</section>
+<div class="bar" id="toolbar">
+  <div><h3 id="compare"></h3><small id="desc"></small></div>
+  <div class="switch" id="layout" role="group" aria-label="选择对照方式"><button>并排对照</button><button>只看剧情</button></div>
+</div>
+<div class="grid" id="board"></div>
+<p class="summary" id="note"></p>
+</main>
+<footer><div>研究快照 · 2026-12-31　原片取样仅供本机比对。草案未生成、未入库。</div><a href="Higgsfield故事卡设计研究.md">研究笔记与来源 ↗</a></footer>
+<script>
+const originals={
+  "orbit": {
+    "mode": "半身、双面",
+    "frames": [
+      [
+        80,
+        "手托抹茶杯，杯身正对镜头。"
+      ],
+      [
+        81.1,
+        "杯子悬空，椰壳和绿色弧线从外缘绕过。"
+      ],
+      [
+        83,
+        "冰块和绿色粉雾替换上一组元素，杯子仍在中间。"
+      ]
+    ],
+    "rows": [
+      [
+        "0–2",
+        "试衣台上，手掌从下方托住商品，正面朝前。掌心下移退出，商品停在空中。",
+        "“怎么没掉下来？”"
+      ],
+      [
+        "2–6",
+        "两缕针织线从商品后方绕向前景，在轮廓外掠过。镜头微微横移，让帽沿弧线始终清楚。",
+        "“再眨一下眼，周围又换了。”"
+      ],
+      [
+        "6–12",
+        "剪切后同一个人已戴好另一面，机位、视线和光线不变。",
+        "“同一顶针织帽，翻过来也是正面。”"
+      ],
+      [
+        "12–18",
+        "沿当前图案横移至帽沿，保留本面实际配色。",
+        "“还是刚才那个位置，配色换了。”"
+      ],
+      [
+        "18–24",
+        "同一个人慢慢侧身，保留帽顶到耳侧的轮廓。",
+        "“我拍侧面，最在意帽顶这条弧线。”"
+      ],
+      [
+        "24–30",
+        "拉回能看到整顶帽子的角度，两侧留出空间。",
+        "“离远一点，看整体又是另一种感觉。”"
+      ],
+      [
+        "30–35",
+        "回到开场布景。掠过的道具换成柔光圆环，圆环收回商品背后，正面停稳，最后半秒看清帽沿弧线。",
+        "“绕了一圈，你第一眼看到的是哪儿？”"
+      ]
+    ]
+  },
+  "unbox": {
+    "mode": "单品",
+    "frames": [
+      [
+        0.6,
+        "空房间里只有前景中央的蓝色纸箱。"
+      ],
+      [
+        4.2,
+        "箱盖打开，沙发、桌椅等飞向两侧。"
+      ],
+      [
+        7.4,
+        "家具落定，房间变成客厅，纸箱仍在前景。"
+      ]
+    ],
+    "rows": [
+      [
+        "0–2",
+        "键盘旁的桌面上，固定机位，背景空着。一只无字道具箱轻轻晃动，箱盖从中间弹开。",
+        "“这么小的箱子？”"
+      ],
+      [
+        "2–6",
+        "箱盖折向两侧，露出前景的商品。后景的键帽形纸片向两侧展开，迅速搭出使用场景，商品不移动。道具落位，前景停稳。",
+        "“一打开，连周围都布置好了。”"
+      ],
+      [
+        "6–12",
+        "键盘和关着的手电同框，在键盘下沿露出一颗掉落的螺丝。",
+        "“键盘底下，刚掉了颗螺丝。”"
+      ],
+      [
+        "12–18",
+        "固定机位和曝光，先关灯停一拍，再开灯，缓慢扫过键盘底部。",
+        "“我先不动键盘，顺着桌面找一圈。”"
+      ],
+      [
+        "18–24",
+        "保留刚才的实景光线，停在螺丝所在位置，交代手电和桌面的距离。",
+        "“这个角度，缝里的东西看得清吗？”"
+      ],
+      [
+        "24–30",
+        "切回关灯的手电，沿灯头和筒身横移，保留完整比例。",
+        "“收起来之前，再看一眼它有多大。”"
+      ],
+      [
+        "30–35",
+        "回到开场布景。最后一件道具落位，商品留在画面下方中央，焦点落到关灯的灯头与筒身，构图停稳。",
+        "“这一角，放在你家会是什么样？”"
+      ]
+    ]
+  },
+  "burst": {
+    "mode": "单品",
+    "frames": [
+      [
+        0.2,
+        "汉堡各层悬在同一竖轴，有细屑停在外围。"
+      ],
+      [
+        1.8,
+        "切换到饮料瓶，飞溅和冰块停在瓶身两侧。"
+      ],
+      [
+        9.9,
+        "货架上的薯片筒转入台面布景，外围道具向两侧张开。"
+      ]
+    ],
+    "rows": [
+      [
+        "0–2",
+        "下午茶桌上，完整的商品居中，螺旋纸带突然向上下错开，露出包装图案。商品本身不拆开。",
+        "“暂停，就这一下。”"
+      ],
+      [
+        "2–6",
+        "外围装饰由快转慢，分成前景、中景和后景悬停。镜头从空隙缓推，焦点落在商品的包装图案。",
+        "“从中间这条缝看，主角露面了。”"
+      ],
+      [
+        "6–12",
+        "露出包装正面，背景的螺旋形纸带渐渐虚化。",
+        "“我说的是这袋猫耳朵零食。”"
+      ],
+      [
+        "12–18",
+        "实拍一片零食在小碟里转动，看到真实螺旋纹。",
+        "“从最里面开始，你能数清几圈？”"
+      ],
+      [
+        "18–24",
+        "从小碟拉到包装正面，包装保持原样，口味信息只从原图核对。",
+        "“同样的名字，挑的时候我还看口味。”"
+      ],
+      [
+        "24–30",
+        "镜头移向桌上摆开的杯子、干净小碟和同款包装。",
+        "“下午茶给自己留一小碟，就放这儿。”"
+      ],
+      [
+        "30–35",
+        "回到开场布景。两侧道具落出画面，商品在台面中央停稳，保留包装图案和干净的正面构图。",
+        "“刚才那一下，你最想放大哪儿？”"
+      ]
+    ]
+  },
+  "film": {
+    "frames": [
+      [
+        2.4,
+        "小悠从右侧走近，俯身压低墨镜，看向座位上的猫耳朵。"
+      ],
+      [
+        4.13,
+        "道具落下，裂纹从接触点散开，碎片弹向镜头，再落向窗沿。"
+      ],
+      [
+        6.55,
+        "手从窗外伸入，捏住白色封口，提起整袋零食离开。"
+      ],
+      [
+        8.78,
+        "小悠举着猫耳朵朝镜头跑，低头看包装，从画面右侧跑出。"
+      ]
+    ],
+    "rows": [
+      [
+        "0–3.6",
+        "小悠从右侧走近，俯身压低墨镜，看向座位上的猫耳朵。",
+        ""
+      ],
+      [
+        "3.6–4.7",
+        "道具落下，裂纹从接触点散开，碎片弹向镜头，再落向窗沿。",
+        ""
+      ],
+      [
+        "4.7–7.8",
+        "手从窗外伸入，捏住白色封口，提起整袋零食离开。",
+        ""
+      ],
+      [
+        "7.8–11",
+        "小悠举着猫耳朵朝镜头跑，低头看包装，从画面右侧跑出。",
+        ""
+      ]
+    ]
+  }
+};
+const cases=[
+{
+ id:'orbit',name:'第二顶呢？',item:'双面针织帽',action:'离手环绕',handle:'stevenwommack',video:'7628922990868188449',
+ caption:'原片用悬浮饮品展示环绕。这里仅借道具绕过主体的动作，让两张旅行照围着一顶帽子打转。图中没有本款帽子。',
+ role:'靠商品解释误会',question:'箱子里只有一顶，照片上怎么有两顶？',
+ goal:'小悠要出发了，行李箱却咬住拉链，指认她多带了一顶帽子。',
+ turn:'把两张照片里的不同造型，分别对上同一顶帽子的正反面。',
+ end:'箱子把伸出来的“罚单”偷偷收回去，自己合上了。',
+ tests:['普通的行李纠纷还能演，但没有一顶帽子的两面，两张照片的谜底就没了。','换成双面围巾，两张照片仍可用。把翻帽沿改成掀起围巾一角，露出背面的织纹。','先核对同款两面。只有两张图片就匹配剪辑，连续翻面证明要用实拍。行李箱可以靠配音和拉链反应，无需人物对口型。'],
+ shots:[
+ ['质问','行李箱的拉链猛地停住，半张旅行照从缝里弹出。','行李箱说“多了一顶！”'],
+ ['证据','小悠松手，唯一一顶帽子悬停。两张旅行照一左一右绕到前景。','小悠说“我就带了一顶。”'],
+ ['误会','照片依次放大。小悠在同一面镜子前，戴着两种花色。箱子吐出一张小罚单。','行李箱说“那这顶呢？”'],
+ ['对照','沿帽沿看第一面，对齐左边照片。小悠捏起帽沿，露出另一面的边缘。','衣料摩擦声，停一拍。'],
+ ['揭晓','有连续实拍就翻到另一面。只有两面图时，用同角度匹配切换，对上第二张。','小悠说“这也是它。”'],
+ ['确认','左右照片收拢到同一顶帽子上。小悠把它戴好，镜子里只剩一个人。','拉链试探地动一下。'],
+ ['回扣','箱子把罚单缓缓吸回去。小悠低头一笑，戴着帽子拎起箱子出门。','一声拉链合拢，箱子小声说“走吧。”']
+ ],note:'离手环绕只负责摆出两张证据。观众最终需要记住的是同一顶帽子有两种戴法。'
+},
+{
+ id:'unbox',name:'别敲了！',item:'微笑鲨 5003',action:'开箱换景',handle:'eric.jung46',video:'7520279230438231304',
+ caption:'原片是横屏空房布景。新稿把布景缩到键盘桌面。这里的房间画面只能参考机位和布景变化，不能证明照明效果。',
+ role:'用商品解决问题',question:'谁在空格键下面喊“别敲了”？',
+ goal:'最后一颗螺丝不见了，声音近在耳边，偏偏看不见它。',
+ turn:'手电从低处扫过键盘下沿，观众第一次看清刚才是谁在说话。',
+ end:'装回螺丝再敲一次，同一个小声音终于松了口气。',
+ tests:['桌面还能搭起来，藏在暗处的角色却没有出场理由。找到螺丝的那一拍必须让人看见光从哪儿来。','换成带灯的拾取器，可以把揭晓和取回合成一个动作。换成普通收纳盒，就要改成“防止下次再丢”的另一段故事。','第 4、5 镜需同款实拍，锁定机位、曝光和环境光。缺素材时只看脚本，不用生成光斑证明实际亮度。'],
+ shots:[
+ ['求救','紧贴桌面看空格键下沿，键帽像屋顶一样震动。','极小一声“别敲了！”'],
+ ['找人','切全景。键帽形纸片展开，手电在前景，视线移回黑黑的缝隙。','桌边的人问“谁在说话？”'],
+ ['线索','配件盘只缺最后一颗。键盘边缘传来两下敲击声。','小声音说“往下。再往下。”'],
+ ['实拍','本款手电，机位和曝光固定。先关再开，贴着桌面扫向键盘下沿。','开关轻响，随后留白。'],
+ ['实拍','保留同一环境，光扫到一颗螺丝，交代灯头、桌面和螺丝的位置。','“对，就是我。”'],
+ ['归位','拾起螺丝，切到装好后，手电放回键盘旁。','轻微金属声。'],
+ ['回扣','回到开场低机位，再敲一次空格键。前景仍有同一支手电。','同一声线说“这回行了。”']
+ ],note:'原稿中段已有找螺丝的好情节。将它前移到第一秒，最后一次敲键就能回应开头。'
+},
+{
+ id:'burst',name:'一人一份',item:'老面猫耳朵',action:'分层定格',handle:'4reels.pro',video:'7600509717273775373',
+ caption:'原片包含多个食品广告示范。只借前后分层和定格，改编时移动包装外的螺旋纸带，商品的形状看实物。',
+ role:'让争抢变得好笑',question:'明明说好一人一份，怎么还要换盘子？',
+ goal:'朋友郑重其事地摆好两只一模一样的盘子，要把零食“公平”分完。',
+ turn:'特写里一片猫耳朵大得占满屏幕。镜头拉开，一边只有这一片，另一边却是余下的整袋。',
+ end:'对方点头说“行”，随后把桌上转盘转了半圈。',
+ tests:['转盘仍能转。少了“一片”和“一袋”的大小反差，观众就没有笑的理由。','换成独立包装的糖果，改成“一颗和一盒”，用糖纸折角转场。若换成一整瓶香水，建议选别的故事。','拿本品与包装同框，核对一片的实际大小和螺旋纹。纸带只做装饰。盘子、转台都属于布景。'],
+ shots:[
+ ['约定','两只一样的盘子重重落在转台两边，中间放一袋猫耳朵。','朋友说“一人一份啊。”'],
+ ['仪式','螺旋形纸带朝两边展开，在袋子两侧定格。','一声庄重的敲击。'],
+ ['假象','俯拍一只手把一片放入盘中，快速推近，让它占满画面。','“这份给你。”'],
+ ['实拍','用本款实物微距，沿着一片零食的螺旋纹走一圈。','只留盘底轻响。'],
+ ['揭晓','从近景拉回同一张桌子，另一只盘子里躺着余下整袋。','“这份归我。”'],
+ ['停顿','对面那只手在空中停住，慢慢落到转台边缘。','对方平静地说“行。”'],
+ ['回扣','转台转半圈，两份换了位置。包装正面停在画面近处。','转台停住，朋友说“哎？”']
+ ],note:'让分层和微距为大小误会服务。没有开袋实拍时，先排练两个盘子的构图。'
+},
+{
+ id:'film',name:'车窗反转',item:'猫耳朵',action:'11 秒四镜',
+ caption:'取自本机验收片。时间是成片取样点，末镜另拍。档案里写了拿到商品仍忍不住回看的动机，短版复用请求里故事字段为空。',
+ role:'商品引发夸张反应',question:'她到底看中了什么，跑开时还要再看一眼？',
+ goal:'小悠隔着车窗看到座位上的零食，立刻停下脚步。',
+ turn:'完整车窗和一次突然的碎窗特效形成反差。观众看清她想要的只是那袋零食。',
+ end:'远处已经有警笛，她却还要低头看一眼手里的包装。',
+ tests:['碎窗奇观还在。去掉袋子，开头的目光、取走后的空座和结尾的第二眼都失去了对象。','换成针织帽，手要抓帽沿，片尾可以一边跑一边戴。保留“到手后还顾着它”，不要沿用零食封口和包装声。','只有本版通过成片验收。检查完整窗面、单次特效、抓稳后移动、最后仍是同款。声音在 7.48 秒提前进入。'],
+ shots:[
+ ['锁定','先交代她看向哪里。观众要和她同时看到那袋猫耳朵，才会好奇她下一步要做什么。','无口播，玻璃先保持完整。'],
+ ['突变','把夸张反应留在这一次冲击。开头不重复预告，反差才能成立。','碎窗声对准特效。'],
+ ['到手','捏封口提起，座位留空。确认商品已经到她手里，下一镜才能直接换场。','包装摩擦声。7.48 秒警笛提前进入。'],
+ ['回看','她已经跑开，还要低头看商品。这一眼把观众的注意力从远景追逐带回商品。','街角画面在 7.8 秒出现。无配乐。']
+ ],note:'同一版成片的两种读法。左侧按验收档案写动作，右侧解释每个动作在故事中的作用。没有修改原片。'
+}];
+const el=id=>document.getElementById(id);
+const write=(id,s)=>el(id).textContent=s;
+function node(tag,text,cls=''){
+  const n=document.createElement(tag);
+  n.textContent=text;
+  if(cls)n.className=cls;
+  return n;
+}
+function mark(group,index){
+  [...el(group).children].forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===index)));
+}
+let active=0,checkIndex=0;
+function selectCheck(i){
+  checkIndex=i;
+  mark('check',i);
+  write('why',cases[active].tests[i]);
+}
+function display(i){
+  active=i;
+  mark('nav',i);
+  const card=cases[i],film=card.id==='film',base=originals[card.id];
+  write('source',film?'验收成片 · 11 秒':'TikTok 参考 · '+card.action);
+  const link=el('origin');
+  link.textContent=film?'去本机看成片 ↗':'@'+card.handle+' ↗';
+  link.href=film?'http://127.0.0.1:4173/creative-library':'https://www.tiktok.com/@'+card.handle+'/video/'+card.video;
+  const images=el('images');
+  images.replaceChildren();
+  images.classList.toggle('wide',card.id==='unbox');
+  base.frames.forEach(([time,alt],j)=>{
+    const f=node('figure',''),img=new Image();
+    img.alt=alt;
+    img.addEventListener('error',()=>{
+      if(images.contains(img)) images.replaceChildren(node('small','当前设备没有本机取样图。可通过上方链接查看参考。'));
+    });
+    img.src='../local-data/exports/故事卡研究/'+card.id+'-'+j+'.jpg';
+    f.append(img,node('figcaption',time+' s'));images.append(f);
+  });
+  write('caption',card.caption);
+  write('role',(film?'验收片解读':'35 秒草案')+'　/　'+card.role);
+  el('role').classList.toggle('ok',film);
+  write('question',card.question);
+  el('brief').replaceChildren(...[['起因',card.goal],['商品作用',card.turn],['最后一拍',card.end]].flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
+  selectCheck(checkIndex);
+  write('compare',film?'同一条成片，动作和原因分别看':'同样的 35 秒，剧情改了哪里？');
+  write('desc',film?'本机验收档案 · 无口播 · 未验证成交':'工作台原稿与新故事对照 · '+base.mode+' · 尚未试拍');
+  const left=film?'成片动作':'本地原稿',right=film?'剧情解读':'故事草案';
+  const board=el('board');
+  board.replaceChildren(node('div','时间 / 秒','th'),node('div',left,'old th'),node('div',right,'draft th'));
+  card.shots.forEach(([tag,move,sound],j)=>{
+    const [range,original,line]=base.rows[j];
+    const cue=node('div',range,'cue');
+    cue.append(node('span',tag));board.append(cue);
+    for(const [cls,label,action,voice] of [['old',left,original,line],['draft',right,move,sound]]){
+      const cell=node('div','',cls);cell.append(node('label',label),node('p',action));
+      if(voice)cell.append(node('em',voice));
+      board.append(cell);
+    }
+  });
+  el('note').replaceChildren(node('b',film?'复用提醒　':'编导判断　'),card.note);
+}
+cases.forEach((card,i)=>{
+  const b=node('button','');
+  b.append(node('strong',card.name),node('small',card.item+' · '+(card.id==='film'?'已验收':'草案')));
+  b.onclick=()=>display(i);
+  el('nav').append(b);
+});
+[...el('check').children].forEach((b,i)=>b.onclick=()=>selectCheck(i));
+[...el('layout').children].forEach((b,i)=>b.onclick=()=>{
+  mark('layout',i);el('board').classList.toggle('solo',i===1);
+});
+mark('layout',0);display(0);
+</script>
+</html>

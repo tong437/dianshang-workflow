@@ -61,9 +61,9 @@ export function bindMaterialReview(form,assets,taskId,saved){
       root.scrollIntoView({block:'nearest'});throw e;
     }
   };
-  return (current,style)=>{
+  return (current,style,route)=>{
     base=current;
-    const allow=style==='C'&&/针织帽|毛线帽|冷帽/.test(fields.productLabel.value)&&fields.route.value!=='director';
+    const allow=(style==='C'||route==='creative')&&/针织帽|毛线帽|冷帽/.test(fields.productLabel.value)&&route!=='director';
     root.querySelector('[data-side-options]').hidden=!allow;
     if(previous&&base?.id!==previous)skuConfirmed.checked=false;
     previous=base?.id;
@@ -76,7 +76,7 @@ export function bindMaterialReview(form,assets,taskId,saved){
     }
     reverseId.disabled=!found;
     root.querySelector('[data-side-note]').textContent=(found?'已选的另一面商品图优先。':'没有单独的另一面商品图。')+
-      '开启借用后，有双面商品依据和换面参考帧即可试排两面。缺少依据时只拍基准面。';
+      (route==='creative'?'创意模式只用已核对的两张图剪辑换面。未选另一面时只展示基准面。':'开启借用后，有双面商品依据和换面参考帧即可试排两面。缺少依据时只拍基准面。');
     note();preview();
   };
 }

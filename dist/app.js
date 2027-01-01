@@ -1,9 +1,12 @@
 import {mountLibrary} from './presenters.js';
 import { buyinTarget,detailLink,fetchBuyinDetail,collectBuyinGallery,plaza } from './product-source.js';
 import { analyzeButton, openBreakdown } from './breakdown.js';
-import { ideas, rank, mainWork } from './studio.js';
+import {creativePotential} from './creative-potential.js';
+import { creativeQueries } from './creative-templates.js';
+import { ideas, rank, recommendWorks, mainWork } from './studio.js';
 import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
-import { mountVideoProduction, studioVersions } from './video-production-page.js';
+import {creativeHome} from './creative-picker.js';
+import { mountCreativeHome, mountVideoProduction, studioVersions } from './video-production-page.js';
 import { syncWechatProducts, findPoolProduct, addSelected, categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, sameWork, findLocalReferences } from './model.js';
 import { wechatCategories, sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 import { trafficPlans, buildTrafficPlan, buildTrafficActual, suggestedTrafficCommission } from './traffic.js';
@@ -13,6 +16,7 @@ import { isPaperPilot, paperReferences, paperDraft, referenceRelations, parseRef
 import { renderPilotEditor, runPilot } from './pilot-page.js';
 import { filterCandidates, mergeCandidates, referencePurposes, purposeName, makeEditorialDraft, noteMarkdown, suggestReference } from './reference-intake.js';
 const candidateFilters = new Map();
+const searchPurposes = new Map();
 const projects = new Map();
 let openLibraryFor,openSetupFor;
 const mainFor = task => mainWork(task,state.references,projects.get(task.id));
@@ -72,6 +76,10 @@ const state = loadState();
 const filters = { platform: '全部平台', query: '', sort: 'default', view: 'all', category: '' };
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
 const linkedTask=['#briefs','#references'].includes(location.hash)&&new URLSearchParams(location.search).get('task');
+if(linkedTask&&location.hash==='#references'&&new URLSearchParams(location.search).has('inspiration')){
+  searchPurposes.set(linkedTask,'creative');
+  candidateFilters.set(linkedTask,{purpose:'creative'});
+}
 let selectedTaskId = linkedTask||sessionStorage.getItem('studio-task')||'';
 let mobileNav = false;
 let noticeTimer;
@@ -312,8 +320,8 @@ function go(page, task) {
 
 function render() {
   if(selectedTaskId) sessionStorage.setItem('studio-task',selectedTaskId);
-  if(location.hash==='#references'&&linkedTask&&location.search)history.replaceState(null,'',location.pathname+location.hash);
   const page = currentPage();
+  if(page!=='briefs'&&location.search&&new URLSearchParams(location.search).has('task'))history.replaceState(null,'',location.pathname+location.hash);
   const { label } = pages[page];
   releaseTrends?.();
   releaseTrends = null;
@@ -334,6 +342,12 @@ function render() {
       </header>
       <main id="main" tabindex="-1" class="main-content">${page === 'products' ? renderProducts() : renderPage(page)}</main>
     </div>`;
+  if(page==='briefs'){
+    const taskId=root.querySelector('[data-video-production]')?.dataset.videoProduction;
+    if(taskId&&!root.querySelector('[data-creative-home]')){
+      root.querySelector('.nav-link.active').href='/?task='+encodeURIComponent(taskId)+'#briefs';
+    }
+  }
   if(page==='presenters')void mountLibrary(root.querySelector('[data-presenters]'));
   if(page==='references') void connectHub(root.querySelector('[data-form=online]'));
   if (page === 'budget') releaseTrends = mountTrends(root);
@@ -342,14 +356,11 @@ function render() {
   if (production) void workspaceWrite.then(() => {
     if (!production.isConnected) return;
     const owner=state.tasks.find(item=>item.id===production.dataset.videoProduction);
-    const openLibrary=openLibraryFor===owner.id||linkedTask===owner.id&&new URLSearchParams(location.search).has('library');
-    const reviewStage=linkedTask===owner.id?new URLSearchParams(location.search).get('stage'):null;
-    const linkedSetup=linkedTask===owner.id&&new URLSearchParams(location.search).has('setup');
-    if(linkedTask===owner.id&&location.search)history.replaceState(null,'',location.pathname+location.hash);
-    const openSetup=linkedSetup||openSetupFor===owner.id;
-    openSetupFor=undefined;openLibraryFor=undefined;
+    if(production.hasAttribute('data-creative-home'))return mountCreativeHome(production,owner);
+    const mode=production.dataset.mode;
     return mountVideoProduction(production,owner,{
-      openSetup,openLibrary,reviewStage,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
+      openSetup:mode==='setup',productName:productOf(owner).name,openLibrary:mode==='library',
+      reviewStage:production.dataset.stage,reviewVersion:production.dataset.version,readPreview:productId=>buyinBrowserRequest('trade-preview','',30000,{productId}),hasDetailSources:async()=>{
         const {version}=await buyinBrowserRequest('ping','',4000);
         const [major,minor,patch]=String(version).split('.').map(Number);
         return major>0||minor>2||minor===2&&patch>=5;
@@ -394,7 +405,7 @@ function renderProducts() {
         <div class="table-tools">
           <label class="select-wrap">${icon('filter', 17)}<select data-filter="category" aria-label="筛选类目">${options([['', '全部类目'], ...new Set([...categories, ...state.products.map(product => product.category)])], filters.category)}</select>${icon('down', 14)}</label>
           <label class="select-wrap"><select data-filter="status" aria-label="跟进状态">${options([['','全部状态'],'待核验','待确认','已确认','已搁置'],filters.status)}</select>${icon('down',14)}</label>
-          <label class="select-wrap"><select data-filter="sort" aria-label="商品排序">${options([['default','默认排序'], ['price','价格从低到高'], ['commission','佣金率从高到低']], filters.sort)}</select>${icon('down', 14)}</label>
+          <label class="select-wrap"><select data-filter="sort" aria-label="商品排序">${options([['default','默认排序'], ['creative','创意潜力从高到低'], ['price','价格从低到高'], ['commission','佣金率从高到低']], filters.sort)}</select>${icon('down', 14)}</label>
           ${filters.view === 'rising' ? '<button class="button subtle small" data-action="filter" data-value="all">清除起量筛选</button>' : ''}
         </div>
         <div id="table-results">${productTable()}</div>
@@ -425,6 +436,7 @@ function productTable() {
     (!query || `${product.name} ${product.category} ${product.reason}`.toLowerCase().includes(query))
   );
   if (filters.sort === 'price') rows.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+  if (filters.sort === 'creative') rows.sort((a,b)=>creativePotential(b).score-creativePotential(a).score);
   if (filters.sort === 'commission') rows.sort((a, b) => (b.commission ?? -1) - (a.commission ?? -1));
   if (!rows.length) return empty('没有符合条件的商品', '调整筛选条件，或导入新的商品。');
   return `
@@ -438,7 +450,7 @@ function productTable() {
           <td>${platformBadge(product.platform)}</td>
           <td class="numeric">${money(product.price)}</td>
           <td class="numeric">${product.commission != null ? `${product.commission}%` : product.buyinEvidence?.pageCommission != null ? `${product.buyinEvidence.pageCommission}% · 页面` : '待补'}</td>
-          <td>${badge(product.signal, signalClass)}</td>
+          <td>${badge(product.signal,signalClass)}${creativeBadge(product)}</td>
           <td><button class="button row-button" data-action="${task ? 'open-task' : 'detail'}" data-id="${html(task?.id || product.id)}">${task ? '查看任务' : '查看'}</button>
             <button class="button secondary small" data-action="pool-remove" data-id="${html(product.id)}">移出选品池</button></td>
         </tr>`;
@@ -475,13 +487,13 @@ function renderPage(page) {
   if (page === 'tasks') return renderTasks();
   const captions = {
     profile:'整理本商品的创作方向和有来源的卖点。',
-    references: '先找相似作品，再选一条主对标。高互动不代表高成交。',
-    briefs: '把商品资料和已采用的对标整理成可编辑的创作简报。',
+    references: '同款视频看商品动作，跨品类视频找创意拍法。高互动不代表高成交。',
+    briefs: '选一件商品，用成片模板制作带货视频。',
     budget: '先看今天值得投哪条、投多少，再决定是否执行。'
   };
   const eligible = state.tasks.filter(task => page !== 'budget' || productOf(task)?.platform === '抖音');
   const task = eligible.find(item => item.id === selectedTaskId) || eligible[0];
-  const addReference = page === 'references' && task ? `<button class="button primary" data-action="reference" data-id="${html(task.id)}">${icon('plus', 17)}添加对标</button>` : '';
+  const addReference = page === 'references' && task ? `<a class="button secondary" target="_blank" rel="noopener" href="/creative-library?task=${encodeURIComponent(task.id)}">成片模板库</a><a class="button secondary" target="_blank" rel="noopener" href="/creative-analysis?task=${encodeURIComponent(task.id)}">导入参考广告</a><button class="button primary" data-action="reference" data-id="${html(task.id)}">${icon('plus', 17)}添加对标</button>` : '';
   const title = sectionTitle(pages[page].label, captions[page], addReference);
   if (page === 'budget') {
     trafficItems = poolDemo ? demoCandidates() : poolCandidates(eligible, productOf);
@@ -550,10 +562,12 @@ function renderCandidateIntake(task) {
   const all = task.referenceCandidates || [];
   const filter = candidateFilters.get(task.id) || {};
   const info=ideas(productOf(task),task.profile);
-  const items = filterCandidates(all, filter);
-  if(!filter.sort || filter.sort==='recommended') items.sort((a,b)=>rank(b,info).score-rank(a,info).score);
+  const purpose=filter.purpose||'all';
+  const filtered = filterCandidates(all, filter).filter(item=>purpose==='all'||(item.searchPurposes||['product']).includes(purpose));
+  const rating=item=>rank(item,info,Date.now(),purpose==='creative'?'creative':'product');
+  const items=!filter.sort||filter.sort==='recommended'?recommendWorks(filtered,info,purpose):filtered;
   return `<section class="panel candidate-intake">
-    <div class="panel-head"><div><h2>待核对候选</h2><p>综合推荐按标题匹配、近 90 天发布和互动排序。核对原页后，才加入正式对标。</p></div></div>
+    <div class="panel-head"><div><h2>待核对候选</h2><p>同款看品类和完整型号。创意优先看转场、布光、反转等具体拍法，重复手法适当后排。发布时间和互动只作辅助。</p></div></div>
     <div class="candidate-body">
       <form class="candidate-upload" data-form="reference-intake" data-id="${html(task.id)}">
         <label class="field">作品表 (.xlsx)<input name="file" type="file" accept=".xlsx" required></label>
@@ -563,6 +577,7 @@ function renderCandidateIntake(task) {
       ${task.referenceIntakeSummary ? `<p class="muted-text" role="status">${html(task.referenceIntakeSummary)}</p>` : ''}
       ${all.length ? `<form class="candidate-filters" data-form="candidate-filters" data-id="${html(task.id)}">
         <label class="field">搜索候选<input name="keyword" value="${html(filter.keyword)}" placeholder="文案、作者、关键词"></label>
+        ${discoverySelect('purpose','搜索用途',[['all','全部用途'],['product','同款对标'],['creative','创意参考']],purpose)}
         ${discoverySelect('platform', '候选平台', [['all', '全部平台'], ...platforms.map(name => [name, name])], filter.platform || 'all')}
         ${discoverySelect('type', '作品类型', [['all', '不限类型'], ['video', '视频'], ['image', '图文']], filter.type || 'all')}
         ${discoverySelect('period', '发布范围', [['all', '全部时间'], ['month', '近 30 天'], ['quarter', '近 90 天']], filter.period || 'all')}
@@ -573,11 +588,11 @@ function renderCandidateIntake(task) {
       ${items.map(item => {
         const saved = isSaved(task, item);
         return `<article class="search-result">${safeUrl(item.cover)?`<img class="studio-thumb" loading="lazy" referrerpolicy="no-referrer" src="${html(item.cover)}" alt="">`:''}<div class="result-work"><h3>${html(item.title)}</h3>
-          <p class="studio-reason">${html(rank(item,info).reason)}</p><div class="work-details">${platformBadge(item.platform)}${workMetadata(item)}</div>
+          <p class="studio-reason">${item.searchPurposes?.includes('creative')?badge('创意搜索','blue'):''} ${html(rating(item).reason)}</p><div class="work-details">${platformBadge(item.platform)}${workMetadata(item)}</div>
           ${item.keywords?.length ? `<div class="muted-text">来源关键词 · ${html(item.keywords.join(' / '))}</div>` : ''}
           <div class="result-metrics">${metrics(item)}</div></div><div class="result-actions">
           ${href(item.url, '打开原作品')}${analyzeButton(item,html)}
-          <button type="button" class="button secondary small" data-action="review-candidate" data-id="${html(task.id)}" data-value="${html(item.workId)}" data-platform="${html(item.platform)}" ${saved ? 'disabled' : ''}>${saved ? '已加入对标' : '核对并加入'}</button>
+          <button type="button" class="button secondary small" data-action="review-candidate" data-creative="${purpose==='creative'||item.searchPurposes?.length===1&&item.searchPurposes[0]==='creative'}" data-id="${html(task.id)}" data-value="${html(item.workId)}" data-platform="${html(item.platform)}" ${saved ? 'disabled' : ''}>${saved ? '已加入对标' : '核对并加入'}</button>
           <button type="button" class="button subtle small" data-action="remove-candidate" data-id="${html(task.id)}" data-value="${html(item.workId)}" data-platform="${html(item.platform)}">移出候选</button>
           </div></article>`;
       }).join('') || '<p class="muted-text">没有符合筛选条件的候选。</p>'}` : ''}
@@ -614,16 +629,30 @@ function renderReferences(task) {
       <div class="reference-top"><span class="stat-icon blue">${icon('film', 20)}</span>${platformBadge(reference.platform)}${reference===main ? badge('主对标', 'green') : ''}${reference.purpose ? badge(purposeName(reference.purpose), 'blue') : ''}${reference.relation ? badge(referenceRelations.find(([key]) => key === reference.relation)?.[1] || '未确认', 'muted') : ''}</div>
       <h2>${html(reference.title)}</h2><div class="work-details">${workMetadata(reference)}</div>${reference.counts ? `<div class="result-metrics">${metrics(reference)}</div>` : ''}<p>${html(reference.notes || '暂无拆解说明')}</p>
       ${reference.metricsSource ? `<p class="muted-text">数据来源 · ${html(reference.metricsSource)}</p>` : ''}
-      <div class="reference-bottom">${href(reference.url, '打开原作品')}${analyzeButton(reference,html)}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button primary small" data-action="create-reference" data-id="${html(reference.id)}">采用此视频创作</button><button class="button secondary small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference===main ? '取消主对标' : '设为主对标'}</button></div>
+      <div class="reference-bottom">${href(reference.url, '打开原作品')}${analyzeButton(reference,html)}<button class="button secondary small" data-action="edit-reference" data-id="${html(reference.id)}">编辑拆解</button><button class="button primary small" data-action="create-reference" data-id="${html(reference.id)}">用作主对标创作</button><button class="button secondary small" data-action="toggle-reference" data-id="${html(reference.id)}">${reference===main ? '取消主对标' : '设为主对标'}</button></div>
     </article>`).join('')}</div>` : `<section class="panel">${empty('还没有对标素材', '粘贴一条作品链接，记录钩子、演示、节奏或购买理由。', `<button class="button primary" data-action="reference" data-id="${html(task.id)}">添加第一条对标</button>`)}</section>`;
-  return onlinePanel(task) + `<div class="section-line"><span>${items.length} 条已入库 · ${main?'已选主对标':'请选择一条主对标'}</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容创作</button></div>${content}` + renderCandidateIntake(task) + renderDiscovery(task);
+  return onlinePanel(task) + `<section class="panel inspiration-pair"><div><b>同款对标</b>${main?href(main.url,main.title):'可选 · 提供商品展示动作'}</div><div><b>成片模板</b>在抖音视频下点「拆解为广告模板」，核对后入库。</div><button type="button" class="button primary small" data-action="creative-setup" data-id="${html(task.id)}">AI 创意带货 →</button></section><div class="section-line"><span>${items.length} 条已入库 · ${main?'已选主对标':'主对标可选'}</span><button class="button subtle small" data-action="task-page" data-value="briefs" data-id="${html(task.id)}">打开内容创作</button></div>${content}` + renderCandidateIntake(task) + renderDiscovery(task);
 }
 
 function briefWorkspace(tasks,task){
   const product=productOf(task), studio=['抖音','视频号'].includes(product.platform);
-  return `<div class="brief-workspace">
+  const params=new URLSearchParams(location.search);
+  const linked=params.get('task')===task.id;
+  const mode=openLibraryFor===task.id||linked&&params.has('library')?'library':
+    openSetupFor===task.id||linked&&params.has('setup')?'setup':linked&&params.has('stage')?'review':'';
+  openSetupFor=undefined;
+  openLibraryFor=undefined;
+  if(studio&&!mode){
+    const choices=tasks.map(t=>{
+      const p=productOf(t);
+      const label=ideas(p,t.profile||{}).label.replace(/针织帽和手套$/,'针织帽');
+      return {id:t.id,label:label==='商品'?p.name:label,name:p.name,platform:p.platform};
+    });
+    return creativeHome(task,choices,icon);
+  }
+  return `<div class="brief-workspace${mode==='library'?' media-only':''}">
     <header class="brief-heading">
-      <h1>内容创作</h1>
+      ${studio?`<a class="text-link" href="/?task=${encodeURIComponent(task.id)}#briefs">← AI 创意带货</a>`:'<h1>内容创作</h1>'}
       <div class="brief-picker">${platformBadge(product.platform)}
         <div class="select-wrap"><select id="task-select" data-task-picker aria-label="切换商品任务">${options(tasks.map(t=>[t.id,productOf(t).name]),task.id)}</select>${icon('down',14)}</div>
       </div>
@@ -637,7 +666,7 @@ function briefWorkspace(tasks,task){
       <button data-brief-go="produce" disabled><i>3</i>视频制作</button>
       <button data-brief-go="versions"><i>4</i>成片 <small data-version-count></small></button>
     </nav>
-    <div class="production-panel" data-video-production="${html(task.id)}"><p class="panel-note">正在载入创作资料…</p></div>`:''}
+    <div class="production-panel" data-video-production="${html(task.id)}" data-mode="${mode}" data-stage="${html(params.get('stage')||'')}" data-version="${html(params.get('version')||'')}"><p class="panel-note">正在载入创作资料…</p></div>`:''}
     ${studio?'':renderBrief(task)}
   </div>`;
 }
@@ -760,7 +789,7 @@ function productDetail(product) {
       <div class="detail-reason"><strong>推荐理由</strong><p>${html(product.reason || '暂无推荐理由')}</p></div>
       ${product.market ? `<p class="muted-text">${marketFacts(product.market)}</p>` : ''}
       ${product.buyinEvidence ? buyinCardEvidence(product.buyinEvidence) : ''}
-      ${product.buyinEvidence?.strategy ? renderBuyinStrategy(product.buyinEvidence.strategy) : ''}
+      ${renderBuyinStrategy(product,product.buyinEvidence?.strategy||product.market?.strategy)}
       ${productLink(product)}
       ${product.sourceProductId ? `<p class="muted-text">商城 ${product.platform === '小红书' ? 'SKU ID' : '商品 ID'} ${html(product.sourceProductId)}${product.shop ? ` · ${html(product.shop)}` : ''}${product.salesText ? ` · ${html(product.salesText)}` : ''}</p>` : ''}
       <p class="muted-text">${disabled ? '当前标记为不可推广。更正资格后可创建任务。' : product.verification === '待核验' ? '可先确认选品并做内容准备。推广资格请到官方端核对后回填。' : '推广资格为当前记录的人工核验结果。'}</p>
@@ -768,6 +797,7 @@ function productDetail(product) {
     <div class="dialog-actions"><button class="button secondary" data-action="edit-product" data-id="${html(product.id)}">编辑资料</button>
       ${!task && product.verification !== '不可推广' ? `<button class="button secondary" data-action="shelve" data-id="${html(product.id)}">${product.shelved ? '恢复跟进' : '搁置'}</button>` : ''}
       ${!task && product.verification !== '不可推广' ? '<small class="muted-text">搁置后仍留在池内，可恢复跟进。</small>' : ''}
+      ${!disabled&&['抖音','视频号'].includes(product.platform)?`<button class="button secondary small" data-action="start-creative" data-id="${html(product.id)}">${task?'打开 AI 创意带货':'建项目选模板'}</button>`:''}
       <button class="button primary" data-action="${task ? 'open-task' : 'confirm'}" data-id="${html(task?.id || product.id)}" ${disabled ? 'disabled' : ''}>${task ? '打开商品任务' : '确认选品并创建任务'}</button></div>`);
 }
 
@@ -784,7 +814,7 @@ function csvDialog() {
     </form>`);
 }
 
-function referenceForm(task, reference, candidate) {
+function referenceForm(task, reference, candidate, creative=false) {
   const editing = Boolean(reference);
   const values = reference || candidate;
   const locked = editing || Boolean(candidate);
@@ -795,10 +825,10 @@ function referenceForm(task, reference, candidate) {
         <label class="field">作品标题<input name="title" required maxlength="160" value="${html(values?.title)}" ${locked ? 'readonly' : 'autofocus'}></label>
         <label class="field">来源平台<span class="select-wrap"><select name="platform" aria-label="来源平台" ${locked ? 'disabled' : ''}>${options(platforms, values?.platform || productOf(task)?.platform)}</select>${icon('down', 14)}</span></label>
         <label class="field">分享链接或分享文案<textarea name="url" rows="2" required ${locked ? 'readonly' : ''} placeholder="粘贴含 http 或 https 链接的分享内容">${html(values?.url)}</textarea></label>
-        <label class="field">与当前商品的关系<select name="relation" ${candidate ? 'required' : ''}>${options(referenceRelations, reference?.relation || '')}</select></label>
-        <label class="field">参考用途<select name="purpose">${options(referencePurposes, reference?.purpose || '')}</select></label>
+        <label class="field">与当前商品的关系<select name="relation" ${candidate ? 'required' : ''}>${options(referenceRelations, reference?.relation || (creative?'structure':''))}</select></label>
+        <label class="field">参考用途<select name="purpose">${options(referencePurposes, reference?.purpose || (creative?'hook':''))}</select></label>
         ${candidate ? `<p class="panel-note">${href(candidate.url, '先打开原作品核对')} · 无法核对商品卡时请选择同类或仅借鉴结构。</p><label class="reference-reviewed"><input name="reviewed" type="checkbox" required> 我已核对原作品，确认可以作为参考</label>` : ''}
-        ${editing?'':`<label class="reference-reviewed"><input type="checkbox" name="makeMain" ${mainFor(task)?'':'checked'}> 设为本项目唯一主对标</label>`}
+        ${editing?'':`<label class="field">入库后用途<select name="assignRole">${options([['library','仅加入素材库'],['main','设为主对标 · 提供商品动作']],creative||mainFor(task)?'library':'main')}</select></label>`}
         <label class="field">拆解说明（可选）<textarea name="notes" rows="4" maxlength="1200" placeholder="记录开头、演示、节奏、购买理由或指标来源" ${editing ? 'autofocus' : ''}>${html(reference?.notes)}</textarea></label>
         ${suggestion ? `<p class="panel-note">${html(suggestion.status)} · ${html(suggestion.hook)}</p>` : ''}
         <details><summary>已有参考逐字稿（可选）</summary><label class="field">粘贴已有逐字稿<textarea name="transcript" rows="4" maxlength="5000">${html(values?.transcript)}</textarea></label></details>
@@ -818,15 +848,16 @@ function helpDialog() {
   showDialog('使用帮助', `<div class="dialog-body">
     <ol class="help-list">
       <li>手动录入或导入商品。标注推荐理由，在官方端核验推广资格。</li>
-      <li>确认选品，把视频或笔记的分享链接关联到商品任务。</li>
-      <li>采用有用的对标，编辑并保存抖音短视频或小红书图文简报。</li>
+      <li>在「内容创作」选择商品，预览成片模板，点「用此模板制作」。</li>
+      <li>换上商品图，核对人物和口播，保存后再制作。在「我的作品」查看成片和制作记录。</li>
+      <li>主对标跟拍和原创编导从「其他创作方式」进入。</li>
       <li>抖音任务可以保存试投卡、测算预算并回填结果。</li>
     </ol>
   </div><div class="dialog-actions"><button class="button primary" data-action="close">完成</button></div>`);
 }
 
-function confirmProduct(product) {
-  if (product.verification === '不可推广') return;
+function confirmProduct(product,creative=false) {
+  if (product.verification === '不可推广'&&!taskFor(product.id)) return;
   let task = taskFor(product.id);
   if (!task) {
     task = { id: crypto.randomUUID(), productId: product.id, brief: null, trafficPlans: [] };
@@ -834,7 +865,7 @@ function confirmProduct(product) {
     persist('已创建创作项目');
   }
   dialog.close();
-  go('profile', task);
+  go(creative?'briefs':'profile',task);
 }
 
 document.addEventListener('click', event => {
@@ -849,13 +880,13 @@ document.addEventListener('click', event => {
       const candidate=owner?.referenceCandidates?.find(x=>x.url===value);
       const saved=state.references.find(x=>x.taskId===owner?.id && (x.url===value || (candidate&&sameWork(x,candidate))));
       if(!candidate&&!saved) break;
-      const after=saved ? {label:currentPage()==='briefs'?'返回简报':saved===mainFor(owner)?'继续制作':'设为主对标并继续',
+      const after=saved ? {label:currentPage()==='briefs'?'返回创作':saved===mainFor(owner)?'继续制作':'设为主对标并继续',
         run:()=>{
           if(currentPage()==='briefs') return;
           setMain(owner,saved.id);
           persist('已选定主对标');
           openSetupFor=owner.id;go('briefs',owner);
-        }} : {label:'核对并加入',run:()=>referenceForm(owner,null,candidate)};
+        }} : {label:'核对并加入',run:()=>referenceForm(owner,null,candidate,candidate?.searchPurposes?.includes('creative')===true)};
       openBreakdown(saved||candidate,{html,href,showDialog,localPost,dialog,after,onReport:guide=>{
         if(saved)root.querySelector('[data-quick-draft]')?.dispatchEvent(new CustomEvent('report-ready',{detail:{id:saved.id,guide}}));
       }});
@@ -990,7 +1021,7 @@ document.addEventListener('click', event => {
       if (item) showDialog('商品与评分明细', `<div class="dialog-body fields"><strong>${html(item.title)} · ${item.score} 分</strong>
         ${buyinCardEvidence(item)}<p>${html(item.base.join(' · '))}</p>
         ${item.breakdown ? `<p>${html(Object.entries(item.breakdown).map(([k,v]) => k+' '+Number(v.toFixed(2))).join(' · '))}</p>` : ''}
-        ${item.strategy ? renderBuyinStrategy(item.strategy) : ''}${href(item.url,'查看原商品')}</div>`);
+        ${renderBuyinStrategy(item,item.strategy)}${href(item.url,'查看原商品')}</div>`);
       break;
     }
     case 'picker-single': {
@@ -1018,6 +1049,7 @@ document.addEventListener('click', event => {
     case 'csv': csvDialog(); break;
     case 'detail': if (product) productDetail(product); break;
     case 'edit-product': if (product) productForm(product); break;
+    case 'start-creative': if(product)confirmProduct(product,true); break;
     case 'confirm': if (product) confirmProduct(product); break;
     case 'platform': filters.platform = value; render(); break;
     case 'filter':
@@ -1038,7 +1070,7 @@ document.addEventListener('click', event => {
         go(value,task);
       }
       break;
-    case 'reference': if (task) referenceForm(task); break;
+    case 'reference': if (task) referenceForm(task,null,null,searchPurposes.get(id)==='creative'); break;
     case 'pilot-references': {
       if (!task || !isPaperPilot(productOf(task))) break;
       const works = paperReferences.filter(work => !isSaved(task, work)).map(work => ({ ...work, keywords: [] }));
@@ -1051,7 +1083,7 @@ document.addEventListener('click', event => {
     }
     case 'review-candidate': {
       const candidate = findCandidate(task, value, button.dataset.platform);
-      if (candidate && !isSaved(task, candidate)) referenceForm(task, null, candidate);
+      if (candidate && !isSaved(task, candidate)) referenceForm(task, null, candidate,button.dataset.creative==='true');
       break;
     }
     case 'remove-candidate': {
@@ -1113,6 +1145,9 @@ document.addEventListener('click', event => {
       break;
     }
     case 'save-result': if (task) saveDiscoveryResult(task, Number(value)); break;
+    case 'creative-setup':
+      if(task)go('briefs',task);
+      break;
     case 'create-reference':
     case 'toggle-reference': {
       const reference = state.references.find(item => item.id === id);
@@ -1135,6 +1170,13 @@ document.addEventListener('click', event => {
 
 document.addEventListener('change', event => {
   const sourceFormElement = event.target.form;
+  if(sourceFormElement?.dataset.form==='online'&&event.target.name==='searchPurpose'){
+    const form=sourceFormElement, id=form.dataset.id, purpose=event.target.value;
+    const task=state.tasks.find(t=>t.id===id);
+    searchPurposes.set(id,purpose);
+    for(const row of form.querySelectorAll('[data-query-set]'))row.hidden=row.dataset.querySet!==purpose;
+    form.elements.keyword.value=(purpose==='creative'?task.lastCreativeSearch:task.lastSearch)||form.querySelector('[data-query-set="'+purpose+'"] button').dataset.value;
+  }
   if (event.target.name === 'assetStage' && sourceFormElement?.dataset.form === 'traffic-plan') {
     const stage = event.target.value;
     for (const field of sourceFormElement.querySelectorAll('[data-traffic-stage]')) {
@@ -1163,6 +1205,13 @@ document.addEventListener('change', event => {
   }
   if (taskPicker !== undefined) {
     selectedTaskId = event.target.value;
+    if(currentPage()==='briefs'){
+      const params=new URLSearchParams({task:selectedTaskId});
+      const panel=root.querySelector('[data-video-production]');
+      if(panel?.dataset.mode)params.set(panel.dataset.mode==='library'||panel.closest('.brief-workspace')?.dataset.stage==='library'?'library':'setup','1');
+      if(root.querySelector('[data-works]:not([hidden])'))params.set('works','1');
+      history.replaceState(null,'','/?'+params+'#briefs');
+    }
     renderAdvanced();
     document.querySelector('#task-select')?.focus();
   }
@@ -1276,7 +1325,7 @@ function submitReference(data, task, form) {
   const notes = data.get('notes').trim();
   if (isSaved(task, work)) throw new Error('这条作品已在当前任务中。');
   state.references.unshift({ ...work, ...details, id: crypto.randomUUID(), taskId: task.id, notes, selected: false });
-  if(data.has('makeMain')) setMain(task,state.references[0].id);
+  if(data.get('assignRole')==='main')setMain(task,state.references[0].id);
   persist('对标素材已添加');
   dialog.close();
   render();
@@ -1298,6 +1347,7 @@ document.addEventListener('submit', async event => {
       if(facts.some(f=>!f.source||!f.text)) throw new Error('商品事实与核对来源需成对填写。');
       task.profile={label:label.trim(),type:type.trim(),scene,audience,question,pending,facts};
       delete task.lastSearch;
+      delete task.lastCreativeSearch;
       persist('创作资料已保存');
       go(submit?.value==='search'?'references':'profile',task);
     }
@@ -1307,6 +1357,7 @@ document.addEventListener('submit', async event => {
       const importing=submit?.value==='import';
       const request=input=>localPost('/api/references/search',input);
       const keyword=data.get('keyword').trim();
+      const purpose=data.get('searchPurpose')==='creative'?'creative':'product';
       let result;
       if(importing){
         result=await request({action:'read',job:data.get('job'),importNow:true});
@@ -1314,6 +1365,9 @@ document.addEventListener('submit', async event => {
         status.textContent='正在提交 CreatorHub…';
         try{
           result=await request(Object.fromEntries(data));
+          // CreatorHub keeps collecting after navigation. Keep intent for
+          // reopening the job in this browser, scoped to this project only.
+          sessionStorage.setItem('search-purpose:'+id+':'+result.id,purpose);
           for(let i=0;i<60;i++){
             status.textContent='CreatorHub #'+result.id+' · '+result.status+' · 已采集 '+result.count+' 条。离开后可从历史任务导入。';
             await new Promise(resolve=>setTimeout(resolve,3000));
@@ -1324,10 +1378,10 @@ document.addEventListener('submit', async event => {
         }finally{status.textContent='';}
       }
       if(!result.items?.length) throw new Error('CreatorHub #'+result.id+' · '+result.status+'，暂无可导入视频。请刷新连接查看任务。');
-      const batch=mergeCandidates(task.referenceCandidates||[],result.items);
+      const batch=mergeCandidates(task.referenceCandidates||[],result.items.map(item=>({...item,searchPurposes:[purpose]})));
       task.referenceCandidates=batch.items;
-      if(!importing) task.lastSearch=keyword;
-      candidateFilters.delete(id);
+      if(!importing)task[purpose==='creative'?'lastCreativeSearch':'lastSearch']=keyword;
+      candidateFilters.set(id,{purpose});
       task.referenceIntakeSummary=`CreatorHub #${result.id} · ${result.status} · 新增 ${batch.added} 条 · 更新 ${batch.merged} 条 · 超出容量 ${batch.overflow} 条`;
       persist(task.referenceIntakeSummary);
       await workspaceWrite;
@@ -1642,16 +1696,21 @@ function selectionFields(plan, wechat = false) {
           </div><div class="field-grid">
           <label class="field">目标受众或场景（选填）<input name="audience" maxlength="100" value="${html(plan.audience)}" placeholder="例如 宿舍 通勤 租房"></label>
           <label class="field">AI 视频制作可行性<select name="productionFilter">
-            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>现有素材可做或补素材后可做</option>
-            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要现有素材可做</option>
-            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐现有素材可做</option>
+            <option value="ready_or_material" ${!plan.productionFilter || plan.productionFilter === 'ready_or_material' ? 'selected' : ''}>有图可试排或补素材后可做</option>
+            <option value="ready" ${plan.productionFilter === 'ready' ? 'selected' : ''}>只要有图可试排</option>
+            <option value="all" ${plan.productionFilter === 'all' ? 'selected' : ''}>全部，优先推荐有图可试排</option>
           </select></label></div>
+          <div class="creative-filter">
+            ${numberField('minCreative','最低创意潜力（0–100）',plan.minCreative??0,{min:0,max:100,step:'1'})}
+            <div><strong>按拍法筛选</strong><p>75 分起优先试拍，50 分起可尝试。按标题、主图线索和拍摄难度估算，不能预测成交。填 0 不筛选。</p></div>
+          </div>
           <details class="buyin-thresholds"><summary>高级设置 · 综合评分权重</summary><div class="field-grid">
             ${numberField('demonstrationWeight', 'AI 可制作性权重', plan.demonstrationWeight ?? 10, { min: 0, max: 20, step: '1' })}
-            ${numberField('appealWeight', '内容吸引力权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
+            ${numberField('creativeWeight', '创意潜力权重', plan.creativeWeight ?? 0, { min: 0, max: 20, step: '1' })}
+            ${numberField('appealWeight', '对标互动权重', plan.appealWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('replenishmentWeight', '复购潜力加分', plan.replenishmentWeight ?? 10, { min: 0, max: 20, step: '1' })}
             ${numberField('audienceWeight', '受众匹配加分', plan.audienceWeight ?? 10, { min: 0, max: 20, step: '1' })}
-          </div><p class="muted-text">月销、佣金、店铺分分别最多 30、25、15 分。以下附加项每项 0–20 分。设为 0 时该项不影响排序。对标数据不足时显示待验证。</p></details>
+          </div><p class="muted-text">月销、佣金、店铺分分别最多 30、25、15 分。各附加项权重为 0–20。创意加分为潜力分乘以权重再除以 100，默认 0。对标互动单独计算，缺数据时不加分。</p></details>
 `;
 }
 
@@ -1698,7 +1757,7 @@ async function collectWechat(query, conditions, preview = false) {
     entry.status = '任务完成';
     const stats = batch.summary;
     entry.detail = `读取 ${batch.total} 件 · 入库 ${batch.observations.length} 件 · 缺 ID 或标题 ${batch.missing} 件` +
-      (preview ? ' · 仅刷新' : ` · 基础淘汰 ${stats.rejected} 件 · 缺数据 ${stats.incomplete} 件 · 制作条件淘汰 ${stats.productionExcluded} 件 · 推荐 ${stats.passed} 件 · 新入池 ${selected.added} 件`);
+      (preview ? ' · 仅刷新' : ` · 基础淘汰 ${stats.rejected} 件 · 缺数据 ${stats.incomplete} 件 · 制作条件淘汰 ${stats.productionExcluded} 件 · 创意筛掉 ${stats.creativeExcluded||0} 件 · 推荐 ${stats.passed} 件 · 新入池 ${selected.added} 件`);
     if (currentPage() === 'catalog') await refreshCatalog();
   } catch (error) {
     entry.status = '任务失败';
@@ -1811,7 +1870,7 @@ function renderCatalog() {
     const existing = findPoolProduct(state.products, card);
     return `<tr>
     <td><div class="table-product">${productPhoto({ buyinEvidence: card })}<div><button class="name-button"
-      data-action="catalog-history" data-id="${html(product)}">${html(card.title)}</button><small>${html(scope)}</small>${productLink(card)}</div></div></td>
+      data-action="catalog-history" data-id="${html(product)}">${html(card.title)}</button><small>${html(scope)}</small>${creativeBadge(card)}${productLink(card)}</div></div></td>
     <td>${platformBadge(card.platform || '抖音')}</td>
     <td>${card.platform === '视频号' ? html(card.showcaseStatus) : card.rank ?? '—'}${card.topic ? ` · ${html(card.topic)}${card.heat ? ' · 热度 ' + html(card.heat) : ''}` : ''}</td>
     <td>${money(card.price)}</td><td>${Number.isFinite(card.pageCommission) ? card.pageCommission + '%' : '待补'}</td>
@@ -1840,6 +1899,7 @@ function renderCatalog() {
       ${catalogError ? `<p class="panel-note" role="status">${html(catalogError)}</p>` : ''}
       ${capture ? `<p class="panel-note">最近成功采集 · ${html(runDate.format(new Date(capture.captured_at)))} · ${html(capture.coverage)}${capture.stale ? ' · 已过期' : ''} · 已观察 ${capture.searches.reduce((sum, item) => sum + item.count, 0)} 件</p>` : ''}
       ${catalogHistory ? `<details class="panel-note" open><summary>商品历史 · ${html(catalogHistory[0]?.card.title)}</summary>
+        ${catalogHistory[0]?renderBuyinStrategy(catalogHistory[0].card):''}
         <ul>${catalogHistory.map(item => `<li>${html(runDate.format(new Date(item.captured_at)))} · ${html(item.scope)} ·
         ${money(item.card.price)} · ${Number.isFinite(item.card.pageCommission) ? item.card.pageCommission + '%' : '佣金待补'} ·
         ${item.card.platform === '视频号' ? marketFacts(item.card) : item.card.rank ? '第 ' + item.card.rank + ' 名' : '无榜单名次'}</li>`).join('')}</ul></details>` : ''}
@@ -2025,42 +2085,56 @@ function renderBuyinResults() {
   const { candidates, summary, searches = [] } = result;
   const canSupplement = !isWechat() && result.observations.some(item => item.keyword && !item.imageUrl);
   const inPool = candidates.map(item => findPoolProduct(state.products, item)).map(product => product && !product.outOfPool);
-  const stats = [['采集',result.total ?? result.observations.length],['基础通过',summary.passed + (summary.productionExcluded || 0)],
-    ['制作通过',candidates.length],['当前在池',inPool.filter(Boolean).length]];
+  const stats = [['采集',result.total ?? result.observations.length],['基础通过',summary.passed+(summary.productionExcluded||0)+(summary.creativeExcluded||0)],
+    ['制作通过',candidates.length+(summary.creativeExcluded||0)],...(summary.creativeExcluded!=null?[['创意通过',candidates.length]]:[]),['当前在池',inPool.filter(Boolean).length]];
   return `<section class="panel pick-box">
     <div class="pick-line"><h2>③ 选品结果</h2><span class="muted-text">最近一次筛选 · ${html(result.scope || result.source)}</span>
       <a href="#products" class="name-button">查看选品池</a></div>
     <div class="pick-stats">${stats.map(([label,n]) => `<span>${label} <b>${n}</b> 件</span>`).join('')}</div>
     ${searches.filter(row => row.error).map(row => `<p>${html(row.keyword)} · ${html(row.error)}</p>`).join('')}
     <form data-form="selection-add">
-      <div class="pick-line"><small>默认优先按制作可行性分档，同档按综合分排序。点击商品查看评分和视频方案。</small>
+      <div class="pick-line"><small>默认优先按制作可行性分档，同档按综合分排序。点击商品查看创意潜力依据和素材要求。</small>
       <div class="form-actions">${canSupplement ? '<button type="button" class="button secondary small" data-action="buyin-images">补主图</button>' : ''}
       ${inPool.some(value => !value) ? '<button class="button primary small" type="submit">批量加入选品池</button>' : ''}</div></div>
       <p class="form-error" hidden></p>
       ${candidates.length ? `<div class="table-scroll"><table class="pick-table">
-        <thead><tr><th>排名</th><th>商品</th><th>到手价</th><th>月销</th><th>佣金率</th><th>预计佣金</th><th>综合分</th><th>操作</th></tr></thead>
+        <thead><tr><th>排名</th><th>商品</th><th>到手价</th><th>月销</th><th>佣金率</th><th>预计佣金</th><th>创意潜力</th><th>综合分</th><th>操作</th></tr></thead>
         <tbody>${candidates.map((item,i) => {
           const rate = item.pageCommission ?? item.leaderCommission;
           return `<tr><td>${inPool[i] ? '' : `<input type="checkbox" aria-label="选择第${i+1}名" name="selected" value="${i}">`} ${i+1}</td>
             <td><button type="button" class="name-button table-product" data-action="pick-detail" data-value="${i}">
             ${productPhoto({buyinEvidence:item})}<span>${html(item.title)}<small>${html(item.shop)}</small></span></button></td>
             <td>${money(item.price)}</td><td>${html(item.monthly)}</td><td>${rate == null ? '—' : rate+'%'}</td>
-            <td>${item.estimatedCommission == null ? '—' : money(item.estimatedCommission)}</td><td>${badge(item.score+' 分','blue')}</td>
+            <td>${item.estimatedCommission == null ? '—' : money(item.estimatedCommission)}</td>
+            <td><button type="button" class="name-button" data-action="pick-detail" data-value="${i}">${creativeBadge(item,false)}</button></td><td>${badge(item.score+' 分','blue')}</td>
             <td>${inPool[i] ? badge('已入池','green') : `<button type="button" class="button secondary small" data-action="picker-single" data-value="${i}">入池</button>`}</td></tr>`;
         }).join('')}</tbody></table></div>` : '<p>本轮没有通过全部筛选条件的商品。</p>'}
     </form></section>`;
 }
 
-function renderBuyinStrategy({ production, appeal, replenishment, audience }) {
-  const times = ['0–3 秒', '3–10 秒', '10–15 秒'];
+function creativeBadge(card,prefix=true){
+  const info=creativePotential(card);
+  return `<span class="potential-tag" data-level="${info.level}" title="${html(info.label)}">${prefix?'创意 ':''}${info.score} · ${html(info.label)}</span>`;
+}
+
+function renderBuyinStrategy(card,strategy={}){
+  const {production,appeal,replenishment,audience}=strategy||{};
+  const p=creativePotential(card);
+  const hints=[appeal,replenishment,audience].filter(Boolean);
   return `<div class="buyin-strategy">
-    <div class="buyin-query-list">${badge(production.label, production.status === 'ready' ? 'green' : 'amber')}
-      ${badge(appeal.label, 'muted')}${badge(replenishment.label, 'muted')}${badge(audience.label, 'muted')}</div>
-    <details><summary>15 秒 AI 视频方案 · ${html(production.pitch)}</summary>
-      <ol>${production.scenes.map((scene, index) => `<li>${times[index]} · ${html(scene)}</li>`).join('')}</ol>
-      ${production.materials.length ? `<p>需补素材 · ${html(production.materials.join('、'))}</p>` : ''}
-      <p>${html(production.risk)}</p>
-      <p class="muted-text">${html(appeal.detail)} ${html(replenishment.detail)} ${html(audience.detail)}</p>
+    <div class="buyin-query-list">${production?badge(production.status==='ready'?'有图可试排':production.label,production.status==='ready'?'green':'amber'):''}
+      ${hints.map(hint=>badge(hint.label,'muted')).join('')}</div>
+    <section class="potential-card">
+      <div class="brief-between"><strong>创意潜力　${p.score} / 100</strong>${badge(p.label,p.level==='high'?'green':'muted')}</div>
+      <div class="potential-points">${p.points.map(point=>`<div><b>${html(point.name)}　${point.score}/${point.max}</b>
+        <meter min="0" max="${point.max}" value="${point.score}" aria-label="${html(point.name)}"></meter><small>${html(point.reason)}</small></div>`).join('')}</div>
+      <p class="muted-text">基于商品标题和主图记录的拍摄建议。与互动、成交和投放回报分别评估。</p>
+    </section>
+    <details class="potential-story"><summary>拍摄素材要求</summary>
+      <p>素材提示 · ${html(p.proof)}</p>
+      ${production?.materials?.length?`<p>需补素材 · ${html(production.materials.join('、'))}</p>`:''}
+      ${production?.risk?`<p>${html(production.risk)}</p>`:''}
+      ${hints.length?`<p class="muted-text">${html(hints.map(hint=>hint.detail).join(' '))}</p>`:''}
     </details></div>`;
 }
 
@@ -2269,6 +2343,7 @@ function snapshotFor(id){
   return referenceSnapshot(ref?[{...ref,selected:true}]:[]);
 }
 function setMain(task,id){
+  if(id&&task.creativeId===id)task.creativeId='';
   task.mainId=id;
   for(const r of state.references) if(r.taskId===task.id) r.selected=r.id===id;
 }
@@ -2339,7 +2414,7 @@ function projectPanel(task){
     <p>${main ? '主对标 · '+html(main.title) : '尚未指定主对标'} </p>
     ${data?.error?'<p>制作记录暂时不可用</p>':''}
     ${!data?.featured&&data?.versions?.length?`<details><summary>制作历史 · ${data.versions.length} 个版本</summary>${data.versions.map(v=>`<p>${html(new Date(v.createdAt).toLocaleString('zh-CN'))} · ${html(v.kind==='libtv'?'LibTV':'本地预演')}　${v.status==='ready'?href(location.origin+'/api/video-production/'+task.id+'/versions/'+v.id+'/final.mp4','预览视频'):html(v.status)}</p>`).join('')}</details>`:''}
-    <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${routeButton(task,'briefs',data?.featured?'查看制作过程':data?.ready?'继续制作':'开始创作',!!(data?.ready||main))}</div>`;
+    <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${data?.featured?`<a class="button secondary small" href="/?task=${encodeURIComponent(task.id)}&stage=setup#briefs">查看制作过程</a>`:''}${routeButton(task,'briefs','AI 创意带货',true)}</div>`;
 }
 function profilePage(task){
   const p=productOf(task), saved=task.profile||{}, info=ideas(p,saved);
@@ -2357,19 +2432,23 @@ function profilePage(task){
 }
 function onlinePanel(task){
   const info=ideas(productOf(task),task.profile);
+  const purpose=searchPurposes.get(task.id)||'product';
+  const creative=purpose==='creative',queries=creativeQueries(productOf(task).name,info.focus);
   return `<form class="panel studio" data-form="online" data-id="${html(task.id)}">
     <h2>CreatorHub · 抖音视频</h2>
     <div class="studio-row"><span data-hub-info>正在连接…</span><button type="button" data-action="hub-refresh" class="button secondary small">刷新连接</button></div>
     <p>使用账号矩阵里的采集账号。多个关键词用逗号分隔，最多 5 组。只采集作品信息，不下载视频或评论。</p>
     <div class="studio-row">
+    ${discoverySelect('searchPurpose','搜索目标',[['product','同款对标 · 找商品动作'],['creative','创意参考 · 找完整广告']],purpose)}
     <label class="field">采集账号<select name="account"></select></label>
     ${discoverySelect('sort','排序',[['general','综合'],['most_liked','点赞最多'],['latest','最新发布']],'general')}
     ${discoverySelect('period','发布时间',[['all','不限'],['day','一天内'],['week','一周内'],['half_year','半年内']],'all')}
     ${discoverySelect('limit','每词条数',['5','10','20'],'10')}
     <label class="field">最低点赞<input type="number" min="0" max="2000000000" name="likes" value="0"></label></div>
-    <div class="studio-row">${info.queries.map((q,i)=>`<button type="button" class="button secondary small" data-action="query" data-value="${html(q)}">${['商品','同类','场景','痛点','形式'][i]} · ${html(q)}</button>`).join('')}</div>
-    <div class="studio-row"><label class="field"><input aria-label="抖音关键词" name="keyword" maxlength="404" required value="${html(task.lastSearch||info.label)}"></label><button class="button primary" name="start" disabled>用 CreatorHub 搜索</button>${routeButton(task,'profile','调整商品资料')}</div>
-    <div class="studio-row"><label class="field">历史采集任务<select name="job"></select></label><button class="button secondary" value="import" formnovalidate disabled>导入已有结果</button></div>
+    <div class="studio-row" data-query-set="creative" ${creative?'':'hidden'}>${queries.map(q=>`<button type="button" class="button secondary small" data-action="query" data-value="${html(q)}">${html(q)}</button>`).join('')}</div>
+    <div class="studio-row" data-query-set="product" ${creative?'hidden':''}>${info.queries.map((q,i)=>`<button type="button" class="button secondary small" data-action="query" data-value="${html(q)}">${['商品','同类','场景','痛点','形式'][i]} · ${html(q)}</button>`).join('')}</div>
+    <div class="studio-row"><label class="field"><input aria-label="抖音关键词" name="keyword" maxlength="404" required value="${html(creative?task.lastCreativeSearch||queries[0]:task.lastSearch||info.queries[0])}"></label><button class="button primary" name="start" disabled>用 CreatorHub 搜索</button>${routeButton(task,'profile','调整商品资料')}</div>
+    <div class="studio-row"><label class="field">历史采集任务<select name="job"></select></label><button class="button secondary" value="import" formnovalidate disabled>导入已有结果</button></div><small class="muted-text" data-import-purpose></small>
     <p role="status" data-online-status></p><p class="form-error" role="alert" hidden></p></form>`;
 }
 
@@ -2384,6 +2463,24 @@ async function connectHub(form){
     info.innerHTML=href(result.base,'打开 CreatorHub ↗')+(result.accounts.length?' · 已连接':' · 请在账号矩阵登录抖音主站后刷新');
     account.innerHTML=options(result.accounts.map(a=>[String(a.id),a.name]),account.value);
     job.innerHTML=options(result.jobs.map(j=>[String(j.id),'#'+j.id+' · '+j.keywords.join(' / ')+' · '+j.status+' · '+j.count+' 条']),job.value);
+    const purposeNote=form.querySelector('[data-import-purpose]');
+    const stored=()=>sessionStorage.getItem('search-purpose:'+form.dataset.id+':'+job.value);
+    const renderPurpose=()=>{
+      const creative=form.elements.searchPurpose.value==='creative';
+      purposeNote.textContent=job.value?'导入时标记为「'+(creative?'创意参考':'同款对标')+'」，可用上方搜索目标切换。':'';
+    };
+    const resume=()=>{
+      const value=stored();
+      if(value){
+        form.elements.searchPurpose.value=value;
+        form.elements.searchPurpose.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      renderPurpose();
+    };
+    job.onchange=resume;
+    form.elements.searchPurpose.onchange=renderPurpose;
+    if(!searchPurposes.has(form.dataset.id))resume();
+    else renderPurpose();
     start.disabled=!result.accounts.length;
     reuse.disabled=!result.jobs.length;
   }catch(error){info.textContent=error.message;}

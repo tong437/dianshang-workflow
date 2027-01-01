@@ -60,6 +60,7 @@ export async function collectLibTV({state,input,path,commit,productId,run=cli,in
       const prior=files.find(a=>a.parent===original.id&&JSON.stringify(a.region)===JSON.stringify(region));
       if(prior&&validPack(prior,state.assets))return {entries:[prior]};
       const pack=fresh('image','单包正面',{parent:original.id,region,productId});
+      if(original.category==='真人展示'&&w*h>=.35)throw invalid('请避开人物和广告，只框选完整单包。');
       if(original.category==='营销海报'&&w*h>=.65)throw invalid('请只框选单品，避开海报标题和促销内容。');
       await prepareImage({...original,crop:region},path(original),join(folder,pack.id+'.jpg'));
       if(original.profile){
@@ -67,7 +68,8 @@ export async function collectLibTV({state,input,path,commit,productId,run=cli,in
         catch{throw invalid('本地识别失败，裁图尚未保存，请稍后重试。');}
         const reason=cropIssue(pack.profile);
         if(reason)throw invalid(reason);
-        if(original.category==='营销海报')pack.screenedDetail=true;
+        if(['营销海报','真人展示'].includes(original.category))pack.screenedDetail=true;
+        if(original.category==='真人展示'&&!pack.profile.packageFace)throw invalid('未识别到完整独立包装，请重新框选。');
         if(!validPack(pack,state.assets))throw invalid('裁图和原图的颜色或规格不一致，请只保留同一款。');
       }
       await saveDerived({entries:[pack],folder,path,commit});

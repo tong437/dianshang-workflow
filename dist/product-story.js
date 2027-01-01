@@ -8,7 +8,7 @@ const formats=[
   [/挂抽|悬挂.*纸|挂式抽纸/,'tissue','居家取纸','只展示同一包挂抽，挂孔在上、抽口在下，不展示整箱数量和虚构赠品。','从常用位置伸手，比划取纸路径与障碍物的距离。'],
   [/手机壳/,'case','机型选择','保留原有镜头开孔和边框，禁止推断兼容机型。','沿可见开孔移动，回到完整轮廓。'],
   [/清洁剂|除垢剂/,'cleaner','使用前检查','只展示未开封的商品，不模拟清洁前后对比。','从锅底材质切到包装正面，提示核对适用范围。'],
-  [/零食|猫耳朵|饼干|坚果|果干/,'food','食品展示','只拍图中可见包装或食物，不虚构内馅、口感或配料。','整体与局部交替，回到食用场景。']
+  [/零食|猫耳朵|饼干|坚果|果干|西梅干/,'food','食品展示','只拍图中可见包装或食物，不虚构内馅、口感或配料。','整体与局部交替，回到食用场景。']
 ];
 const identify=name=>formats.find(([re])=>re.test(name));
 export function itemGuide(name,label,base){
@@ -39,4 +39,16 @@ export function productIssue(item,text='',verified=[],visual=false,realFootage=f
   if(item.kind==='tissue'&&/原生木浆|纯木浆|赠挂钩/.test(body))return '请核实纸品成分或赠品';
   if(claim.test(body.replace(/(?:往|向)上(?:轻轻)?一提/g,'')))return '请核实商品参数或功效，避免自行推断';
   return '';
+}
+
+// These claims would need an actual performance demonstration regardless of
+// the text prompt. AI segments can only show an imaginative setup.
+export function effectProof(kind,text){
+  if(/连续实拍|同一曝光|灯光实测|实测亮度|实拍对比|实拍推开|同机位记录/.test(text))return true;
+  if(kind==='torch')return /开灯|打开.{0,4}灯|点亮|光束|光柱|光斑|照亮|照墙|射程|亮度实测|照明实测|伸缩变焦|推拉.{0,5}灯头|(?:拉长|拉伸|推出|拔出).{0,4}灯头|灯头.{0,5}(?:拉伸|伸长|拉长|伸缩|伸出)/.test(text);
+  if(kind==='cleaner')return /擦去|去污效果|[擦去洗清]掉|恢复光洁|焕然一新|洁净如新|一擦|前后对比|变干净|黑垢消失|清洁效果/.test(text);
+  if(kind==='case')return /摔落|摔不坏|跌落|防摔测试|装入手机|套上手机/.test(text);
+  if(kind==='tissue')return /浸湿|拉扯|湿水|撕扯|吸水|遇水/.test(text);
+  if(kind==='oil')return /挤出|打开瓶盖|滴出|推开油|吸收|涂抹/.test(text);
+  return false;
 }

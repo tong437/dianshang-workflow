@@ -1,4 +1,4 @@
-import {productIssue} from './product-story.js';
+import {effectProof,productIssue} from './product-story.js';
 import {directRows,shootPlan,segmentNote,packNote} from './shoot-plan.js';
 import {photoUrl} from './casting.js';
 import {castDirection,castLine} from './casting.js';
@@ -76,7 +76,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
   const type=plan.casting?.mode==='product'?'A':styleOf(plan.videoStyle);
   const direction=plan.casting?.mode==='face'?
     [plan.casting.person?.look,'人物入镜时保持同一发型和服装，按各镜安排视线。'].filter(Boolean).join(' '):castDirection(plan.casting);
-  const scene=(type==='A'?'竖屏 9:16，柔和自然光，固定商品方向。保留原图包装。':plan.casting&&plan.continuity?.trim()?'竖屏 9:16，生活实拍感，同一套道具。':setting(plan))+direction;
+  const scene=(plan.creative?'竖屏 9:16，商品广告。允许道具与布景有超现实运动，商品按实物还原。':type==='A'?'竖屏 9:16，柔和自然光，固定商品方向。保留原图包装。':plan.casting&&plan.continuity?.trim()?'竖屏 9:16，生活实拍感，同一套道具。':setting(plan))+direction;
   const rows=videoTimeline(variant,plan).map(({key,label,start,duration},i)=>{
     const shot=plan.shots[key];
     const role=type==='A'&&!shot.fact&&intent(shot)==='使用场景'?'商品全貌':intent(shot);
@@ -116,11 +116,21 @@ export function buildBoard(concept,assets,structure,variant='A'){
   if(plan.casting)directRows(rows,plan);
   const edit=editPlan(type,rows,beats);
   const issueList=[];
+  if(plan.creative){
+    if(rows[0].end!==2||rows[1]?.key!=='middle'||rows[1].end!==6||rows.at(-1)?.key!=='close')
+      issueList.push('创意开场应在第 2 秒转折、第 6 秒揭晓，并保留片尾回扣。');
+    if(effectProof(item.kind,plan.continuity))issueList.push('场景设定不能用模拟画面证明本款效果，请在实拍镜头中展示。');
+    if(rows.at(-1)?.end!==plan.creative.target)issueList.push('正文时长合计需保持全片 '+plan.creative.target+' 秒，请调整镜头时长。');
+    for(const row of rows){
+      if(row.source==='video'&&(row.asset.project||!['owned','licensed'].includes(row.asset.rights)))
+        issueList.push(row.label+' · 请使用自有或授权的本款实拍。');
+    }
+  }
   const base=assets.find(a=>a.id===item?.anchor&&!a.conflict);
   if(plan.item){
     if(item.anchor&&!base)issueList.push('基准图已失效，请重新选图编排');
     for(const r of rows){
-      const issue=productIssue(item,r.line,plan.verified)||productIssue(item,r.action+'。'+(r.acting||''),plan.verified,true,r.source==='video');
+      const issue=productIssue(item,r.line,plan.verified)||productIssue(item,r.action+'。'+(r.acting||''),plan.verified,true,r.source==='video'||!!(plan.creative&&r.source==='proof'));
       if(issue)issueList.push(r.label+' · '+issue);
       const performance=r.action+'。'+(r.acting||'');
       if(r.source==='ai'&&(r.direct?/闭口|闭合|不说话|不开口|遮住嘴/.test(performance):
@@ -132,12 +142,12 @@ export function buildBoard(concept,assets,structure,variant='A'){
     const sceneIssue=productIssue(item,plan.continuity,plan.verified,true);
     if(sceneIssue)issueList.push(sceneIssue);
   }
-  const shoot=plan.casting?shootPlan({rows,casting:plan.casting,product:plan.productLabel,edit,item},assets,plan.continuity||''):null;
+  const shoot=plan.casting?shootPlan({rows,casting:plan.casting,product:plan.productLabel,edit,item,creative:plan.creative},assets,plan.continuity||''):null;
   if(shoot){
     edit.groups=shoot.groups;
     edit.summary=shoot.summary;
     for(const r of rows){
-      if(r.source==='ai')r.prompt=scene+shoot.lock+' '+r.acting+' '+r.action+(r.direct?'。同步普通话原句「'+r.line+'」，口型和停顿同步。':'。人物不说话，画外音后配。')+'全屏实景，不添加排版或字幕。';
+      if(r.source==='ai')r.prompt=scene+shoot.lock+' '+r.acting+' '+r.action+(r.direct?'。同步普通话原句「'+r.line+'」，口型和停顿同步。':'。人物不说话，画外音后配。')+(plan.creative?'全屏，不添加排版或字幕。':'全屏实景，不添加排版或字幕。');
     }
   }
   const rhythm=(edit.median?'主对标 '+beats.length+' 个片段，中位时长 '+edit.median+' 秒。':'')+edit.summary;
@@ -146,7 +156,7 @@ export function buildBoard(concept,assets,structure,variant='A'){
     if(!shoot&&type==='A')row.prompt=scene+'按以下剪辑点展示商品，仅使用有原图依据的角度。'+row.action+'。';
     row.prompt+='\n成片时间轴\n'+cutText(row);
   }
-  return {shoot,casting:plan.casting,item,issues:[...new Set(issueList)],arc:plan.arc,promise:plan.promise,title:concept.title,product:plan.productLabel,scene,variant,rows,rhythm,edit,guidance,type,total:rows.at(-1)?.end||0,
+  return {shoot,creative:plan.creative,casting:plan.casting,item,issues:[...new Set(issueList)],arc:plan.arc,promise:plan.promise,title:concept.title,product:plan.productLabel,scene,variant,rows,rhythm,edit,guidance,type,total:rows.at(-1)?.end||0,
     provider:concept.provider==='deepseek'?'DeepSeek 脚本与本地编排':'本地编排',
     preview:rows.some(r=>r.asset?.rights==='preview')};
 }

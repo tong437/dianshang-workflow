@@ -15,7 +15,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     '<option value="longanhuan">龙安欢 · 可选情绪</option><option value="longanhuan_v3">龙安欢 V3 · 随文表达</option></select></label>'+
     '<label class="field">语速 <output data-v-speed></output><input type="range" min="80" max="130" step="1" value="100" data-v-rate></label>'+
     '<button type="button" class="button secondary small" data-v-save></button></div>'+
-    '<div class="voice-controls"><button type="button" class="button secondary small" data-v-seeds>读取小悠配音台成品</button>'+
+    '<div class="voice-controls"><button type="button" class="button primary small" data-v-seed>LibTV · 生成小悠旁白</button><button type="button" class="button secondary small" data-v-seeds>读取小悠配音台成品</button>'+
     '<label class="field" data-v-picker hidden>本机配音<select data-v-take></select></label>'+
     '<button type="button" class="button secondary small" data-v-import hidden>导入试听</button></div>'+
     '<small>仅读取本机已完成的录音，不消耗积分。与分镜同稿时按停顿对齐镜头，无法对齐时保留原声整轨。</small>'+
@@ -62,7 +62,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     detail.append(apply);
     g.append(detail);
   }
-  const original=()=>board.rows.map(r=>/[，。！？；、,.!?]$/.test(r.line)?r.line:r.line+'。').join('');
+  const original=()=>board.rows.filter(r=>r.line).map(r=>/[，。！？；、,.!?]$/.test(r.line)?r.line:r.line+'。').join('');
   const settings=()=>({voice:voice.value,rate:Number(rate.value)/100,paragraphs:lines(script.value).map((text,i)=>({text,mood:q('moods').children[i]?.querySelector('select').value||'auto'}))});
   const draft=()=>({signature,settings:settings(),text:script.value,track,confirmed});
   function controls(){
@@ -72,6 +72,7 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     q('info').textContent=cloud?(state.cloudVoice?'生成会将口播文字发送至百炼，预计 ¥'+cost.toFixed(3)+' / 次。':'未配置北京地域 DASHSCOPE_API_KEY 和 DASHSCOPE_WORKSPACE_ID。可先用本机试听。'):'本机合成 · 免费 · 字幕按字数估算。';
     q('status').textContent=(confirmed?'已确认 · ':track?'已试听 · ':'')+board.total+' 秒 · '+parts.length+' 段';
     q('generate').disabled=busy||blocked||!parts.length||parts.length>8||cloud&&!state.cloudVoice;
+    q('seed').disabled=busy||blocked||!parts.length;
     q('seeds').disabled=q('take').disabled=busy||blocked;
     q('import').disabled=busy||blocked||!q('take').value;
     q('direct').disabled=busy||blocked||!state.deepseekConfigured;
@@ -144,11 +145,25 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
   async function request(action){
     const rev=revision;
     busy=true;controls();note(action==='voice'?'正在合成连续配音…':'正在编排口播…');
-    const importing=action==='seed-import';
+    const importing=action==='seed-import'||action==='seed-start';
     if(importing||action==='seed-list')note('正在读取本机配音…');
     try{
       const payload={action,seedId:importing?q('take').value:undefined,concept,previewToken:token,variant:board.variant,edit:readEdit(),settings:settings()};
-      const res=await fetch(uri+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const post=()=>fetch(uri+'/libtv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(action==='seed-start'){
+        payload.approved=true;
+        for(let i=0;i<120;i++){
+          if(i)await new Promise(resolve=>setTimeout(resolve,3500));
+          if(rev!==revision||!root.isConnected)return;
+          const r=await post(),job=await r.json();
+          if(!r.ok||!['running','ready'].includes(job.state))throw Error(job.error||'配音处理未完成，可在小悠配音台检查。');
+          payload.seedId=job.id;delete payload.approved;
+          if(job.state==='ready'){payload.action='seed-import';break;}
+          payload.action='seed-poll';note(job.phase||'正在等待 LibTV 配音…');
+        }
+        if(payload.action!=='seed-import')throw Error('仍在处理，请稍后读取成品，不要重复生成。');
+      }
+      const res=await post();
       const data=await res.json();
       if(rev!==revision)return;
       if(!res.ok)throw Error(data.error||'配音处理失败');
@@ -176,6 +191,9 @@ export function mountVoice(root,{taskId,token,concept,guide,readEdit},state,chan
     }catch(e){if(rev===revision)note(e.message);}
     finally{busy=false;controls();}
   }
+  q('seed').onclick=()=>{
+    if(confirm('向 LibTV 发送当前口播稿，用 Seed Audio 1.5 生成小悠旁白？使用已配置的小悠参考音色（如有），可能消耗积分。'))void request('seed-start');
+  };
   q('seeds').onclick=()=>request('seed-list');
   q('import').onclick=()=>request('seed-import');
   q('generate').onclick=()=>request('voice');

@@ -1,20 +1,84 @@
 export function ideas(product, profile={}) {
-  const name = product.name.replace(/[【】（）]/g,' ').trim();
+  const title=String(product.name||'');
+  const raw=title.replace(/[【\[][^】\]]*(?:建议拍|拍一|买.{1,3}送|发[一二三四五六七八九十\d]|到手|优惠|活动|正品|清仓|立减|限时|元|\d+(?:包|件|小时|斤|盒|抽|张))[^】\]]*[】\]]/gu,'');
+  const name=(raw||title).replace(/[【】（）]/g,' ').trim();
   const format=productFormat(name);
-  const item = name.match(/悬挂抽纸|西梅干|抽纸|收纳盒|收纳袋|露营灯|随行杯|修剪器|收纳架|马甲|面膜|洗衣液|纸巾|咖啡|坚果/)?.[0];
-  const label = profile.label || format?.label || (item ? name.slice(0,name.indexOf(item)+item.length) : name.split(/[\s\d]/)[0]).slice(0,16) || name.slice(0,12);
+  const item=name.match(/悬挂抽纸|悬挂式抽纸|垃圾袋|抽绳袋|西梅干|抽纸|卷纸|卫生纸|湿巾|清洁剂|油污净|干洗剂|洗衣凝珠|收纳盒|收纳袋|露营灯|手电灯|随行杯|修剪器|收纳架|马甲|面膜|洗衣液|纸巾|咖啡|坚果|腰果|卫生巾|香水|精华液|眼线胶笔|眼线笔|睫毛膏|睫毛书|染眉膏|眉笔|粉扑|定妆喷雾|唇膏|口红|面霜|牙膏|牙刷|洗发水|护发素|护手霜|精油|干脆面|手抓饼|巧克力|饼干|面包|麻薯|年糕|零食|煎饼|奶酪|汤圆|蛋挞|花生|毛线帽|围巾|卫衣|帽子|渔夫帽|羊毛衫|打底衫|保暖内衣|内衣|T恤|休闲裤|阔腿裤|外套|夹克|充电宝|耳机|音箱|键盘|电风扇|风扇|手机支架|太阳能灯|应急照明灯|头灯|灯串|补光灯|耳罩|加湿器|红包袋|贴纸|手机保护套|保护壳|双眼皮贴|高光棒|腮红|染发膏|足贴|双面绒|净齿牙膏|湿厕纸|暖宝宝|百合粉|祛痘膏|甲醛自测仪|酸辣粉|调味料|自测仪|对联|洗碗巾|除尘手套|辣椒酱|泡脚液|枸杞|自热贴/i)?.[0];
+  const prefix=item?name.slice(0,name.indexOf(item)):'';
+  const noisy=/[\d一二三四五六七八九十百千]+(?:层|件|包|提|卷|斤|套|片|抽|张|ml|克|元|小时)|促销|赠送|买.*送|拍.*发|祛痘|保健|健脾|提亮|养胃|抗老|美白|去污|防漏|防水|除菌|抗菌|保湿|美白|不掉色|不易破|免单|领券|包邮|最低/i;
+  const short=item&&(prefix.length+item.length>16||noisy.test(prefix)?item:prefix+item);
+  const fallback=(name.split(/[\s\d]/)[0]||name).slice(0,16);
+  const label=profile.label||format?.label||short||(!noisy.test(fallback)&&fallback)||'商品';
   const type = profile.type || format?.type || item || label;
   const scene = profile.scene || format?.scene || (/纸巾|抽纸/.test(type)?'洗手台收纳':/西梅干|坚果|咖啡/.test(type)?'办公室零食':'日常使用');
-  return {label,type,scene,queries:[label,type+' 好物分享',type+' '+scene,type+' '+(profile.question || format?.question || '怎么选'),type+' 开箱测评'].map(x=>x.slice(0,60))};
+  const focus=/针织帽/.test(label+type)?'针织帽':type;
+  const specific=/双面|两面戴/.test(name)&&focus==='针织帽'?'双面针织帽':focus;
+  return {label,type,scene,focus,specific,queries:[specific!==focus?label.replace(/针织帽(?:和手套)?/,specific):label,
+    specific+' 好物分享',focus+' '+scene,specific+' '+(profile.question || (specific!==focus?'两面试戴':format?.question) || '怎么选'),focus+' 开箱测评'].map(x=>x.slice(0,60))};
 }
 
-export function rank(work, info, now=Date.now()){
-  const title=work.title.toLowerCase();
-  const terms=[...new Set([info.type, ...info.label.match(/.{2}/gu)||[]])].filter(t=>title.includes(t.toLowerCase()));
-  const recent=work.publishedAt && now/1000-work.publishedAt<=90*86400;
-  const heat=Math.log10(1+(work.counts?.likes||0)+3*(work.counts?.comments||0));
-  return {score:Math.min(4,terms.length)*3+(recent?4:0)+Math.min(5,heat),
-    reason:[terms.length?'标题命中 '+terms.join('、'):'标题相关性待核对',recent?'近 90 天发布':'',heat?'有互动记录':''].filter(Boolean).join(' · ')};
+const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+const motifs=[
+  ['布景变化',/开箱换景|开箱变景|一键开箱|unbox.*room/],['分层',/分层|爆炸图|飞溅|splash|exploded/],
+  ['镜像',/镜中|镜像|镜子|倒影/],['尺度',/巨物|微缩|微型|错视|错觉|巨大/],['倒放',/倒放|逆转|倒流/],
+  ['物体角色化',/定格|逐帧|拟人/],['时间暂停',/悬浮|子弹时间|静止|漂浮|离手|环绕|floating|orbit/],['转场',/变装|转场|遮挡|摇一摇|变身|变出/],
+  ['剧情',/反转|喜剧|剧情|误会|悬念|短剧|搞笑|脑洞/],['微距',/微距|特写|超近景|微观/],['节拍',/解压|asmr|音效/],
+  ['投影',/光影|影子|投影/],['摄影',/扫光|控光|布光|光绘|延时摄影|慢动作|一镜到底|首尾帧|裸眼3d|破框|匹配剪辑/],
+  ['特效',/原料.{0,6}成品|卡点|动效|特效|错位|穿越|越界|摇盒|定机位|超现实|拆解开头/]
+];
+const adHints=/ai(product)?(ad|commercial|video)|创意广告|产品广告|创意带货|品牌短片|产品短片|ai广告|aigc广告|爆款开头|广告片|概念广告|广告大片|ai带货|tvc|产品拍摄|创意短片|摄影教学/;
+
+export function rank(work,info,now=Date.now(),purpose='product'){
+  const title=normalize(work.title),label=normalize(info.label),type=normalize(info.focus||info.type);
+  const terms=[];
+  let relevance=0,mechanism='';
+  if(purpose==='creative'){
+    for(const [label,motif] of motifs){
+      const word=title.match(motif)?.[0];
+      if(word){terms.push(word);mechanism||=label;}
+    }
+    const broad=title.match(adHints)?.[0];
+    const same=type.length>=2&&(title.includes(type)||type==='针织帽'&&/帽子|毛线帽|冷帽/.test(title));
+    // A named technique matters more than a generic advertising hashtag.
+    relevance=Math.min(3,terms.length)*6+(broad?3:0)+(same?(terms.length?3:1):0);
+    if(broad)terms.push(broad);
+    if(same)terms.push('同品类');
+  }else{
+    // Never split a model number into fragments. A type hit outranks popularity.
+    const category=type.length>=2&&title.includes(type);
+    const exact=label.length>1&&title.includes(label);
+    const model=label.match(/[a-z]*\d{3,}[a-z\d-]*/)?.[0];
+    const matchesModel=model&&new RegExp('(?:^|[^a-z0-9])'+model+'(?![a-z0-9])').test(title);
+    const special=normalize(info.specific);
+    if(exact){terms.push(info.label);relevance=14;}
+    else if(category){terms.push(info.focus||info.type);relevance=8;}
+    else if(type==='针织帽'&&/毛线帽|针织冷帽|帽子/.test(title)){terms.push('帽类');relevance=5;}
+    else if(type==='手电筒'&&/手电|电筒/.test(title)){terms.push('手电');relevance=5;}
+    if(!exact&&matchesModel){terms.push(model);relevance+=category?4:1;}
+    if(special&&special!==type&&title.includes(special)){terms.push(info.specific);relevance+=4;}
+  }
+  const age=now/1000-work.publishedAt;
+  const recent=work.publishedAt&&age>=0&&age<=90*86400;
+  const heat=Math.log10(1+Math.max(0,Number(work.counts?.likes)||0)+3*Math.max(0,Number(work.counts?.comments)||0));
+  return {...(mechanism?{mechanism}:{}),score:relevance+(recent?0.75:0)+Math.min(3,heat/2),
+    reason:[terms.length?(purpose==='creative'?'创意线索 ':'标题命中 ')+terms.join('、'):'标题相关性待核对',recent?'近 90 天发布':'',heat?'有互动记录':''].filter(Boolean).join(' · ')};
+}
+
+// Only diversify recommended creative results. Users can still explicitly
+// order every candidate by engagement and inspect every original record.
+export function recommendWorks(items,info,purpose,now=Date.now()){
+  const scored=items.map(work=>({work,...rank(work,info,now,purpose)})).sort((a,b)=>b.score-a.score);
+  if(purpose==='creative'){
+    const seen=new Map();
+    for(const row of scored){
+      if(!row.mechanism)continue;
+      const repeats=seen.get(row.mechanism)||0;
+      row.score-=Math.min(3,repeats)*1.5;
+      seen.set(row.mechanism,repeats+1);
+    }
+    scored.sort((a,b)=>b.score-a.score);
+  }
+  return scored.map(r=>r.work);
 }
 
 export function mainWork(task, references, history){

@@ -82,9 +82,11 @@ export function mergeCandidates(existing, incoming, limit = maxCandidates) {
     if (index !== -1) {
       const old = out[index];
       const url = old.url.includes('xsec_token=') && !item.url.includes('xsec_token=') ? old.url : item.url;
-      out[index] = { ...old, ...item, url, publishedAt: item.publishedAt ?? old.publishedAt,
+      const purposes=old.searchPurposes||item.searchPurposes?
+        {searchPurposes:[...new Set([...(old.searchPurposes||['product']),...(item.searchPurposes||['product'])])]}:{};
+      out[index] = { ...old, ...item, ...purposes, url, publishedAt: item.publishedAt ?? old.publishedAt,
         contentType: item.contentType ?? old.contentType, counts: { ...old.counts, ...item.counts },
-        keywords: [...new Set([...(old.keywords || []), ...item.keywords])].slice(0, 12) };
+        keywords: [...new Set([...(old.keywords || []), ...(item.keywords||[])])].slice(0, 12) };
       merged++;
     } else if (out.length >= limit) overflow++;
     else { out.push(item); added++; }

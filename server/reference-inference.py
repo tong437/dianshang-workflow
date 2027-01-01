@@ -173,7 +173,7 @@ def vision(prompts=PROMPTS, cached=None):
                 pose = ""
             results.append(dict(visual=label, pose=pose, luma=int(np.median(image.convert("L")))))
             continue
-        if sys.argv[1] == "--crop-profiles" and list(prompts)[first] == "单品包装":
+        if sys.argv[1] == "--crop-profiles" and list(prompts)[first] in ("单品包装", "袋装零食"):
             # Reserve this exception for high-confidence, close-framed
             # packaging. The OCR and same-SKU checks run independently.
             single = scores[first] >= .24 and scores[first] - scores[second] >= .015
@@ -213,6 +213,7 @@ if sys.argv[1] in ("--profiles", "--crop-profiles", "--detail-profiles"):
             "真人展示": "a close-up crop of a person, face, body or human skin",
         })
     if sys.argv[1] == "--crop-profiles":
+        SHOT_TYPES["袋装零食"] = "a single sealed retail bag of snacks, printed label at the top and food visible through clear plastic, close up product photo"
         SHOT_TYPES["单品包装"] = "front view of one sealed retail package with a printed brand and product label filling the frame"
     folder = Path(".")
     print(json.dumps(vision(SHOT_TYPES), ensure_ascii=False))

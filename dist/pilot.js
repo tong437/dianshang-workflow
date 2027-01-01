@@ -49,7 +49,8 @@ export function parseReferenceCounts(data) {
 }
 
 export function isSameProductVideoSample(reference, task) {
-  return reference.taskId === task.id && reference.platform === '抖音' && reference.relation === 'same' &&
+  return reference.taskId === task.id && (!task.creativeId || reference.id !== task.creativeId) &&
+    reference.platform === '抖音' && reference.relation === 'same' &&
     reference.contentType !== 'image' && Boolean(reference.metricsSource?.trim()) &&
     Number.isSafeInteger(reference.counts?.views) && reference.counts.views > 0 &&
     ['likes', 'comments', 'collects', 'shares'].some(key => Number.isSafeInteger(reference.counts[key]));

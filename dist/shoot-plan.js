@@ -1,4 +1,4 @@
-import {productIssue} from './product-story.js';
+import {effectProof,productIssue} from './product-story.js';
 import {visible} from './casting.js';
 import {canReference,chooseBase,compatible} from './material-choice.js';
 
@@ -16,6 +16,7 @@ function placement(label,mode){
 
 function origin(r,shot,mode,first,showcase){
   if(r.asset?.kind==='video')return 'video';
+  if(shot.needsFootage||shot.creativePhase&&effectProof(r.productKind,r.action+r.line+(shot.acting||'')))return 'proof';
   if(needsProof.test(r.action+r.line))return 'proof';
   if(shot.fact)return 'card';
   if(shot.sourceMode==='still')return 'still';
@@ -88,6 +89,10 @@ export function directRows(rows,plan){
   const {mode}=plan.casting;
   rows.forEach((r,i)=>{
     const shot=plan.shots[r.key],first=i===0,last=i===rows.length-1;
+    if(shot.creativePhase){
+      r.creativePhase=shot.creativePhase;
+      r.productKind=plan.item.kind;
+    }
     r.source=origin(r,shot,mode,first,plan.item&&mode==='product'&&i<2);
     r.manualPicture=!!shot.manualPicture;
     r.manualDirection=!!shot.manualDirection;
@@ -106,11 +111,11 @@ export function directRows(rows,plan){
     r.voice=r.direct?'对镜口播':'画外音';
     if(r.direct){
       r.camera='固定';r.framing='中景';
-      if(!shot.manualDirection&&!shot.follow)r.action=plan.item?.kind==='hat'?'正面半身，保持佩戴，理好帽沿后看向镜头开口':'正面保持半身构图，商品停稳后再开口';
+      if(!r.creativePhase&&!shot.manualDirection&&!shot.follow)r.action=plan.item?.kind==='hat'?'正面半身，保持佩戴，理好帽沿后看向镜头开口':'正面保持半身构图，商品停稳后再开口';
       if(r.duration>15)r.issues.push('口播超过单段上限，请缩句或改旁白');
     }
     r.acting=shot.acting?.trim()&&r.source==='ai'?shot.acting.trim():acting(mode,plan.productLabel,r,first,last);
-    if(plan.casting.automatic&&mode==='face'&&r.source==='ai'&&!r.direct&&!shot.manualDirection&&!shot.follow){
+    if(!r.creativePhase&&plan.casting.automatic&&mode==='face'&&r.source==='ai'&&!r.direct&&!shot.manualDirection&&!shot.follow){
       if(first){
         r.action=plan.item&& !/开口|讲话|直视|口播/.test(r.action)?'人物不开口，'+r.action:'人物自然看向镜头，再低头看商品，不开口';
         r.framing='中景';r.camera='固定';
@@ -121,7 +126,7 @@ export function directRows(rows,plan){
         if(!shot.acting?.trim())r.acting=acting(mode,plan.productLabel,r,first,last);
       }
     }
-    if(['hands','pov'].includes(mode)&&r.source==='ai'&&/人物|露脸|对镜|面向镜头|外套入镜|正脸|脸侧|半身/.test(r.action)){
+    if(!r.creativePhase&&['hands','pov'].includes(mode)&&r.source==='ai'&&/人物|露脸|对镜|面向镜头|外套入镜|正脸|脸侧|半身/.test(r.action)){
       r.action='手把商品移入取用位置，正面朝镜头。';
       r.framing='近景';
     }
@@ -129,7 +134,7 @@ export function directRows(rows,plan){
     if(r.source==='proof')r.issues.push('此镜不生成模拟效果，请绑定同款实拍');
     if(r.source==='still'&&!r.asset)r.issues.push('待补可用商品原图');
     if(r.source==='still'&&r.asset?.rights==='preview')r.issues.push('仅可审片，商用前需授权');
-    if(r.source==='still'||r.source==='card')r.action=shot.manualDirection?r.action:
+    if(r.source==='still'||r.source==='card')r.action=shot.manualDirection||r.creativePhase?r.action:
       first?'从完整正面轻推，商品居中':last?'拉回完整商品，停稳收尾':r.framing==='特写'||shot.layout==='detail'?'缓推至原图可见局部':'保持商品完整，沿轮廓横移';
     if(r.source==='still'&&r.asset&&(r.asset.category==='营销海报'||r.asset.profile&&!r.asset.profile.usable))r.issues.push('此图仅供理解卖点，请更换画面');
     if(r.source==='proof'||r.source==='video')r.prompt=r.acting+' '+r.action;
@@ -152,6 +157,7 @@ function partition(units){
     const last=units[i-1];
     for(let j=i-1;j>=0;j--){
       const length=round(last.end-units[j].from);
+      if((units[j].row.creativePhase==='opening')!==(last.row.creativePhase==='opening'))break;
       if(units[j].row.source!==last.row.source||units[j].row.side!==last.row.side||last.row.source==='ai'&&length>15)break;
       if(i-j>1&&(last.row.source!=='ai'||last.row.strategy?.isolated||units[j].row.strategy?.isolated))break;
       const cost=best[j].cost+Math.max(4,Math.ceil(length))*100+10+(last.row.source==='ai'?Math.abs(10-length)*.12:0)+
@@ -182,7 +188,7 @@ function guideFrames(item,rows){
 }
 
 export function shootPlan(board,assets,notes=''){
-  const {rows,casting,edit,item}=board;
+  const {rows,casting,edit,item,creative}=board;
   const candidates=assets.filter(a=>a.kind==='image'&&!a.conflict&&!a.alternate&&canReference(a)&&
     ['owned','licensed','preview'].includes(a.rights));
   const bound=rows.map(r=>r.asset).filter(a=>a?.kind==='image');
@@ -226,7 +232,17 @@ export function shootPlan(board,assets,notes=''){
     const manual=list.filter(r=>r.manualPicture).map(r=>r.asset);
     const inputs=side?[reference]:[reference,...manual,...details,...list.map(r=>r.asset)];
     const images=ai?[...new Set(inputs.filter(a=>a&&candidates.includes(a)&&compatible(base,a)).map(a=>a.id))].slice(0,2):['still','card'].includes(source)&&list[0].asset?[list[0].asset.id]:[];
+    const opening=list.some(r=>r.creativePhase==='opening'),callback=list.some(r=>r.creativePhase==='callback');
     const visualNotes=[];
+    if(creative&&ai){
+      if(creative.narrative){
+        visualNotes.push(opening?'首帧进入冲突，按分镜顺序揭晓商品。'+creative.boundary:
+          '承接故事动作，商品保持真实比例，不用特效证明性能。');
+      }else if(opening)visualNotes.push('创意开场 · '+creative.name+'。'+creative.mechanism+' '+creative.boundary+'首帧直接进入事件，第 6 秒前清楚揭晓本品。');
+      else visualNotes.push('回到真实比例与日常情境。只演示可见动作，不以特效证明性能。');
+      if(opening&&creative.inspiration?.pace)visualNotes.push('开场节奏 · '+creative.inspiration.pace+'。');
+      if(callback)visualNotes.push(creative.narrative?'结尾保留对开场事件的反应，最后一拍落在商品上。':'收尾回扣「'+creative.name+'」，复用开头的道具和构图。');
+    }
     for(const r of list){
       if(!r.strategy)continue;
       const {note,images:matches}=r.strategy;
@@ -244,8 +260,10 @@ export function shootPlan(board,assets,notes=''){
     const refs=[...new Set(list.map(r=>r.reference).filter(s=>s&&!s.includes('独立编排')))];
     if(seconds>length)parts.push(length+'–'+seconds+' 秒　保持最后姿势，余量剪掉。');
     const previous=rows.find(r=>r.end===from);
-    const reset=!!side&&!!previous&&previous.side!==side;
-    const continuity=reset?'直接切到'+(item.supplement?'已戴好的另一面':'本段参考图的一面')+'，保持人物、机位和光线，不演示变色过程。':from&&ai?(previous?.source==='ai'?
+    const cutToBody=!!creative&&!opening&&previous?.creativePhase==='opening';
+    const changeSide=!!side&&!!previous&&previous.side!==side;
+    const reset=!!(changeSide||cutToBody);
+    const continuity=cutToBody&&!changeSide?(creative.narrative?'承接刚才的场景与冲突，按分镜继续演，保留同款外观。':'从创意画面切到真实场景，恢复正常尺度，保留同款外观。'):reset?'直接切到'+(item.supplement?'已戴好的另一面':'本段参考图的一面')+'，保持人物、机位和光线，不演示变色过程。':from&&ai?(previous?.source==='ai'?
       '上段已完成「'+previous.action+'」。从动作结束状态接拍，不重复起手。':
       previous?'切回原场景，恢复同一商品朝向。':'接续未完动作，不重新起手。'):'';
     if(direct&&!portraits.length)problems.push('对镜口播缺人物参考图');
@@ -254,7 +272,7 @@ export function shootPlan(board,assets,notes=''){
     return {from,end,seconds,length,finish,trim:round(Math.max(0,seconds-length)),ai,source,direct,side,reset,
       visualNotes:[...new Set(visualNotes)],cropFrames,
       ...(guides.length?{guide:guides[0],guides}:{}),
-      label:labels[source],index,parts,lines,images,portraits,refs,continuity,problems:[...new Set(problems)]};
+      label:creative&&ai?(opening?'创意开场':callback?'商品与回扣':'商品展示'):labels[source],index,parts,lines,images,portraits,refs,continuity,problems:[...new Set(problems)]};
   });
   const groups=segments.filter(g=>g.ai);
   const billable=groups.reduce((n,g)=>n+g.seconds,0);

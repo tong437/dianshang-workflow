@@ -106,6 +106,19 @@ function describe(b,signal,kind,vision){
     excerpt:text.replace(/https?:\S+|\d{7,}/g,'').slice(0,96),signal:{...signal,evidence}};
 }
 
+// Return only actions from the same reviewed vocabulary used by follow mode.
+// Evidence, free text and sample frames stay with the original local analysis.
+export function referenceActions(structure,signals,kind){
+  return signals.flatMap(signal=>{
+    const beat=structure.beats[signal.i];
+    if(!beat||beat.reviewed==='跳过此段'||signal.caution?.includes('报价'))return [];
+    const row=describe(beat,signal,kind);
+    if(!row.topic||row.weight<=0)return [];
+    const {i,start,end,pace,role,intent,framing}=signal;
+    return [{i,start,end,pace,role,intent,framing,action:row.topic,basis:row.signal.evidence.basis,weight:row.weight}];
+  }).sort((a,b)=>b.weight-a.weight||a.i-b.i);
+}
+
 // Score overlapping continuous windows, including the last possible start.
 // Count repeated arguments only once and reward complete action sequences.
 function select(rows,target,preferred){
