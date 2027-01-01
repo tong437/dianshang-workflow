@@ -1,0 +1,15 @@
+.catalogue{max-width:1040px;margin:auto;padding:28px 26px 72px;color:#152541;line-height:1.6;font-size:14px}
+.catalogue a:not(.button){color:#2146c2;text-decoration:none;font-weight:550}
+.catalogue a:hover{text-decoration:underline}
+.catalogue :is(nav,header){display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+.catalogue nav{border-bottom:1px solid #dce2ed;padding-bottom:17px}
+.catalogue header{margin:26px 0}
+.catalogue h1{font-size:28px;letter-spacing:.02em}
+.catalogue p{color:#53617a}
+.catalogue label{display:grid;gap:4px;color:#54617a;font-size:13px;width:min(100%,340px)}
+.catalogue select{background:white;border:1px solid #cdd6e5;padding:10px;border-radius:9px;color:#172744;font-size:14px;min-width:0}
+#inspiration{margin-top:32px;border-top:1px solid #dce2ed;padding:16px 0;color:#53617a}
+#inspiration summary{cursor:pointer;margin-bottom:10px}
+#samples{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
+#samples video{width:100%;height:184px;background:#121c2c;border-radius:8px}
+@media(max-width:700px){.catalogue{padding:16px}#samples{grid-template-columns:1fr}.catalogue label{width:100%}}

@@ -1,3 +1,5 @@
+import {filmStory,reusablePost} from './film-stories.js';
+import {resolveSample} from './creative-samples.js';
 import {archiveFilm} from './film-review.js';
 import {seedStudio} from './seed-voice.js';
 import {inspectProfiles} from './material-profile.js';
@@ -307,7 +309,7 @@ export function createVideoProduction({
       const creative=scripts.director?.creative;
       const voiceGuides=scripts.concepts.map(c=>rhythm(creative?null:references[0]?.mediaAnalysis,c.plan.sourceSpan));
       const draft={...scripts,voiceGuides,previewToken:randomUUID(),createdAt:date(),
-        input:{...(creative?{templateId:creative.templateId,archive:creative.archive,creativeReferenceId:creative.inspiration?.id||''}:{}),
+        input:{...(creative?{templateId:creative.templateId,storyId:creative.storyId||'',archive:creative.archive,creativeReferenceId:creative.inspiration?.id||''}:{}),
           casting:input.casting,borrowSide:input.borrowSide===true,materials:scripts.concepts[0].plan.item?.materials,route:scripts.route,videoStyle:scripts.concepts[0].plan.videoStyle,referenceId:references[0]?.id||'',productLabel:scripts.concepts[0].plan.productLabel,
           sameProduct:input.sameProduct!==false,useNarration:!!scripts.director?.narration?.whole,narrationDifferences:input.useNarration===true?String(input.narrationDifferences||'').slice(0,200):'',
           useVision:!!scripts.director?.vision,useDeepSeek:scripts.route!=='quick'&&!!input.useDeepSeek,seconds:Number(input.seconds)||(input.route?35:0),assetId:input.assetId||'',
@@ -485,14 +487,17 @@ export function createVideoProduction({
     const {recipe,shots,seconds}=data;
     if(data.id!==version||data.kind!=='creative'||!recipe?.scene||!recipe.title||
       !Array.isArray(shots)||!shots.length||shots.length>40||shots.at(-1).end!==seconds||seconds>40)throw stale();
+    const {clean,storyCard,story}=filmStory(data);
     const rows=shots.map((s,i)=>{
       if(!s.adapt||s.from!==(shots[i-1]?.end??0)||!(s.end>s.from)||![s.from,s.end].every(t=>Number.isInteger(t*10))||
         !Number.isInteger(s.generate)||s.generate<4||s.generate>15||!recipe.grouped&&s.generate+.001<s.end-s.from||
         !(s.sample>=s.from&&s.sample<s.end))throw stale();
-      return {start:s.from,end:s.end,first:i,last:i,time:s.sample,action:s.action,camera:s.camera,
-        dialogue:s.dialogue||'',delivery:s.delivery||'',purpose:s.method,adapt:s.adapt,seconds:s.generate,reset:!!s.reset};
+      return {start:s.from,end:s.end,first:i,last:i,time:s.sample,action:clean(s.adapt),camera:clean(s.camera),
+        dialogue:'',delivery:s.delivery||'',purpose:clean(s.method),adapt:clean(s.adapt),seconds:s.generate,reset:!!s.reset};
     });
-    return {id,version,caseId:'film',seven:!!recipe.seven,title:recipe.title,ranges:[[0,seconds]],scene:recipe.scene,grouped:!!recipe.grouped,replay:recipe.replay||0,split:recipe.split||0,post:recipe.post,shots:rows};
+    return {id,version,caseId:'film',...(recipe.productOnly||data.mode==='商品展示'?{productOnly:true}:{}),seven:!!recipe.seven,
+      archiveOnly:!!recipe.archiveOnly||!!(recipe.seven&&shots.some(s=>s.method?.startsWith('实拍'))),title:clean(recipe.title),ranges:[[0,seconds]],scene:clean(recipe.scene),
+      ...(storyCard?{storyCard,story}:{}),grouped:!!recipe.grouped,replay:recipe.replay||0,split:recipe.split||0,post:reusablePost(recipe.post),shots:rows};
   }
   async function listFilms(tasks){
     const films=[];
@@ -549,7 +554,8 @@ export function createVideoProduction({
       if(input?.previewToken&&state.replica?.previewToken===input.previewToken){
         if(!['assemble','preflight','draft','voice','voice-plan','seed-list','seed-import','seed-start','seed-poll'].includes(input.action))throw invalid('请按复刻制作单操作。');
         const ref=state.replica.concepts[0].plan.replica.archive;
-        if(ref.caseId==='film')await filmTemplate(ref);
+        if(ref.caseId==='sample')resolveSample(ref,product.name);
+        else if(ref.caseId==='film')await filmTemplate(ref);
         else if(archive)await archive.template(ref);
         return {...state,storyboard:state.replica};
       }

@@ -235,10 +235,13 @@ export function shootPlan(board,assets,notes=''){
     const opening=list.some(r=>r.creativePhase==='opening'),callback=list.some(r=>r.creativePhase==='callback');
     const visualNotes=[];
     if(creative&&ai){
-      if(opening)visualNotes.push('创意开场 · '+creative.name+'。'+creative.mechanism+' '+creative.boundary+'首帧直接进入事件，第 6 秒前清楚揭晓本品。');
+      if(creative.narrative){
+        visualNotes.push(opening?'首帧进入冲突，按分镜顺序揭晓商品。'+creative.boundary:
+          '承接故事动作，商品保持真实比例，不用特效证明性能。');
+      }else if(opening)visualNotes.push('创意开场 · '+creative.name+'。'+creative.mechanism+' '+creative.boundary+'首帧直接进入事件，第 6 秒前清楚揭晓本品。');
       else visualNotes.push('回到真实比例与日常情境。只演示可见动作，不以特效证明性能。');
       if(opening&&creative.inspiration?.pace)visualNotes.push('开场节奏 · '+creative.inspiration.pace+'。');
-      if(callback)visualNotes.push('收尾回扣「'+creative.name+'」，复用开头的道具和构图。');
+      if(callback)visualNotes.push(creative.narrative?'结尾保留对开场事件的反应，最后一拍落在商品上。':'收尾回扣「'+creative.name+'」，复用开头的道具和构图。');
     }
     for(const r of list){
       if(!r.strategy)continue;
@@ -260,7 +263,7 @@ export function shootPlan(board,assets,notes=''){
     const cutToBody=!!creative&&!opening&&previous?.creativePhase==='opening';
     const changeSide=!!side&&!!previous&&previous.side!==side;
     const reset=!!(changeSide||cutToBody);
-    const continuity=cutToBody&&!changeSide?'从创意画面切到真实场景，恢复正常尺度，保留同款外观。':reset?'直接切到'+(item.supplement?'已戴好的另一面':'本段参考图的一面')+'，保持人物、机位和光线，不演示变色过程。':from&&ai?(previous?.source==='ai'?
+    const continuity=cutToBody&&!changeSide?(creative.narrative?'承接刚才的场景与冲突，按分镜继续演，保留同款外观。':'从创意画面切到真实场景，恢复正常尺度，保留同款外观。'):reset?'直接切到'+(item.supplement?'已戴好的另一面':'本段参考图的一面')+'，保持人物、机位和光线，不演示变色过程。':from&&ai?(previous?.source==='ai'?
       '上段已完成「'+previous.action+'」。从动作结束状态接拍，不重复起手。':
       previous?'切回原场景，恢复同一商品朝向。':'接续未完动作，不重新起手。'):'';
     if(direct&&!portraits.length)problems.push('对镜口播缺人物参考图');

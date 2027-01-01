@@ -1,121 +1,159 @@
-// Shared editorial choices. The source links are for people, never loaded by the planner.
+// Public links and engagement snapshots are for review only. The director gets
+// the selected mechanism and original shooting instructions, never this feed.
+export const sampledOn='2026-12-31';
+export const creators=[
+  {handle:'stevenwommack',followers:2590000,work:'7628922990868188449',focus:'实拍一杯饮料，接两次悬浮换景'},
+  {handle:'rourke.heath',followers:283390,work:'7467852864765955360',focus:'从鞋服单品图到品牌展示与虚拟试穿'},
+  {handle:'john.tagudin',followers:190180,work:'7615143039325211925',focus:'饮品离手悬浮，变速接入广告镜头'}
+].map(c=>({...c,stats:'https://urlebird.com/user/'+c.handle+'/',profile:'https://www.tiktok.com/@'+c.handle,
+  video:'https://www.tiktok.com/@'+c.handle+'/video/'+c.work}));
+
+// Sample times identify observations, never the length of the new edit.
+// Each card has one short take and a separate 30–40 second adaptation.
+export const templates=[
+  {
+    id:'orbit',name:'离手环绕',title:'还没落地，周围全变了',query:'悬浮环绕 商品广告',
+    pattern:/悬浮|离手|环绕|绕拍|漂浮|floating|orbit/i,
+    handle:'stevenwommack',work:'7628922990868188449',likes:48600,sourceLength:83.77,clips:[[80,83.7]],
+    categories:'美妆、杯饮、鞋帽、数码配件',
+    mechanism:'日常背景里松开手，商品悬停。两组道具先后绕过它，正面始终可辨。',
+    standMechanism:'展台突然下降，商品悬停。两组道具先后绕过它，正面始终可辨。',
+    guard:'先让商品脱离支撑，装饰从轮廓外掠过。未核实的成分不入画。',
+    check:'悬停后有没有残留的手指或支架？经过两次遮挡，正面标识和外形是否仍一致？',
+    scene:'竖屏中近景，柔光从左侧照进来，背景简洁。从手托到悬停保持同一景别，镜头小幅绕拍。',
+    beats:[
+      {time:80,end:1.2,label:'离手',seen:'手托抹茶杯，杯身正对镜头。',camera:'近景居中',effect:'tap',at:0.25,
+        action:'{place}，手掌从下方托住{p}，正面朝前。掌心下移退出，商品停在空中。'},
+      {time:81.1,end:3.6,label:'环绕',seen:'杯子悬空，椰壳和绿色弧线从外缘绕过。',camera:'主体在中间，前后分层',effect:'swish',at:0.32,
+        action:'{prop}从{p}后方绕向前景，在轮廓外掠过。镜头微微横移，让{detail}始终清楚。'},
+      {time:83,end:5,label:'换景定格',seen:'冰块和绿色粉雾替换上一组元素，杯子仍在中间。',camera:'近景停住',effect:'pop',at:0.25,
+        action:'掠过的道具换成柔光圆环，圆环收回{p}背后，正面停稳，最后半秒看清{detail}。'}
+    ],
+    lines:['怎么没掉下来？','再眨一下眼，周围又换了。','绕了一圈，你第一眼看到的是哪儿？']
+  },
+  {
+    id:'burst',name:'分层定格',title:'把一瞬间拆开看',query:'分层定格 广告特效',
+    pattern:/分层|爆炸图|炸开|飞溅|定格|splash|exploded/i,
+    handle:'4reels.pro',work:'7600509717273775373',likes:7939,sourceLength:14.2,clips:[[0,2.3],[8.3,10.2]],
+    categories:'零食、食品、瓶装日化、文具',
+    mechanism:'借汉堡分层和饮料飞溅的停格构图，把本品周围的道具分出前后层次，再收回到单品特写。',
+    guard:'只拆开装饰层，保持商品完整。没有本款实物依据时不展示内馅、配料、内部结构和功能效果。',
+    check:'停格时能看清商品吗？道具是否像误加的配料或赠品？包装有没有被拆坏？',
+    scene:'竖屏近景，深色台面，侧后方一道暖光。商品沿竖轴保持完整，焦点从前景移到商品，最后缓推。',
+    beats:[
+      {time:0.2,end:1.5,label:'分层',seen:'汉堡各层悬在同一竖轴，有细屑停在外围。',camera:'近景正视',effect:'pop',at:0.12,
+        action:'{place}，完整的{p}居中，{prop}突然向上下错开，露出{detail}。商品本身不拆开。'},
+      {time:1.8,end:4,label:'慢停',seen:'切换到饮料瓶，飞溅和冰块停在瓶身两侧。',camera:'中心对焦',effect:'swish',at:0.25,
+        action:'外围装饰由快转慢，分成前景、中景和后景悬停。镜头从空隙缓推，焦点落在{p}的{detail}。'},
+      {time:9.9,end:6,label:'落版',seen:'货架上的薯片筒转入台面布景，外围道具向两侧张开。',camera:'平视商品正面',effect:'tap',at:0.5,
+        action:'两侧道具落出画面，{p}在台面中央停稳，保留{detail}和干净的正面构图。'}
+    ],
+    lines:['暂停，就这一下。','从中间这条缝看，主角露面了。','刚才那一下，你最想放大哪儿？']
+  },
+  {
+    id:'unbox',name:'开箱换景',title:'一只箱子，装下整个场景',query:'一键开箱 空间变换',
+    pattern:/开箱换景|开箱变景|一键开箱|箱子.*(?:房间|布景)|盒盖.*场景|unbox.*room/i,
+    handle:'eric.jung46',work:'7520279230438231304',likes:2008,sourceLength:12.17,clips:[[0,9]],
+    categories:'家居收纳、纸品、户外用品、小家电',
+    mechanism:'同一机位下，一只小箱子打开，身后的空场景迅速布置完成，商品留在前景。',
+    guard:'锁定背景边线和光向。箱子、布景是特效道具，不能暗示随单附送、实际容量或功效。',
+    check:'开箱前后地平线有没有跳？道具落位后，前景中能否一眼找到商品？',
+    scene:'固定机位竖屏，左侧自然光，前景一只无字纸箱，后方留出布景空间。全程不切换机位，光向不变。',
+    beats:[
+      {time:0.6,end:2,label:'空场',seen:'空房间里只有前景中央的蓝色纸箱。',camera:'横屏固定全景',effect:'rustle',at:1.2,
+        action:'{place}，固定机位，背景空着。一只无字道具箱轻轻晃动，箱盖从中间弹开。'},
+      {time:4.2,end:5.5,label:'布景展开',seen:'箱盖打开，沙发、桌椅等飞向两侧。',camera:'机位和窗光不变',effect:'swish',at:0.7,
+        action:'箱盖折向两侧，露出前景的{p}。后景的{prop}向两侧展开，迅速搭出使用场景，商品不移动。'},
+      {time:7.4,end:8,label:'落位',seen:'家具落定，房间变成客厅，纸箱仍在前景。',camera:'同机位全景停留',effect:'tap',at:0.4,
+        action:'最后一件道具落位，{p}留在画面下方中央，焦点落到{detail}，构图停稳。'}
+    ],
+    lines:['这么小的箱子？','一打开，连周围都布置好了。','这一角，放在你家会是什么样？']
+  }
+].map(t=>({...t,version:t.id+'-v1',sources:[t.id,'codes'],url:'https://www.tiktok.com/@'+t.handle+'/video/'+t.work}));
+
 export const inspiration={
-  codes:['TikTok · 创意结构','https://ads.tiktok.com/business/en/creative-codes'],
-  visual:['PostPlus · 视觉开场 Skill','https://github.com/PostPlusAI/hook-skills/blob/main/creative/visual-hook/SKILL.md'],
-  first:['Creator Studio · 首句与画面','https://github.com/SkillMedev/creator-studio/blob/main/skills/video-hook-writer/SKILL.md'],
-  hook:['AI Content Skills · 短视频开场','https://github.com/aicontentskills/tiktok-reel-hook-generator'],
-  reverse:['Creatify · 拆解广告节奏','https://github.com/creatify-ai/video-ad-reverse-engineer/blob/main/SKILL.md'],
-  shoot:['TVC Director · 分镜设计','https://github.com/Ethanxwang/tvc-director/blob/main/SKILL.md'],
-  motion:['Seedance 2 · 动作提示','https://github.com/zhanghaonan777/Seedance2-skill/blob/main/SKILL.md'],
-  giant:['Higgsfield · 巨物场景','https://higgsfield.ai/apps/giant-product'],
-  ads:['Higgsfield · 产品广告模板','https://higgsfield.ai/apps/ads-products'],
-  drama:['Higgsfield · 微短剧','https://higgsfield.ai/blog/micro-drama-ads-higgsfield-ads-studio'],
-  cut:['CapCut · 商品转场','https://www.capcut.com/template-detail/product-transition/7557338658290896189'],
-  stop:['CapCut · 定格商品','https://www.capcut.com/template-detail/stop-motion-product/7436981391159594293'],
-  props:['Pika · 道具特效','https://pika.art/apps/pikaffects?lang=en'],
-  call:['花花AIGC研究室 · 电话开头','https://www.douyin.com/video/7697499517985361171'],
-  shake:['Kris · 摇盒揭晓','https://www.douyin.com/video/7671153426755560347'],
-  bus:['Lumeo · 悬浮商品','https://www.douyin.com/video/7686697155398350463']
+  codes:['TikTok · 创意结构','https://ads.tiktok.com/business/en-US/creative-codes'],
+  ...Object.fromEntries(templates.map(t=>[t.id,['TikTok · @'+t.handle,t.url]]))
 };
-
-// Each pattern describes an edit, the visual question it poses and how it pays off.
-// {p} is always the target product. A reference may suggest a pattern, never the identity.
-const entries=[
-  ['mirror','镜像错位','反常动作','镜子里慢了半拍','两边不同步，引人找错。镜面被挡住后切回实物。','镜中错位 创意广告',/镜中|镜像|镜子|倒影|分身/,['visual','cut','shoot'],
-    '镜框把画面一分为二。镜外的丝带停下，镜内的丝带却还在向右飘。','镜子慢了半拍？',
-    '丝带横过镜框遮满画面，切回同位置的{p}，镜里镜外重新同步。','它在等这位主角。',
-    '丝带又飘过一次，这次两边一起停在商品旁。','这一回，总算对上了。',
-    '锁定镜框和视角，只错开动作。产品的款式与数量不变。'],
-  ['scale','尺度错觉','视觉奇观','把一座城装上桌','用微缩景观误导视线，拉远恢复真实比例。','微缩城市 巨物产品广告',/巨物|微缩|微型|巨大|错视|尺度|小人国/,['giant','ads','motion'],
-    '贴地穿过纸做的微缩街道，远处出现一个遮住天际的巨大轮廓。','这栋楼会移动？',
-    '镜头升高拉远，纸街只是桌上布景。完整露出站在街角的{p}和桌沿。','换个角度，你再看。',
-    '回到纸街尽头，保留桌沿和商品，让两种尺度同时入画。','现在认得这条街了吧？',
-    '只改布景尺度。拉远后给出真实参照，不能用透视证明尺寸。'],
-  ['call','电话误会','微短剧','这就叫不见了？','画外传来一句误会，镜头沿一条线索找到答案。','反转电话 好物短剧',/打电话|电话|误会|反转剧情|短剧|通话/,['call','drama','first'],
-    '手机躺在空桌上，来电震动。镜头只看见一块空出来的位置。','你又拿走了？',
-    '顺着桌边露出的一角横移，{p}原来就在手机旁边，来电声停下。','你往旁边看一眼。',
-    '回到手机和那块空位，机位再偏一点，商品仍在旁边。','下次先把镜头转过去。',
-    '误会来自取景，电话用画外音，不伪造聊天记录。'],
-  ['freeze','时间暂停','视觉奇观','暂停一秒就找到了','杂物在半空定住，焦点穿过缝隙落向商品。','时间暂停 悬浮产品广告',/时间暂停|悬浮|子弹时间|静止|漂浮|失重|冻结/,['bus','ads','motion'],
-    '几张便笺被吹到半空，纸角突然定住，只有机位还在移动。','停，往回一点。',
-    '镜头从便笺缝隙钻过去，焦点落在{p}。纸片恢复下落，露出全貌。','对，就是它。',
-    '一张便笺最后才落下，刚好停在商品旁边。','好了，这次一眼就能找到。',
-    '让周围物件悬浮，产品结构和落点固定，避免虚构使用过程。'],
-  ['shake','摇盒揭晓','转场','摇两下，猜里面是什么','形似商品的纸道具入盒，遮挡切点后换成实物。','摇盒变装 商品创意转场',/摇一摇|摇出|摇盒|变装|原料.*成品|遮挡|摇两下/,['shake','cut','props'],
-    '两片彩纸滑进道具盒，盒盖合上，盒子左右晃两下。','猜能摇出什么？',
-    '盒盖经过镜头遮黑，硬切同一构图，{p}已经在盒子旁边。','答案在盒子外面。',
-    '盒盖再次落下，彩纸滑出，商品留在原位。','这回可别再摇了。',
-    '用盖子完成遮挡剪切，不把道具说成配料或赠品，不让商品本体变形。'],
-  ['match','形状匹配','转场','缺的那一块','图形追逐后留出负空间，用轮廓对齐实物。','形状匹配 产品无缝转场',/匹配剪辑|形状|几何|轮廓|无缝转场|对位/,['cut','visual','shoot'],
-    '俯拍几张几何色纸滑向画面中心，整齐急停，正中留出一块空白。','还差一块。',
-    '空白边缘对齐{p}的外轮廓，匹配剪切到商品正面，彩纸退到画外。','严丝合缝，就是它。',
-    '色纸沿商品外沿再次围出开头的轮廓。','现在只看轮廓，你也认得了吧？',
-    '按实物勾外形，匹配构图靠剪切，不能自行补画开孔或配件。'],
-  ['macro','微距揭晓','视觉奇观','猜猜这片地貌','把局部纹理拍成陌生地貌，退到能认出商品的位置。','微距猜物 创意产品摄影',/微距|微观|猜物|超近景|放大镜/,['ads','hook','shoot'],
-    '镜头贴着一小块可见纹理掠过，斜光下边界像一条山脊。','这是什么地方？',
-    '越过边界快速拉远，从纹理回到完整的{p}，停在熟悉的正面。','其实你离它很近。',
-    '镜头重新靠近那块纹理，停在和第一帧相同的位置。','刚才那条山脊，就在这里。',
-    '从已有图片里找纹理。局部与全貌要能一一对应。'],
-  ['stop','物体角色化','反常动作','谁不肯排队？','道具逐帧排队，有一个突然掉头去找商品。','定格动画 拟人产品广告',/定格|逐帧|拟人|排队|会跑|逃跑|stop.?motion/i,['stop','visual','codes'],
-    '纸做的小脚印逐格向前排队，最后一对突然转身走向画外。','你往哪儿跑？',
-    '沿脚印横移，最后一对停在{p}旁，脚印转过来排成箭头。','原来你是来找它的。',
-    '最后一对小脚印悄悄掉头，走回起点。','等等，又落下一个。',
-    '用逐帧位移表现性格，保持包装不变，不凭空增减套装数量。'],
-  ['shadow','影子先到','反常动作','影子比主角先到','一束侧光让影子先入画，找到与它同形的实物。','影子错位 光影广告',/影子|光影|剪影|投影|扫光|布光/,['visual','shoot','motion'],
-    '夸张的剪影沿白墙快速向上，影子的主人却还不在画面里。','它怎么先到了？',
-    '镜头顺着影子下摇，对齐桌面{p}的轮廓。墙面只留下真实投影。','原来你在下面。',
-    '镜头停在商品和短短的影子，墙上的轮廓又先动了一步。','说好一起走的呢？',
-    '夸张仅限影子。用布景光形成投影，不用商品自身模拟光效。'],
-  ['reverse','倒放归位','转场','打翻的桌面自己收好了','道具倒放归位，主角始终稳在原位。','倒放创意广告 收纳',/倒放|逆转|倒流|时光回溯|归位/,['motion','cut','reverse'],
-    '散落的笔和纸突然逆着轨迹滑回桌角，纸页向上飞起。','谁按了倒带？',
-    '最后一页纸倒着离开桌面，{p}完整露出。恢复正常速度，笔滚了一小段。','只有它一直没动。',
-    '笔向外滚出画面，商品保持在第一帧的位置。','这次，就让它滚吧。',
-    '只倒放道具，使用步骤和效果一律正向呈现。'],
-  ['stage','橱窗越界','视觉奇观','橱窗少了一件东西','让二维背景越过画框，产品在真实桌面揭晓。','橱窗破框 裸眼3D广告',/破框|越界|橱窗|裸眼3d|冲出屏幕/i,['ads','props','drama'],
-    '桌上的纸橱窗向外折叠，背景越过边框向镜头涌来。','橱窗空了？',
-    '折纸边框落平，切到同一位置的{p}，完整实物留在桌面上。','主角自己走出来了。',
-    '纸橱窗合拢，商品留在框外，边缘刚好相接。','看来它更喜欢待在外头。',
-    '只折叠纸道具，边框从实物后方经过，商品不可穿模。'],
-  ['beat','节拍猜物','声音悬念','第三拍突然落空','重复两次相同动作，第三拍停住，画面揭晓商品。','节拍卡点 产品ASMR',/卡点|节拍|解压|asmr|拟音/i,['ads','hook','first'],
-    '一枚纸圆片两次跳到同一点，第三次停在半空，构图突然静止。','一，二……',
-    '停顿后圆片落下，匹配剪切到{p}的正面。第三拍落在完整商品上。','第三下，该它了。',
-    '纸圆片再次跳两下，第三拍定格在商品轮廓边。','这次，你数对了吗？',
-    '节拍由口播和动作完成，静音也要看懂，不把拟音当作产品实测。']
-];
-
-export const templates=entries.map(([id,name,group,title,mechanism,query,pattern,sources,first,line,reveal,answer,last,callback,guard])=>
-  ({id,name,group,title,mechanism,query,pattern,sources,first,line,reveal,answer,last,callback,guard}));
 export const templateById=id=>templates.find(t=>t.id===id);
 export const inferTemplate=text=>templates.find(t=>t.pattern.test(String(text||'')));
+export const sampleFrame=(t,i)=>'/api/creative-samples/'+t.version+'/'+i+'.jpg';
+export const sourceRanges=t=>t.clips.map(pair=>pair.join('–')).join('、')+' 秒';
 
 const fits=[
-  [/针织帽|毛线帽|冷帽/,'hat','mirror match shadow','帽沿和图案能制造镜中错位','拍正面与侧面，双面款需核对两面素材'],
-  [/手电筒|手电灯/,'torch','scale shadow macro','小物和大场景有明显尺度反差','亮度和开关变化留给固定曝光实拍'],
-  [/挂抽|悬挂.*纸|挂式抽纸/,'tissue','call reverse freeze','台面空了，纸却挂在上方','确认实际挂点和取纸开口'],
-  [/护手油|精粹油/,'oil','freeze stage macro','小瓶容易藏进随身物件里','瓶身以原图为准，质地和用量需实拍'],
-  [/护手霜|香水|口红|精华液|双眼皮贴|高光棒|腮红|染发膏|唇膏|眼线|睫毛|眼影|修容|粉扑|面霜|粉底|眉笔|染眉膏|定妆|唇泥|粉饼|唇釉|指甲油|彩妆|遮瑕/,'beauty','freeze stage match','化妆包里露出半个轮廓，容易制造找错的瞬间','包装和外观按原图，色号、妆效和肤感须有本款资料'],
-  [/牙刷|牙膏|洗发|沐浴|护发素|洗面奶|洗脸巾|洁面|护肤|泡脚|卫生巾|湿厕纸/,'care','call shadow stop','洗漱台上常有物件遮挡，可以顺势揭晓','避开护理效果承诺，只演示取放和可见外观'],
-  [/手机壳|手机保护套|(?:透明壳|保护壳|软壳).*(?:苹果|iphone)|(?:苹果|iphone).*(?:透明壳|保护壳|软壳)/i,'case','match stop shadow','开孔的负空间可直接揭晓产品','装机需核对具体机型'],
-  [/锅底.*(?:清洁|去污|黑垢|除垢)|清洁.*锅底/,'pot','macro reverse call','局部黑垢与整口锅有尺度反差','清洁前后需同条件、连续实拍'],
-  [/(?:猫耳朵.*(?:零食|酥脆|饼干|小吃|休闲)|老面猫耳朵|零食.*猫耳朵|^猫耳朵$)/,'snack','shake stop match','名称双关和螺旋造型可同时使用','道具与零食分开，形状按实物核对'],
-  [/西梅干|果干|坚果|饼干|零食|腰果|巴旦木|瓜子|开心果|核桃仁|松子仁|煎饼|麻薯|面包|饼干|干脆面|手抓饼|巧克力|奶酪|花生|汤圆|蛋挞|香米|五谷|早餐|红枣|巧趣蛋|奇趣蛋|酸辣粉|辣椒酱|火鸡面|方便面|即食|速食|柿饼|酸菜|炒菜|枸杞|小酥肉粉|调味料/,'food','stop shake beat','食物或包装适合做停格和队列','包装、颗粒和切面以本款为准'],
-  [/垃圾袋|抽绳袋/,'bag','reverse shake stop','垃圾回到袋口可以用倒放制造悬念','用实际桶口比大小，承重、防漏须实拍'],
-  [/清洁|去污|油污净|除垢|洗衣液|洗洁精|修剪器|洗衣凝珠|干洗剂|清洗剂|去油|抹布|洗碗巾|除尘手套|祛味/,'clean','macro call reverse','使用对象的纹理能形成微距悬念','清洁前后和去污能力需同条件实拍'],
-  [/露营灯|照明灯|灯串|应急灯|手提灯|太阳能灯|感应灯|营地灯|头灯|风扇|空调扇/,'appliance','shadow scale call','物件的影子和真实大小可以产生反差','照明、风力等性能须用本款实拍'],
-  [/收纳|置物|整理|行李箱/,'organizer','reverse stop call','杂乱与归位形成方向反差','容量和承重需实际装放'],
-  [/鞋|背包|耳环|项链|围巾|穿搭|上衣|外套|卫衣|连衣裙|帽子|雷锋帽|渔夫帽|手套|打底衫|内衣|背心|牛仔裤|休闲裤|阔腿裤|长裤|袜子|打底裤|T恤|夹克|保暖衣|毛衣|毛呢|高腰|加绒|毛绒耳罩|双面绒|发圈|发绳|发饰|西装套装/i,'wear','mirror shadow stage','轮廓或佩戴位置能让错位一眼可见','以所选款式为准，不承诺上身效果'],
-  [/水杯|保温杯|咖啡|饮料|茶包|杯子|随行杯/,'drink','scale freeze beat','桌面有天然的大小参照和取用节奏','容量、温度和口味不靠特效表达'],
-  [/耳机|音箱|键盘|鼠标|手表|充电|手机支架|数据线/,'digital','beat match scale','按键和外形适合节拍或轮廓揭晓','音效不能当作音质或性能实测'],
-  [/红包袋|红包封|文具|贴纸|胶带|笔袋|贺卡|利是封|便笺|铅笔|对联|春联/,'stationery','stage reverse match','纸张边缘适合做越界与匹配剪切','原图核对纹样、数量与实际尺寸'],
-  [/纸巾|抽纸|卷纸|湿巾|卫生纸|手帕纸/,'paper','call freeze stop','取用位置能制造短暂误会','吸水、湿强和张数以实拍或资料为准']
+  [/针织帽|毛线帽|冷帽/,'hat','拍正面与侧面，双面款需核对两面素材'],
+  [/手电筒|手电灯/,'torch','亮度和开关变化留给固定曝光实拍'],
+  [/挂抽|悬挂.*纸|挂式抽纸/,'tissue','确认实际挂点和取纸开口'],
+  [/护手油|精粹油/,'oil','瓶身以原图为准，质地和用量需实拍'],
+  [/护手霜|香水|口红|精华液|双眼皮贴|高光棒|腮红|染发膏|唇膏|眼线|睫毛|眼影|修容|粉扑|面霜|粉底|眉笔|染眉膏|定妆|唇泥|粉饼|唇釉|指甲油|彩妆|遮瑕/,'beauty','包装和外观按原图，色号、妆效和肤感须有本款资料'],
+  [/牙刷|牙膏|洗发|沐浴|护发素|洗面奶|洗脸巾|洁面|护肤|泡脚|卫生巾|湿厕纸/,'care','避开护理效果承诺，只演示取放和可见外观'],
+  [/手机壳|手机保护套|(?:透明壳|保护壳|软壳).*(?:苹果|iphone)|(?:苹果|iphone).*(?:透明壳|保护壳|软壳)/i,'case','装机需核对具体机型'],
+  [/锅底.*(?:清洁|去污|黑垢|除垢)|清洁.*锅底/,'pot','清洁前后需同条件、连续实拍'],
+  [/(?:猫耳朵.*(?:零食|酥脆|饼干|小吃|休闲)|老面猫耳朵|零食.*猫耳朵|^猫耳朵$)/,'snack','道具与零食分开，形状按实物核对'],
+  [/西梅干|果干|坚果|饼干|零食|腰果|巴旦木|瓜子|开心果|核桃仁|松子仁|煎饼|麻薯|面包|饼干|干脆面|手抓饼|巧克力|奶酪|花生|汤圆|蛋挞|香米|五谷|早餐|红枣|巧趣蛋|奇趣蛋|酸辣粉|辣椒酱|火鸡面|方便面|即食|速食|柿饼|酸菜|炒菜|枸杞|小酥肉粉|调味料/,'food','包装、颗粒和切面以本款为准'],
+  [/垃圾袋|抽绳袋/,'bag','用实际桶口比大小，承重、防漏须实拍'],
+  [/清洁|去污|油污净|除垢|洗衣液|洗洁精|修剪器|洗衣凝珠|干洗剂|清洗剂|去油|抹布|洗碗巾|除尘手套|祛味/,'clean','清洁前后和去污能力需同条件实拍'],
+  [/露营灯|照明灯|灯串|应急灯|手提灯|太阳能灯|感应灯|营地灯|头灯|风扇|空调扇/,'appliance','照明、风力等性能须用本款实拍'],
+  [/收纳|置物|整理|行李箱/,'organizer','容量和承重需实际装放'],
+  [/鞋|背包|耳环|项链|围巾|穿搭|上衣|外套|卫衣|连衣裙|帽子|雷锋帽|渔夫帽|手套|打底衫|内衣|背心|牛仔裤|休闲裤|阔腿裤|长裤|袜子|打底裤|T恤|夹克|保暖衣|毛衣|毛呢|高腰|加绒|毛绒耳罩|双面绒|发圈|发绳|发饰|西装套装/i,'wear','以所选款式为准，不承诺上身效果'],
+  [/水杯|保温杯|咖啡|饮料|茶包|杯子|随行杯/,'drink','容量、温度和口味不靠特效表达'],
+  [/耳机|音箱|键盘|鼠标|手表|充电|手机支架|数据线/,'digital','音效不能当作音质或性能实测'],
+  [/红包袋|红包封|文具|贴纸|胶带|笔袋|贺卡|利是封|便笺|铅笔|对联|春联/,'stationery','原图核对纹样、数量与实际尺寸'],
+  [/纸巾|抽纸|卷纸|湿巾|卫生纸|手帕纸/,'paper','吸水、湿强和张数以实拍或资料为准']
 ];
 
+// Staging props never describe ingredients, included accessories or performance.
+const styling={
+  hat:['orbit','试衣台上','两缕针织线','帽沿弧线','线条顺着帽沿绕，轮廓在转动时依然好认'],
+  torch:['unbox','键盘旁的桌面上','键帽形纸片','关灯的灯头与筒身','盒后搭出夜间桌面，接回找螺丝的场景'],
+  tissue:['unbox','洗手台旁','杯形剪影和挂架','下沿的抽口','空台面适合交代悬挂位置'],
+  oil:['orbit','布包旁','一对发圈','瓶盖与瓶肩','用侧袋旁的发圈勾出小瓶轮廓'],
+  beauty:['orbit','梳妆台上','两条柔光色带','正面标记','让色带绕过包装，保留识别点'],
+  care:['unbox','洗漱台上','毛巾和杯架','包装正面','将收纳位置变成揭晓的一部分'],
+  case:['orbit','浅灰桌面上','几何镂空纸片','镜头开孔','让道具沿开孔扫过，强调真实孔位'],
+  pot:['unbox','冷锅旁的操作台上','锅盖和隔热垫','包装轮廓','先布置厨房，再接实拍'],
+  snack:['burst','下午茶桌上','螺旋纸带','包装图案','用螺旋轮廓呼应猫耳朵，不虚构配料'],
+  food:['burst','餐桌上','彩色餐垫和纸碟','包装正面','餐具错层露出包装，内容物由实拍展示'],
+  bag:['unbox','空桶旁的地面上','纸片和空桶','袋口位置','用场景交代用途，承重另外核实'],
+  clean:['unbox','家务台上','抹布和收纳篮','瓶身或包装边缘','清洁用具落位后接使用场景'],
+  appliance:['unbox','窗边桌上','折尺和纸板模型','机身边缘','参照物落位，交代摆放位置'],
+  organizer:['unbox','空置的台面上','便笺和笔筒','外部轮廓','空桌变成收纳区，实际装放另拍'],
+  wear:['orbit','试衣间里','两条织带','外缘纹理','织带的运动能衬托款式的轮廓'],
+  drink:['orbit','窗边吧台上','两片透明装饰圆环','正面轮廓','环绕时让正面保持可见'],
+  digital:['orbit','深色工作台上','两圈冷光线','外壳边缘','光线环绕时能突出外形'],
+  stationery:['burst','书桌上','几张彩纸','正面的纹样','纸片分层让出商品位置'],
+  paper:['unbox','日常取纸处','纸质背景板和置物架','包装边缘','从取用环境揭晓摆放位置'],
+  other:['orbit','窗边展台上','两条细彩带','外形与正面','从轮廓和正面设计展示，补充实际使用情境'],
+};
+
 export function creativeFit(name){
-  const [,kind,keys,why,proof]=fits.find(([pattern])=>pattern.test(name))||
-    [null,'other','stage match shadow','先用商品外轮廓设计揭晓，再补充具体使用情境','核对商品正面和可见细节'];
-  const ids=keys.split(' ');
-  return {kind,ids,why,proof,recommended:templateById(ids[0])};
+  const [,kind,proof]=fits.find(([pattern])=>pattern.test(name))||[null,'other','核对商品正面和可见细节'];
+  const [first,place,prop,detail,why]=styling[kind];
+  const ids=[first,...templates.map(t=>t.id).filter(id=>id!==first)];
+  return {kind,ids,why,proof,recommended:templateById(first),place,prop,detail};
 }
+export function stagedBeats(t,fit,subject,{hands=true}={}){
+  const values={...fit,p:subject};
+  return t.beats.map((b,i)=>{
+    const action=!hands&&t.id==='orbit'&&!i?
+      '{place}，{p}正面朝前，下方展台突然下降，商品仍停在空中。':b.action;
+    return action.replace(/\{(place|prop|detail|p)\}/g,(_,k)=>values[k]);
+  });
+}
+
+// Adapted seconds drive rendering. Source frame timestamps remain separate.
+export function sampleTemplate(ref,name=''){
+  const t=templateById(ref?.id);
+  if(!t||ref.caseId!=='sample'||ref.version!==t.version)throw Error('创意模板已变化，请重新选择。');
+  const fit=creativeFit(name),actions=stagedBeats(t,fit,'商品');
+  const total=t.beats.at(-1).end;
+  return {id:t.id,version:t.version,caseId:'sample',title:t.name,scene:t.scene,story:t.mechanism+t.guard,
+    ranges:[[0,total]],grouped:true,productOnly:true,appearance:'仅一件本款商品，保持图一的形状、比例和标识。'+t.guard,
+    shots:t.beats.map((b,i)=>({start:t.beats[i-1]?.end??0,end:b.end,first:i,last:i,time:b.time,action:b.seen,
+      camera:b.camera,purpose:b.label,adapt:actions[i],seconds:total})),
+    post:{mode:'none',music:'curious',shots:t.beats.map(({effect,at})=>({effect,at,line:'',join:'cut'}))}};
+}
+
 export function creativeQueries(name,type){
   const {ids}=creativeFit(name);
   return [type+' 创意广告',...ids.map(id=>templateById(id).query),'AI 产品创意广告'];

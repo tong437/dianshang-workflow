@@ -23,7 +23,7 @@ export function mountReview(panel,data,url,edit,stageParam){
   panel.innerHTML=`<div class="film-review">
     <div class="film-bar"><strong>${h(product)}</strong><span>${h(data.name)} · ${seconds} 秒</span>
       <button class="text-link" type="button" data-new>进入创作编辑</button>
-      ${creative&&data.recipe&&!data.recipe.seven?`<a class="button primary small" href="${h(reuse)}">用这条成片改编其他商品 →</a>`:'<button class="button secondary small" type="button" data-try-creative>进入 AI 创意带货</button>'}</div>
+      ${creative&&data.recipe&&!data.recipe.archiveOnly&&!(data.recipe.seven&&shots.some(s=>s.method?.startsWith('实拍')))?`<a class="button primary small" href="${h(reuse)}">用这条成片改编其他商品 →</a>`:'<button class="button secondary small" type="button" data-try-creative>进入 AI 创意带货</button>'}</div>
     <div data-film-step="setup" class="film-grid">
       <section class="panel film-card">
         <div class="brief-between"><h2>${creative?'AI 创意带货':'主对标跟拍'}</h2>${refLink}</div>

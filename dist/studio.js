@@ -19,13 +19,14 @@ export function ideas(product, profile={}) {
 
 const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const motifs=[
+  ['布景变化',/开箱换景|开箱变景|一键开箱|unbox.*room/],['分层',/分层|爆炸图|飞溅|splash|exploded/],
   ['镜像',/镜中|镜像|镜子|倒影/],['尺度',/巨物|微缩|微型|错视|错觉|巨大/],['倒放',/倒放|逆转|倒流/],
-  ['物体角色化',/定格|逐帧|拟人/],['时间暂停',/悬浮|子弹时间|静止|漂浮/],['转场',/变装|转场|遮挡|摇一摇|变身|变出/],
+  ['物体角色化',/定格|逐帧|拟人/],['时间暂停',/悬浮|子弹时间|静止|漂浮|离手|环绕|floating|orbit/],['转场',/变装|转场|遮挡|摇一摇|变身|变出/],
   ['剧情',/反转|喜剧|剧情|误会|悬念|短剧|搞笑|脑洞/],['微距',/微距|特写|超近景|微观/],['节拍',/解压|asmr|音效/],
   ['投影',/光影|影子|投影/],['摄影',/扫光|控光|布光|光绘|延时摄影|慢动作|一镜到底|首尾帧|裸眼3d|破框|匹配剪辑/],
   ['特效',/原料.{0,6}成品|卡点|动效|特效|错位|穿越|越界|摇盒|定机位|超现实|拆解开头/]
 ];
-const adHints=/创意广告|产品广告|创意带货|品牌短片|产品短片|ai广告|aigc广告|爆款开头|广告片|概念广告|广告大片|ai带货|tvc|产品拍摄|创意短片|摄影教学/;
+const adHints=/ai(product)?(ad|commercial|video)|创意广告|产品广告|创意带货|品牌短片|产品短片|ai广告|aigc广告|爆款开头|广告片|概念广告|广告大片|ai带货|tvc|产品拍摄|创意短片|摄影教学/;
 
 export function rank(work,info,now=Date.now(),purpose='product'){
   const title=normalize(work.title),label=normalize(info.label),type=normalize(info.focus||info.type);

@@ -1,3 +1,4 @@
+import {storyText} from '../dist/story-cards.js';
 import {join,resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -65,11 +66,21 @@ export async function archiveFilm(directory,taskId,version){
     const mix=[...cues.map(c=>({from:c.from,text:c.text})),...finish.events.map(e=>({from:e.time,text:effects[e.name]}))];
     if(finish.music!=='none')mix.push({from:0,text:'配乐 · '+scores[finish.music]});
     mix.sort((a,b)=>a.from-b.from);
+    const card=plan.storyCard;
+    const reusable=plan.storyPattern||card;
+    // Archive the actual edited shots separately from the reusable story.
+    const turn=rows.findIndex(row=>row.key===plan.storyTurnKey);
+    const moment=shots[turn>=0?turn:(plan.storyTurn||5)-1];
+    const story=card?[storyText(card),seven&&moment?'本片转折 · '+moment.action:'','收尾 · '+shots.at(-1).action].filter(Boolean).join('\n'):
+      shots.map(s=>s.method).join(' → ');
     const data={id:version.id,taskId,kind:'creative',name:'已验收成片',product:plan.productLabel,seconds:plan.total,planned:plan.total,
       reference:{title:archive.title,sources:[]},span:shots.length+' 镜',director:'使用定稿镜头和实际合成参数。参考缩略图取自本次生成原段。',
-      story:shots.map(s=>s.method).join(' → '),visual:'本款单品图与出镜人物',mode:plan.casting.person?.name||'商品展示',speaker:manifest.audioSource,
+      story,...(card?{storyCard:card}:{}),visual:plan.casting.person?'本款单品图与出镜人物':'本款单品图',mode:plan.casting.person?.name||'商品展示',speaker:manifest.audioSource,
       notes:'模板复用动作、节奏和声音设计。新商品需重新匹配单品图、人物和口播。',hasAudio:info.audio,
-      recipe:{seven,title:plan.productLabel+' · '+archive.title.replace(/ · [0-9.]+ 秒.*$/,'').slice(-26)+' · '+plan.total+' 秒',scene,post:{...post,shots:post.shots.map((s,i)=>({...s,line:shots[i].dialogue}))},
+      recipe:{seven,...(card?{storyCard:reusable}:{storyMode:'visual'}),
+        ...(plan.casting.mode==='product'?{productOnly:true}:{}),
+        ...(seven&&(plan.item?.sides||Object.values(plan.shots).some(s=>s.needsFootage))?{archiveOnly:true}:{}),
+        title:archive.title.replace(/ · [0-9.]+ 秒.*$/,'').slice(0,44)+' · '+plan.total+' 秒',scene,post:{...post,shots:post.shots.map((s,i)=>({...s,line:shots[i].dialogue}))},
         grouped:archive.caseId!=='film'||!!plan.replica?.grouped,replay,split},
       shots,clips,parts:shots.map(s=>({from:s.from,duration:round(s.end-s.from),source:s.method})),
       cues:mix.map((c,i)=>({...c,end:mix[i+1]?.from??plan.total}))};

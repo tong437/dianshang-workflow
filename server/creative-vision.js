@@ -12,7 +12,8 @@ const overview=common+`
 {"summary":"全片结构","cases":[{"title":"案例名","ranges":[[0,3.5],[4,9]],"hook":"为何停留","story":"事件因果、反转与结尾","edit":"倒叙、重复及其时间或顺叙"}],"skip":[{"start":3.5,"end":4,"why":"为何不选"}]}。上述时间只是格式示例。最多12个案例。`;
 const detail=common+`
 精拆用户选中的广告事件。按原片播放顺序分解 3 至 12 个动作节拍，分段边界不能跨越输入 ranges 的缺口。固定镜头也须按动作变化拆开。每节用 first 和 last 引用所给帧编号（整数，从0开始，首尾含，连续覆盖所给帧）。先标主体与前中后景、视线及遮挡，再记录动作起势、中间状态和落点。手与商品接触时给出接近、首次可见接触、抓握、商品离开原位的证据秒数，遮挡时不推断手指。比较每段首尾主体在画面左中右的实际位置，不把回放前后的环境状态混在一起。动作接触被遮挡时报告时间区间。区分相机运动与人物移动。标出重复出现的动作，不能将一次动作误作两次。不要把屏幕上的解说当角色语言。
-{"title":"简短拍法名","hook":"视觉问题","story":"按真实因果解释商品作用和结局","edit":"剪辑顺序、回放对应时刻、如何复用镜头","shots":[{"first":0,"last":3,"subject":"主体与位置","action":"按顺序列可见动作和时间","camera":"机位景别运镜","setting":"空间层次及背景变化","color":"光线色调","interaction":"视线与物体交互及遮挡","purpose":"这一步为何必要","confidence":"高或中或低"}]}。每字段简明，action 最多100字，其余单项最多60字。`;
+提取广告里反复使用的商品称呼 sourceLabel，优先使用广告台词中的原词，动作描述里统一使用该词。找不到明确商品名时留空。
+{"title":"完整广告名","sourceLabel":"原片商品称呼","hook":"视觉问题","story":"按真实因果解释商品作用和结局","edit":"剪辑顺序、回放对应时刻、如何复用镜头","shots":[{"first":0,"last":3,"subject":"主体与位置","action":"按顺序列可见动作和时间","camera":"机位景别运镜","setting":"空间层次及背景变化","color":"光线色调","interaction":"视线与物体交互及遮挡","purpose":"这一步为何必要","confidence":"高或中或低"}]}。每字段简明，action 最多100字，其余单项最多60字。`;
 
 export async function recognize({frames,ranges,duration,speech},{transport=fetch,key=process.env.DEEPSEEK_API_KEY?.trim()}={}){
   if(!key)fail('未配置 DeepSeek，未发送图片。');
@@ -61,7 +62,9 @@ export function parseAnalysis(answer,{frames,ranges,duration}){
     return {first:s.first,last:s.last,start,end,...words(s,fields)};
   });
   if(prev!==frames.length-1)problem();
-  return {...words(answer,['title','hook','story','edit']),shots};
+  const story=Object.entries(words(answer,['goal','conflict','turn','payoff','sound'])).filter(([,v])=>v);
+  const sourceLabel=clean(answer.sourceLabel,48);
+  return {...words(answer,['title','hook','story','edit']),...(sourceLabel?{sourceLabel}:{}),...Object.fromEntries(story),shots};
 }
 
 const idPattern=/^\d{10,25}$/;
@@ -69,9 +72,19 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
   resolve=resolveSource,read=readSource,inspect=extractFrames,request=recognize}={}){
   const busy=new Set();
   const catalog=new Map();
+  function describe(c){
+    const item={id:c.id,title:c.review?.title||c.analysis?.title,approved:!!c.review,version:c.version};
+    if(c.review?.completeAd){
+      const shots=c.review.shots;
+      item.ad={seconds:Math.round(10*c.ranges.reduce((n,[a,b])=>n+b-a,0))/10,
+        thumb:c.frames[shots[0].first]?.thumb,count:shots.length,productOnly:!!c.review.productOnly,
+        spoken:shots.some(s=>s.dialogue),steps:shots.map(s=>s.purpose||s.action.slice(0,18))};
+    }
+    return item;
+  }
   function record(doc){
     const summary={id:doc.id,duration:doc.duration,title:doc.overview.analysis?.summary,created:doc.created,
-      cases:doc.cases.map(c=>({id:c.id,title:c.review?.title||c.analysis?.title,approved:!!c.review,version:c.version}))};
+      cases:doc.cases.map(describe)};
     catalog.set(doc.id,summary);
     return summary;
   }
@@ -158,6 +171,11 @@ export function createCreativeArchive({directory=join(homedir(),'.config','affil
           if(edit?.shots?.length!==part.analysis.shots.length||!Array.isArray(edit.shots))fail('校正镜头数量不符。');
           const shots=part.analysis.shots.map((s,i)=>({...edit.shots[i],first:s.first,last:s.last}));
           const review=parseAnalysis({...edit,shots},part);
+          if(edit.completeAd===true){
+            review.completeAd=true;
+            review.sourceLabel=clean(edit.sourceLabel,48);
+            review.productOnly=edit.productOnly===true;
+          }
           if(JSON.stringify(part.review)===JSON.stringify(review))return doc;
           part.review=review;
           part.version=randomUUID();

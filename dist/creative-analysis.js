@@ -37,23 +37,26 @@ function review(){
   return '<section><div class="strip">'+highlights+'</div><div class="line"><h2>核对镜头 · '+r.shots.length+' 个动作节拍</h2><span class="chip">'+(part.review?'已保存核对稿':'待核对')+'</span></div>'+
     '<p class="note">每张卡标注所见关键帧的时间，单帧不代表镜头时长。可直接修改描述，浅黄色标出与模型原稿不同的字段。</p>'+
     '<div class="grid" id="summary">'+field(r,metaFields,raw)+'</div>'+
+    '<div class="ad-save"><label><input id="completeAd" type="checkbox" '+(r.completeAd?'checked':'')+'> 已核对完整广告，保存到成片模板库</label>'+
+    '<div id="adOptions" '+(r.completeAd?'':'hidden')+'><label>原片商品称呼（用于换品）<input id="sourceLabel" value="'+h(r.sourceLabel)+'" maxlength="48" placeholder="例如，猫耳朵"></label>'+
+    '<label><input id="productOnly" type="checkbox" '+(r.productOnly?'checked':'')+'> 仅商品或局部手部，无需人物图</label></div></div>'+
     r.shots.map((s,i)=>'<article data-shot><div class="line"><h3>'+String(i+1).padStart(2,'0')+'　'+(s.start===s.end?seconds(s.start):times([[s.start,s.end]]))+'</h3><small>'+h(s.purpose)+'</small></div>'+
       strip(part.frames.slice(s.first,s.last+1),s.first)+'<div class="grid">'+field(s,shotFields,raw.shots[i])+'</div>'+
       '<details><summary>对照模型原稿</summary>'+Object.entries(shotFields).map(([k,label])=>'<p><b>'+label+'</b>　'+h(raw.shots[i][k])+'</p>').join('')+'</details></article>').join('')+
     '<details><summary>查看原始拆解 JSON</summary><pre>'+h(JSON.stringify(raw,null,2))+'</pre></details>'+
-    '<div class="line save">'+(part.review?'<a href="/replica?id='+doc.id+'&case='+part.id+'">按核对稿原时长复刻 →</a>':'')+'<span class="note">保存后可在任意商品的「AI 创意带货」中选择核对稿。</span><button data-export>导出镜头卡</button><button class="solid" data-save>保存核对稿</button></div></section>';
+    '<div class="line save">'+(part.review?'<a href="/replica?id='+doc.id+'&case='+part.id+'&version='+part.version+taskParam+'">用这条广告 →</a>':'')+'<span class="note">勾选完整广告后入库，未勾选时仅保留核对稿。</span><button data-export>导出镜头卡</button><button class="solid" data-save>保存核对稿</button></div></section>';
 }
 function overview(){
   const a=part.analysis;
   return (a?'<section><h2>识别到 '+a.cases.length+' 个案例与变体</h2><p>'+h(a.summary)+'</p>'+
     a.cases.map((c,i)=>'<article><div class="line"><h3>'+h(c.title)+'</h3><button data-pick="'+i+'">选取 '+times(c.ranges)+'</button></div><p>'+h(c.hook)+'</p><p>'+h(c.story)+'</p><small>'+h(c.edit)+'</small></article>').join('')+
     a.skip.map(x=>'<p>建议跳过 '+times([[x.start,x.end]])+' · '+h(x.why)+'</p>').join('')+'</section>':'')+
-    '<section id="select"><h2>自选精拆范围</h2><p>保留原片秒数，避开讲解插页。支持最多 8 段、合计 40 秒，可直接选段跳过全片识别。</p><div id="ranges">'+rangeRow(0,Math.min(12,doc.duration))+'</div><div class="pair"><button data-add>＋ 添加一段</button><button data-prepare class="solid">本地准备精拆帧</button></div></section>';
+    '<section id="select"><h2>自选精拆范围</h2><p>保留原片秒数，避开讲解插页。支持最多 8 段、合计 40 秒，可直接选段跳过全片识别。</p><div id="ranges">'+rangeRow(0,Math.min(40,doc.duration))+'</div><div class="pair"><button data-add>＋ 添加一段</button><button data-prepare class="solid">本地准备精拆帧</button></div></section>';
 }
 function render(index=-1){
   dirty=false;
   part=doc.cases[index]||doc.overview;
-  history.replaceState(null,'','?id='+doc.id+(part.id?'&case='+part.id:''));
+  history.replaceState(null,'','?id='+doc.id+(part.id?'&case='+part.id:'')+taskParam);
   const label=part.ranges?'片段精拆':'全片识别';
   const speech=doc.speech?.filter(s=>!part.ranges||part.ranges.some(([a,b])=>s.start<b&&s.end>a));
   panel.innerHTML='<div class="line"><h2>原片 '+seconds(doc.duration)+'</h2><a href="'+h(doc.url)+'" target="_blank" rel="noreferrer">抖音原作 ↗</a></div>'+
@@ -80,7 +83,7 @@ async function run(action,data={}){
     const index=action==='prepare'?doc.cases.findIndex(c=>JSON.stringify(c.ranges)===JSON.stringify(data.ranges)):
       action==='open'||action==='get'?doc.cases.findIndex(c=>c.id===data.selected):doc.cases.findIndex(c=>c.id===caseId);
     render(index);
-    msg(action==='review'?'已保存，原始模型记录仍可对照。':'本机已保存 · '+doc.id);
+    msg(action==='review'?(part.review?.completeAd?'已存入成片模板库，原始记录保留。':'核对稿已保存，未列入成片模板库。'):'本机已保存 · '+doc.id);
     window.scrollTo(0,0);
     await reload();
   }catch(e){
@@ -98,6 +101,8 @@ q('#open').onsubmit=e=>{e.preventDefault();void run('open',{url:q('#url').value}
 library.onchange=()=>{const id=library.value;library.value=doc?.id||'';if(id)void run('get',{id});};
 const values=root=>Object.fromEntries([...root.querySelectorAll('[data-k]')].map(el=>[el.dataset.k,el.value]));
 panel.oninput=e=>{
+  if(e.target.id==='completeAd')q('#adOptions').hidden=!e.target.checked;
+  if(e.target.closest('.ad-save'))dirty=true;
   if(!e.target.matches('textarea'))return;
   dirty=true;
   const index=[...panel.querySelectorAll('[data-shot]')].indexOf(e.target.closest('[data-shot]'));
@@ -134,9 +139,13 @@ panel.onclick=e=>{
   if('prepare'in d)void run('prepare',{ranges:[...panel.querySelectorAll('.range')].map(row=>[...row.querySelectorAll('input')].map(el=>el.valueAsNumber))});
   if('transcribe'in d)void run('transcribe');
   if('run'in d&&confirm('向 DeepSeek 发送这 '+part.frames.length+' 张原片抽帧、相关口播转写和时间码？含人物画面，可能扣费。'))void run('recognize',{confirm:true});
-  if('save'in d)void run('review',{edit:{...values(q('#summary')),shots:[...panel.querySelectorAll('[data-shot]')].map(values)}});
+  if('save'in d)void run('review',{edit:{...part.review,...values(q('#summary')),completeAd:q('#completeAd').checked,sourceLabel:q('#sourceLabel').value,productOnly:q('#productOnly').checked,shots:[...panel.querySelectorAll('[data-shot]')].map(values)}});
 };
 const args=new URLSearchParams(location.search);
+const taskParam=args.get('task')?'&task='+encodeURIComponent(args.get('task')):'';
+const search=taskParam?'?'+taskParam.slice(1):'';
+q('#catalogue').href='/creative-library'+search;
+q('#home').href='/'+search+'#briefs';
 if(args.has('id'))void run('get',{id:args.get('id'),selected:args.get('case')});
 else if(args.has('url'))void run('open',{url:args.get('url')});
 else reload().catch(e=>msg(e.message,true));

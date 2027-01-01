@@ -1,4 +1,5 @@
-import {validateFinish} from './creative-finish.js';
+import {archiveStory} from './story-cards.js';
+import {autoFinish,validateFinish} from './creative-finish.js';
 import {canReference} from './material-choice.js';
 
 const tenth=n=>Math.round(n*10)/10;
@@ -33,18 +34,39 @@ function windowReplay(a,beats){
     /墨镜/.test(actions[beats[4].index])&&/重播|破窗|碎/.test(actions[beats[5].index])&&
     /警察/.test(actions[beats[8].index])&&beats[3].start<=beats[5].end-beats[5].start;
 }
+// Only substitute the source name. Keep the performer's phrasing and pauses.
+export function swapLabel(text,source,label){
+  if(!text||!source?.trim()||!label?.trim())return text||'';
+  return text.split(source.trim()).join(label.trim());
+}
+
+// The film list never includes original lines. The selected review is read
+// locally, after the user chooses it, for an editable voice draft only.
+export function templateSound(a,base,label,review){
+  const post=structuredClone(a.post||autoFinish(a,base.beats,label));
+  if(a.productOnly&&post.mode==='sync')post.mode='voice';
+  const from=review?.product||a.sourceLabel;
+  post.shots.forEach((s,i)=>{
+    const beat=base.beats[i];
+    const line=review?.shots?.[beat.index]?.dialogue||review?.recipe?.post?.shots?.[beat.index]?.line||s.line;
+    s.line=post.mode==='none'||beat.start<base.replay?'':swapLabel(line,from,label);
+  });
+  if(post.mode==='sync'&&post.shots.some((s,i)=>s.line.replace(/\p{P}|\s/gu,'').length>Math.ceil((base.beats[i].end-base.beats[i].start)*5)))post.mode='voice';
+  return post;
+}
+
 export function replicaDefaults(a,label){
   const {beats,total}=replicaTiming(a);
-  if(a.caseId==='film'){
+  if(a.caseId==='film'||a.caseId==='sample'){
     return {total,replay:a.replay||0,split:a.split||0,window:false,scene:a.scene,
-      appearance:'仅一件商品，外观、大小和材质按图一。手指接触后才随手移动，保持原有结构和正面标识。',
+      appearance:a.appearance||(a.productOnly?'仅一件商品，外观和正面标识按图一。':'仅一件商品，外观、大小和材质按图一。手指接触后才随手移动，保持原有结构和正面标识。'),
       beats:beats.map(b=>{
         const s=a.shots[b.index];
         return {...b,label:s.purpose,direction:s.adapt,seconds:s.seconds,reset:!!s.reset};
       })};
   }
-  const window=windowReplay(a,beats);
-  const snack=/猫耳朵/.test(label);
+  const window=!a.completeAd&&!a.productOnly&&windowReplay(a,beats);
+  const snack=!a.completeAd&&/猫耳朵/.test(label);
   const grip=snack?'捏紧袋顶白色封口，薄袋轻微变形':'握牢商品上缘';
   const directions=window?[
     '窗外人物高举灰色道具，窗面完整，前景商品静止',
@@ -61,16 +83,18 @@ export function replicaDefaults(a,label){
   const split=window?beats[5].start:0;
   return {total,replay,split,window,
     appearance:snack?'一袋猫耳朵零食，白色卷边封口和蓝色标识，透明下半袋可见橙色螺旋薄片。始终密封，袋内零食随袋移动。':'单件商品，颜色、外形和比例按图一，接触后才移动，离场后不再出现副本。',
-    scene:window?'竖屏车内固定中近景。下方中央黑色皮座放一件商品，中景车门，窗框内街道暖黄日光，主角在窗外。全程同机位、同光向。':(a.shots[0].camera||a.shots[0].setting||'保持原片构图').slice(0,160),
+    scene:window?'竖屏车内固定中近景。下方中央黑色皮座放一件商品，中景车门，窗框内街道暖黄日光，主角在窗外。全程同机位、同光向。':swapLabel(a.shots[0].camera||a.shots[0].setting||'保持原片构图',a.sourceLabel,label).slice(0,160),
     beats:beats.map((b,i)=>{
       const s=a.shots[b.index];
-      return {...b,label:window?['预告 · 举起','预告 · 裂开','预告 · 停顿','靠近','发现目标','破窗特效','接触','取走','迟到一步'][i]:s.purpose,
-        direction:directions?.[i]||[s.action,s.camera,s.interaction].filter(Boolean).join(' ').replace(/[\p{Cc}]/gu,' ').slice(0,300)};
+      return {...b,label:window?['预告 · 举起','预告 · 裂开','预告 · 停顿','靠近','发现目标','破窗特效','接触','取走','迟到一步'][i]:s.purpose||'镜头 '+(i+1),
+        direction:directions?.[i]||swapLabel([s.action,s.camera,s.interaction].filter(Boolean).join(' '),a.sourceLabel,label).replace(/[\p{Cc}]/gu,' ').slice(0,300)};
     })};
 }
 
 export function replicaPlan(archive,casting,asset,input){
-  if(casting?.mode!=='half'||!casting.person?.photos?.length)throw Error('请选择出镜人物。');
+  if(archive.productOnly){
+    if(casting?.mode!=='product'||casting.person)throw Error('当前模板仅使用商品图。');
+  }else if(casting?.mode!=='half'||!casting.person?.photos?.length)throw Error('请选择出镜人物。');
   if(input.directions!==undefined&&!Array.isArray(input.directions))throw Error('动作描述应按镜头顺序填写。');
   if(!asset||!replicaImage(asset))throw Error('请先选择当前商品的干净单品图。');
   const productLabel=field(input.label,32);
@@ -78,7 +102,9 @@ export function replicaPlan(archive,casting,asset,input){
   if(input.directions&&input.directions.length!==base.beats.length)throw Error('节拍数量已变化，请刷新后重新编排。');
   const {id,caseId,version,ranges,title}=archive;
   const scene=field(input.scene??base.scene,180),appearance=field(input.appearance??base.appearance,180);
-  const post=input.post?validateFinish(input.post,base):null;
+  const finish=input.post??(archive.completeAd?templateSound(archive,base,productLabel):archive.productOnly?archive.post:null);
+  if(archive.productOnly&&finish?.mode==='sync')throw Error('仅商品画面可选纯剧情或画外音。');
+  const post=finish?validateFinish(finish,base):null;
   const shots={},order=[];
   for(const [i,b] of base.beats.entries()){
     const key=i?'beat'+i:'hookA';
@@ -86,10 +112,11 @@ export function replicaPlan(archive,casting,asset,input){
     const direction=field(b.start<base.replay?b.direction:input.directions?.[i]??b.direction,300);
     const s=archive.shots[b.index];
     shots[key]={...b,direction,label:b.label,duration:tenth(b.end-b.start),narration:post?.shots[i].line||'',caption:post?.shots[i].line||'',pictureId:asset.id,
-      sourceAction:s.action,sourceCamera:s.camera,first:s.first,last:s.last};
+      ...(caseId==='sample'?{source:s.time}:{}),sourceAction:s.action,sourceCamera:s.camera,first:s.first,last:s.last};
   }
   const {total,replay,split,window}=base;
-  return {title:productLabel+' · '+title,productLabel,casting,total,order,shots,item:{anchor:asset.id,subject:productLabel},
+  const storyCard=!archive.completeAd&&archiveStory(archive);
+  return {...(storyCard?{storyCard}:{}),title:productLabel+' · '+title,productLabel,casting,total,order,shots,item:{anchor:asset.id,subject:productLabel},
     replica:{...(archive.grouped?{grouped:true}:{}),...(post?{post}:{}),archive:{id,caseId,version,ranges,title},scene,appearance,replay,split,window},previewOnly:true};
 }
 
@@ -101,7 +128,7 @@ export function replicaBoard(plan,assets){
   const sync=replica.post?.mode==='sync';
   const rows=['hookA',...plan.order].map(key=>({...plan.shots[key],key,asset,action:plan.shots[key].direction,line:plan.shots[key].narration||'',direct:sync&&!!plan.shots[key].narration,sourceTime:plan.shots[key].source,source:'ai'}));
   const film=replica.archive.caseId==='film';
-  const lock=['图一仅参考'+product+'。'+appearance,'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look,film?'':scene,
+  const lock=['图一仅参考'+product+'。'+appearance,casting.person?'人物参考图仅用于主角'+casting.person.name+'，'+casting.person.look:'仅展示商品与道具，不出现人脸或人物全身。',film?'':scene,
     window?'墨镜保持一致。破窗仅用虚构视觉特效，人物无伤。':'',sync?'不复制背景广告，不加字幕、贴纸和音乐。':'不复制背景广告，不加字幕、贴纸、音乐或口播。'].filter(Boolean).join('\n');
   const groups=[];
   let from=replay;
@@ -125,7 +152,7 @@ export function replicaBoard(plan,assets){
     if(prompt.length>3000)throw Error('本段提示词超过 3000 字，请缩短动作描述。');
     groups.push({index:groups.length,from,end,length,seconds,trim:tenth(seconds-length),parts,prompt,lines,
       label:cues.map(r=>r.label).join(' · '),ai:true,direct,source:'ai',images:[asset.id],
-      portraits:casting.person.photos.slice(0,2),finish:cues.at(-1).direction,continuity,...(shot?.reset?{reset:true}:{})});
+      portraits:casting.person?.photos.slice(0,2)||[],finish:cues.at(-1).direction,continuity,...(shot?.reset?{reset:true}:{})});
     from=end;
   }
   if(replay&&!groups.some(g=>g.from===split&&g.length>=replay))throw Error('回放片段短于开场，请重新核对时间码。');

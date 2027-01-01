@@ -20,7 +20,7 @@ test('创意潜力只取商品线索，主图和实拍成本可解释，互动�
   assert.equal(known.points.reduce((sum,p)=>sum+p.score,0),known.score);
   assert.equal(known.points.reduce((sum,p)=>sum+p.max,0),100);
   assert.equal(known.level,'high');
-  assert.equal(known.templateId,'mirror');
+  assert.equal(known.templateId,'orbit');
   assert.ok(known.score>creativePotential(cards[0]).score);
   assert.equal(known.score-creativePotential({...cards[1],imageUrl:''}).score,12);
   assert.match(known.points.at(-1).reason,/双面图/);

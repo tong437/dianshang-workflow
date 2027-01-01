@@ -23,7 +23,7 @@ const input={route:'creative',singlePlan:true,casting:{mode:'product'},seconds:3
 const make=(name,params={},refs=[],generate,ref)=>createScripts({name},[photo],{...input,...params},refs,{},generate,{creativeReference:ref});
 const sampleNames=['双面针织帽子触屏手套','微笑鲨5003手电筒','润养手甲香氛护手油','驯鹿7号手机壳','锅底黑垢清洁剂','老面猫耳朵零食','新疆西梅干','维达线条小狗超韧plus悬挂抽纸'];
 const current=(draft,assets=[photo])=>buildBoard(draft.concepts[0],assets,draft.structure);
-const example={id:'cross',title:'别家香水99元',transcript:'把原料放进盒子，摇两下。效果无敌，https://example.com。',notes:'摇盒揭晓，向上摇。别家品牌标志',url:'https://example.com/'};
+const example={id:'cross',title:'别家香水99元',transcript:'把盒盖打开，展开场景。效果无敌，https://example.com。',notes:'开箱换景，向上摇。别家品牌标志',url:'https://example.com/'};
 const main={id:'main',title:'原片',transcript:'拿起手电筒，单手操作。照明亮度要实测。原话不外发。'};
 
 test('整词与完整型号优先，近期无关数字不靠互动登顶，创意检索允许跨品类',()=>{
@@ -43,8 +43,8 @@ test('整词与完整型号优先，近期无关数字不靠互动登顶，创�
   assert.equal(mainWork({id:'task',creativeId:'two'},list).id,'one');
 });
 
-test('12 种开场皆有出处，八个品类的首选场景互异，三档时长贯穿提示词与制作单',async()=>{
-  assert.equal(templates.length,12);
+test('三条 TikTok 开场皆有出处，八个品类的首选场景互异，三档时长贯穿提示词与制作单',async()=>{
+  assert.equal(templates.length,3);
   assert.equal(new Set(templates.map(t=>t.id)).size,templates.length);
   for(const t of templates){
     assert.ok(t.sources.length>=2);
@@ -127,23 +127,23 @@ test('双面帽只在核对第二张图后才在六秒处换面，不沿用第�
 test('只传拍法和时间，不外发两条参考的笔记、原话、链接和人物信息，编导可改首尾',async()=>{
   let request;
   const signal=creativeSignal(example);
-  assert.equal(signal.templateId,'shake');
+  assert.equal(signal.templateId,'unbox');
   const generate=async ctx=>{
     request=ctx;
-    const shots=ctx.examples.map((row,i)=>({...row,framing:'近景',camera:'跟随',narration:i===0?'谁关了盖子？':i===6?'下次给你摇个惊喜。':row.narration}));
+    const shots=ctx.examples.map((row,i)=>({...row,framing:'近景',camera:'跟随',narration:i===0?'谁关了盖子？':i===6?'下回打开会是什么？':row.narration}));
     shots[0].direction='纸盒自己滑进画面，盖子跳起又落回原处。';
     return [{title:'纸盒小剧场',promise:'桌面找螺丝',setting:'键盘旁的小纸盒',shots}];
   };
   const draft=await make(product.name,{creativeReferenceId:'cross',useDeepSeek:true},[main],generate,example);
   assert.equal(draft.director.provider,'deepseek',draft.director.message);
   assert.equal(request.timeline.length,7);
-  assert.equal(request.creative.name,'摇盒揭晓');
-  assert.equal(request.inspiration.pattern,'摇盒揭晓');
+  assert.equal(request.creative.name,'开箱换景');
+  assert.equal(request.inspiration.pattern,'开箱换景');
   assert.ok(request.main.length);
   assert.doesNotMatch(JSON.stringify(request),/别家|原话不外发|无敌|example\.com|99元|cross|https:/);
   const board=current(draft);
   assert.match(libtvPrompt(board,0),/纸盒自己滑进画面/);
-  assert.equal(board.rows.at(-1).line,'下次给你摇个惊喜。');
+  assert.equal(board.rows.at(-1).line,'下回打开会是什么？');
   assert.equal(board.rows[3].source,'proof');
   const local=await make(product.name,{useDeepSeek:false},[],()=>assert.fail('未勾选禁止调用'));
   assert.equal(local.director.provider,'local');
@@ -187,7 +187,7 @@ test('真实路由按项目校验双参考，本地保存单稿并支持刷新�
   assert.equal((await post('other')).status,400);
   assert.equal((await fetch(path+'/guide/other/creative')).status,404);
   const cue=await fetch(path+'/guide/cross/creative').then(r=>r.json());
-  assert.equal(cue.templateId,'shake');
+  assert.equal(cue.templateId,'unbox');
   const solo=await fetch(path+'/storyboard',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({...input,creativeReferenceId:'cross'})});
   assert.equal(solo.status,200);
@@ -198,7 +198,7 @@ test('真实路由按项目校验双参考，本地保存单稿并支持刷新�
   assert.equal(data.references.length,1);
   assert.equal(data.references[0].id,'main');
   assert.equal(data.input.creativeReferenceId,'cross');
-  assert.equal(data.input.templateId,'shake');
+  assert.equal(data.input.templateId,'unbox');
   const loaded=studioStoryboard((await fetch(path).then(r=>r.json())).storyboard);
   assert.equal(loaded.previewToken,data.previewToken);
   assert.equal(loaded.concepts[0].plan.creative.inspiration.id,'cross');
@@ -232,7 +232,7 @@ test('八类样例的三种推荐都有专门的开场和回扣，切换后不�
         assert.match(board.rows.at(-1).action,/灯头|手电筒/);
         assert.equal(board.shoot.billable,23);
       }
-      if(/针织帽/.test(name)&&templateId!=='mirror')
+      if(/针织帽/.test(name))
         assert.doesNotMatch(board.rows.map(r=>r.action).join(''),/镜框/);
     }
   }
@@ -249,7 +249,7 @@ test('正文沿用已核对的动作和时间，跳过促销与忽略段，单�
   ]}};
   const inspiration={...example,transcript:'00:00:00,000 --> 00:00:02,000\n摇盒\n\n00:00:02,000 --> 00:00:05,000\n打开盒盖'};
   let received;
-  const draft=await make(product.name,{useDeepSeek:true,templateId:'scale',creativeReferenceId:'cross'},[demo],
+  const draft=await make(product.name,{useDeepSeek:true,templateId:'orbit',creativeReferenceId:'cross'},[demo],
     async input=>{received=input;return [];},inspiration);
   const board=current(draft);
   assert.equal(received.inspiration.pattern,undefined);

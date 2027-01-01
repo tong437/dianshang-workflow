@@ -1,3 +1,4 @@
+import {storySummary,storyText} from './story-cards.js';
 import {everydayVariant,shotStrategy} from './shoot-plan.js';
 import {castLine} from './casting.js';
 import {castSummary} from './presenters.js';
@@ -58,6 +59,8 @@ export function handoffText(board,concept){
   if(concept.plan.creative){
     const {name,mechanism,boundary,proof,inspiration}=concept.plan.creative;
     out.push('','## AI 创意带货','前 6 秒 · '+name+'　'+mechanism,boundary,proof);
+    const card=concept.plan.storyCard;
+    if(card)out.push('剧情　'+card.title+' · '+card.hook,storyText(card),'反转镜号　'+(concept.plan.storyTurnKey?board.rows.findIndex(r=>r.key===concept.plan.storyTurnKey)+1:concept.plan.storyTurn),card.sound);
     if(inspiration)out.push('创意参考　'+(concept.plan.creative.inspirationNote||inspiration.source));
   }
   if(item.materials)out.push('本品依据　已核对 '+item.materials.proofIds.length+' 张资料图'+(item.materials.reverseId?' · 两面分别绑定，剪辑换面':''));
@@ -245,12 +248,13 @@ export function mountScripts(panel,draft,state,task){
         <button type="button" class="button secondary small" data-try-cast>${previewCast?'退出试排':'按所选人物试排'}</button></div></details>`:''}
 
       ${draft.director?.narration?.fallback?.length?'<details class="script-note"><summary>查看保留备用口播的原因</summary>'+draft.director.narration.fallback.map(f=>'<p>对标第 '+(f.beat+1)+' 段 · '+h(f.reason)+'</p>').join('')+'</details>':''}
-      ${p.creative?`<div class="creative-meta"><strong>AI 创意带货 · ${h(p.creative.name)}</strong>
-        <span>${h(draft.director.message)}</span><p>${h(p.promise)} ${h(p.creative.boundary)}</p>
+      ${p.creative?`<div class="creative-meta"><strong>AI 创意带货 · ${h([p.storyCard?.title,p.creative.name].filter(Boolean).join(' / '))}</strong>
+        <span>${h(draft.director.message)}</span><p>${p.promise===p.storyCard?.hook?'':h(p.promise)+' '}${h(p.creative.boundary)}</p>
         <small>${h([p.creative.mainCount?'正文参考 '+p.creative.mainCount+' 条拍法':'正文按本品编排',p.creative.inspirationNote].filter(Boolean).join('　/　'))}</small></div>`:''}
+      ${storySummary(p.storyCard,h)}
       ${!p.creative&&(draft.director?.narration?.retained||draft.input.useDeepSeek&&(p.sourceSpan||data.concepts.some(item=>item.provider==='local')))?`<p class="script-note">${h(draft.director.message)}</p>`:''}
       ${visionReport(draft,p,task.id)}
-      <p class="direction-reason">${h(c.transfer||c.promise)}</p>
+      ${p.storyCard?'<p class="direction-reason" data-story-turn></p>':'<p class="direction-reason">'+h(c.transfer||c.promise)+'</p>'}
       ${p.item?.materials?`<div class="bound-review"><b>已核对 · ${h(p.item.materials.sku)}</b>${p.item.materials.proofIds.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>资料仅供核对</small></div>`:''}
       ${p.item?.supplement&&!p.item.materials?`<div class="bound-review"><b>双面依据</b>${p.item.supplement.ids.map(id=>thumbnail(all.find(a=>a.id===id),task.id)).join('')}<small>${h(p.item.supplement.basis)}</small></div>`:''}
       <details class="brief-explain">
@@ -383,6 +387,11 @@ export function mountScripts(panel,draft,state,task){
       if(!p.creative)p.total=total;
       updateBoard();
       host.querySelector('[data-length]').textContent=total+' 秒';
+      if(p.storyCard){
+        const i=timeline.findIndex(t=>t.key===p.storyTurnKey);
+        const slot=timeline[i];
+        host.querySelector('[data-story-turn]').textContent=slot?'剧情转折 · 第 '+(i+1)+' 镜 · '+slot.start+'–'+round(slot.start+slot.duration)+' 秒　'+p.shots[slot.key].direction:'';
+      }
       host.querySelector('[data-script-a]').textContent=timeline.map(t=>p.shots[t.key].narration.trim()).join(' ');
       for(const row of form.querySelectorAll('[data-key]')){
         const k=row.dataset.key, s=p.shots[k];
@@ -426,17 +435,13 @@ export function mountScripts(panel,draft,state,task){
         '':'使用已绑定的自有或授权素材。'
       })[mode.value];
       const different=panel.querySelector('[name=referenceId]').value!==draft.input.referenceId;
-      const archive=panel.querySelector('[data-archive-choice]')?.value;
-      const differentIdea=p.creative&&(archive||draft.input.archive?archive!==draft.input.archive?.version:panel.querySelector('[name=creativeReferenceId]').value!==draft.input.creativeReferenceId);
-      const library=panel.querySelector('[data-creative-picker]');
-      const differentTemplate=p.creative&&library&&!library.hidden&&library.dataset.activeTemplate&&library.dataset.activeTemplate!==p.creative.templateId;
-      const blocked=invalid||different||differentIdea||differentTemplate||total>90||!!board.issues?.length;
+      const blocked=invalid||different||total>90||!!board.issues?.length;
       const poster=current&&board.rows.some(r=>r.asset?.kind==='image'&&!canReference(r.asset));
       opts.voice.update(board,blocked||busy);
       syncCut(board,blocked||busy);
       syncLibTV(board,blocked||busy);
       const proof=board.shoot?.segments.some(g=>g.source==='proof');
-      form.querySelector('[data-ready]').textContent=differentIdea?'创意参考已更换，请回创作设置重新生成。':differentTemplate?'已在创作设置切换模板，当前仍是原分镜，请重新生成。':different?'主对标已变更，请回创作设置重新生成。':total>90?'最长 90 秒，请缩短镜头。':
+      form.querySelector('[data-ready]').textContent=different?'主对标已变更，请回创作设置重新生成。':total>90?'最长 90 秒，请缩短镜头。':
         board.issues?.length?board.issues[0]:invalid?'请检查各镜头的口播、时长与依据。':proof?'效果镜头还需同款实拍，图片预览仅供检查节奏。':poster?'先裁出单品图或选择同款原图。':missing?'还有 '+missing+' 处待补画面，可先听配音。':current?'':'画面已配齐，请核对口播和素材。';
       const blocker=host.querySelector('[data-blocker]');
       const gap=!!(missing||poster||proof);

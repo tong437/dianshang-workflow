@@ -1,3 +1,4 @@
+import {resolveSample,samplePreview,sampleFile} from './creative-samples.js';
 import {createPresenterLibrary} from './presenters.js';
 import { buyinTarget } from '../dist/product-source.js';
 import { productSource,cardGallery } from './product-material.js';
@@ -20,6 +21,9 @@ import { createReferenceMedia } from './video-reference-media.js';
 import { creatorHub } from './reference-search.js';
 const hub=creatorHub();
 const staticFiles = new Map([
+  ['/creative-library', ['creative-library.html','text/html; charset=utf-8']],
+  ['/creative-library.js', ['creative-library.js','text/javascript; charset=utf-8']],
+  ['/creative-library.css', ['creative-library.css','text/css; charset=utf-8']],
   ['/replica', ['replica.html','text/html; charset=utf-8']],
   ['/replica.js', ['replica.js','text/javascript; charset=utf-8']],
   ['/replica-plan.js', ['replica-plan.js','text/javascript; charset=utf-8']],
@@ -37,6 +41,7 @@ const staticFiles = new Map([
   ['/product-story.js', ['product-story.js', 'text/javascript; charset=utf-8']],
   ['/creative-potential.js', ['creative-potential.js', 'text/javascript; charset=utf-8']],
   ['/creative-picker.js', ['creative-picker.js', 'text/javascript; charset=utf-8']],
+  ['/story-cards.js', ['story-cards.js', 'text/javascript; charset=utf-8']],
   ['/creative-scenes.js', ['creative-scenes.js', 'text/javascript; charset=utf-8']],
   ['/creative-templates.js', ['creative-templates.js', 'text/javascript; charset=utf-8']],
   ['/creative-route.js', ['creative-route.js', 'text/javascript; charset=utf-8']],
@@ -116,6 +121,17 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
     try {
       const url = new URL(request.url, 'http://' + host);
       const path = url.pathname;
+      const clip=path.match(/^\/api\/creative-samples\/([a-z]+-v[0-9]+)\/clip\.mp4$/);
+      if(clip&&['GET','HEAD'].includes(request.method)){
+        response.setHeader('Cross-Origin-Resource-Policy','same-origin');
+        return await streamVideoFile(request,response,sampleFile(clip[1]));
+      }
+      const sample=path.match(/^\/api\/creative-samples\/([a-z]+-v[0-9]+)\/([0-9]+)\.jpg$/);
+      if(sample&&request.method==='GET'){
+        const {mime,bytes}=await samplePreview(sample[1],Number(sample[2]));
+        response.writeHead(200,{'Content-Type':mime,'Cache-Control':'private, no-cache','Cross-Origin-Resource-Policy':'same-origin'});
+        return response.end(bytes);
+      }
       if(path==='/api/creative-films'&&request.method==='GET'){
         return json(response,200,await production.listFilms(buyin.workspace().state?.tasks||[]));
       }
@@ -148,8 +164,9 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         if(section==='replica'&&!fileId&&method==='POST'){
           const input=await readJson(request,65536);
-          const archive=input?.archive?.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input?.archive||{});
-          if(archive.seven)throw new DiscoveryError(400,'请在创作设置中按七镜改编。');
+          const archive=input?.archive?.caseId==='sample'?resolveSample(input.archive,product.name):
+            input?.archive?.caseId==='film'?await production.filmTemplate(input.archive):await creativeArchive.template(input?.archive||{});
+          if(archive.archiveOnly)throw new DiscoveryError(400,'这条记录需要单独核对实拍或换面素材，请查看原成片。');
           if(input.action==='direct')return json(response,200,await directReplica(archive,product,input));
           const casting=await presenters.resolve(input.casting);
           return json(response,200,await production.prepareReplica(id,product,input,archive,casting));

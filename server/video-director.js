@@ -81,6 +81,9 @@ export function creativeContext(product,assets,input,refs,profile={},vision){
   if(!baseImage&&chooseBase(available)&&variantIssue(chooseBase(available).profile,requested))
     throw Error('已填商品款式与可用图片不符，请核对颜色、规格和基准图。');
   const item=itemGuide(product.name,label,baseImage);
+  // The catalog can call a hat reversible before the reverse image is selected.
+  // Keep the creative label neutral; only verified materials unlock that shot.
+  if(input.route==='creative'&&item.kind==='hat')item.subject=item.subject.replace(/双面|两面/g,'').trim()||'针织帽';
   const guided=!!(input.casting||input.route);
   if(guided){
     for(const fact of verified){
