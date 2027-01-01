@@ -27,6 +27,25 @@ async function request(path, method = 'GET', data, type) {
   return result;
 }
 
+export function uploadFields(taskId, profile = false) {
+  return `<p class="muted-text">仅添加自有或已授权的素材，单个文件不超过 80 MB。</p>
+        <form ${profile ? 'data-form="profile-upload"' : 'data-production-upload'} data-id="${escape(taskId)}" class="production-fields">
+          <label class="field">素材类型<select name="kind"><option value="image">照片</option><option value="video">视频</option><option value="voice">口播录音</option></select></label>
+          <label class="field">本地文件<input name="file" type="file" required accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp,.wav,.mp3,.m4a,.aac"></label>
+          <label class="field">素材权利<select name="rights" required><option value="">选择来源</option><option value="owned">我方自拍或录制</option><option value="licensed">已获得本次商用授权</option></select></label>
+          <label class="field">来源说明<input name="source" maxlength="280" placeholder="有授权时，写可回查的来源"></label>
+          <div class="production-toolbar"><button class="button secondary small">保存素材到任务</button></div>
+        <p class="form-error" role="alert" hidden></p></form>`;
+}
+
+export async function uploadMaterial(base, form) {
+  const data = new FormData(form);
+  const file = data.get('file');
+  if (!file?.size || file.size > 80 * 1024 * 1024) throw new Error('请选择非空文件，每个文件不超过 80 MB。');
+  const params = new URLSearchParams({ name: file.name, kind: data.get('kind'), rights: data.get('rights'), source: data.get('source') });
+  await request(base + '/assets?' + params, 'POST', file, 'application/octet-stream');
+}
+
 function scanSummary(state,taskId){
   const current=state.materialScan?.revision===state.galleryRevision&&state.materialScan;
   const r=current||{};
@@ -518,14 +537,7 @@ export async function mountVideoProduction(panel, task, {openSetup=false,reviewV
       <section class="panel brief-card" data-brief-view="library" hidden>
         <div class="brief-between"><h2>任务素材库</h2>${state.canSource?'<button class="button secondary small" data-source-picture>重新查找同款图</button>':''}</div>
         <details class="asset-upload" ${state.assets.length?'':'open'}><summary>添加本地素材</summary>
-        <p class="muted-text">仅添加自有或已授权的素材，单个文件不超过 80 MB。</p>
-        <form data-production-upload class="production-fields">
-          <label class="field">素材类型<select name="kind"><option value="image">照片</option><option value="video">视频</option><option value="voice">口播录音</option></select></label>
-          <label class="field">本地文件<input name="file" type="file" required accept=".mp4,.mov,.webm,.png,.jpg,.jpeg,.webp,.wav,.mp3,.m4a,.aac"></label>
-          <label class="field">素材权利<select name="rights" required><option value="">选择来源</option><option value="owned">我方自拍或录制</option><option value="licensed">已获得本次商用授权</option></select></label>
-          <label class="field">来源说明<input name="source" maxlength="280" placeholder="有授权时，写可回查的来源"></label>
-          <div class="production-toolbar"><button class="button secondary small">保存素材到任务</button></div>
-        </form></details>
+        ${uploadFields(task.id)}</details>
         ${sourceLink}${scanSummary(state,task.id)}
         <details class="asset-list" ${state.assets.some(a=>a.kind!=='image'||a.conflict)?'open':''}><summary>管理全部文件与授权（${state.assets.length}）</summary>
         <ul class="production-assets">${state.assets.map(asset => `<li><a href="${base}/assets/${asset.id}" target="_blank" rel="noopener noreferrer">${escape(asset.name)}</a>
@@ -648,12 +660,8 @@ export async function mountVideoProduction(panel, task, {openSetup=false,reviewV
         workspace.scrollIntoView({block:'start'});
         poll();
       } else if (form.matches('[data-production-upload]')) {
-        const data = new FormData(form);
-        const file = data.get('file');
-        if (!file?.size || file.size > 80 * 1024 * 1024) throw new Error('请选择非空文件，每个文件不超过 80 MB。');
-        const params = new URLSearchParams({ name: file.name, kind: data.get('kind'), rights: data.get('rights'), source: data.get('source') });
         say('正在检查并保存素材…');
-        await request(base + '/assets?' + params, 'POST', file, 'application/octet-stream');
+        await uploadMaterial(base, form);
         state = await request(base);
         body();
         say('已保存到当前任务，可在分镜中绑定。');
