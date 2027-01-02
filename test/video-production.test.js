@@ -66,6 +66,8 @@ test('video state persists independently, has a render preflight, and isolates t
   const base = `http://127.0.0.1:${server.address().port}/api/video-production/`;
   const fetchJson = (url,method,data) => fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   assert.equal((await fetch(base+'note')).status,404);
+  assert.deepEqual(await (await fetch(base+'note/assets')).json(),{assets:[]});
+  assert.equal((await fetch(base+'note/materials',{method:'POST'})).status,404);
   const wechat=await (await fetch(base+'wechat')).json();
   assert.equal(wechat.canSource,false);
   assert.equal(wechat.buyinTarget,null);

@@ -54,6 +54,7 @@ const staticFiles = new Map([
   ['/libtv.js', ['libtv.js', 'text/javascript; charset=utf-8']],
   ['/script-editor.js', ['script-editor.js', 'text/javascript; charset=utf-8']],
   ['/breakdown.js', ['breakdown.js', 'text/javascript; charset=utf-8']],
+  ['/product-profile.js', ['product-profile.js', 'text/javascript; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
@@ -159,7 +160,8 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         const state = buyin.workspace().state;
         const task = state?.tasks.find(item => item.id === id);
-        const record = task && state.products.find(item => item.id === task.productId && ['抖音','视频号'].includes(item.platform));
+        const record = task && state.products.find(item => item.id === task.productId &&
+          (['抖音','视频号'].includes(item.platform) || (section === 'assets' && item.platform === '小红书')));
         const product=record&&{...record};
         if (!task || !product) {
           throw new DiscoveryError(404, '短视频商品任务不存在，请先保存商品任务。');
@@ -251,6 +253,10 @@ export function createWorkbenchServer({ buyin = createBuyinService(), production
         }
         if(section==='product-image'&&!fileId&&method==='POST'){
           return json(response,200,await production.sourcePicture(id,product));
+        }
+        if (section === 'assets' && !fileId && method === 'GET') {
+          const {assets} = await production.summary(id, task.brief, product);
+          return json(response, 200, {assets});
         }
         if (section === 'assets' && !fileId && method === 'POST') {
           if (request.headers['content-type'] !== 'application/octet-stream') throw new DiscoveryError(415, '请选择本地素材文件。');

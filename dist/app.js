@@ -6,7 +6,8 @@ import { creativeQueries } from './creative-templates.js';
 import { ideas, rank, recommendWorks, mainWork } from './studio.js';
 import { allocateTraffic, renderPoolRows, renderDistribution, dailyLimits, trafficDay, readOrganic, poolCandidates, demoCandidates, renderPool, candidateForm, organicForm, quickPlan } from './traffic-pool.js';
 import {creativeHome} from './creative-picker.js';
-import { mountCreativeHome, mountVideoProduction, studioVersions } from './video-production-page.js';
+import { assessProduct, profileEntry } from './product-profile.js';
+import { mountCreativeHome, mountVideoProduction, studioVersions, uploadFields, uploadMaterial } from './video-production-page.js';
 import { syncWechatProducts, findPoolProduct, addSelected, categories, platforms, loadState, saveState, safeUrl, parseCsv, mergeProducts, mergeBuyinResult, sameWork, findLocalReferences } from './model.js';
 import { wechatCategories, sourceCategories, sourceBoards, sourcePeriods, sourceGenres } from './source-options.js';
 import { trafficPlans, buildTrafficPlan, buildTrafficActual, suggestedTrafficCommission } from './traffic.js';
@@ -18,6 +19,14 @@ import { filterCandidates, mergeCandidates, referencePurposes, purposeName, make
 const candidateFilters = new Map();
 const searchPurposes = new Map();
 const projects = new Map();
+const profileFields = [
+  ['feature','商品特色','款式、规格和区别于同类的细节'],
+  ['audience','用户群体','哪些人最需要它'],
+  ['persona','顾客画像','购买动机、使用习惯和具体困扰'],
+  ['scene','使用场景','在什么地方、什么时候使用'],
+  ['question','购买顾虑','下单前需要确认什么']
+];
+
 let openLibraryFor,openSetupFor;
 const mainFor = task => mainWork(task,state.references,projects.get(task.id));
 
@@ -486,7 +495,7 @@ function renderPage(page) {
   if (page === 'catalog') return renderCatalog();
   if (page === 'tasks') return renderTasks();
   const captions = {
-    profile:'整理本商品的创作方向和有来源的卖点。',
+    profile:'查看商品特色与顾客画像，补充素材和已核实的卖点。',
     references: '同款视频看商品动作，跨品类视频找创意拍法。高互动不代表高成交。',
     briefs: '选一件商品，用成片模板制作带货视频。',
     budget: '先看今天值得投哪条、投多少，再决定是否执行。'
@@ -531,7 +540,7 @@ function taskPicker(tasks, task) {
     ${productPhoto(product)}
     <div><label for="task-select">当前商品任务</label><div class="select-wrap"><select id="task-select" data-task-picker>${options(tasks.map(item => [item.id, productOf(item)?.name]), task.id)}</select>${icon('down', 14)}</div></div>
     ${platformBadge(product.platform)}
-    <button class="button secondary small task-detail" data-action="detail" data-id="${html(product.id)}">商品资料</button>
+    <button class="button secondary small task-detail" data-action="detail" data-id="${html(product.id)}">查看商品详情</button>
   </section>`;
 }
 
@@ -875,6 +884,19 @@ document.addEventListener('click', event => {
   const product = state.products.find(item => item.id === id);
   const task = state.tasks.find(item => item.id === id);
   switch (action) {
+    case 'profile-files': {
+      const box=button.closest('.product-profile').querySelector('[data-upload-box]');
+      box.hidden=!box.hidden;
+      if(!box.hidden) box.querySelector('select').focus();
+      break;
+    }
+    case 'restore-profile': {
+      const field=button.closest('[data-profile-entry]').querySelector('textarea');
+      field.value=field.dataset.suggestion;
+      markProfileField(field,false);
+      field.focus();
+      break;
+    }
     case 'analyze-work': {
       const owner=activeTask();
       const candidate=owner?.referenceCandidates?.find(x=>x.url===value);
@@ -1101,8 +1123,9 @@ document.addEventListener('click', event => {
       const product = productOf(owner);
       const draft = makeEditorialDraft(product, references);
       const profile=owner.profile;
-      if(profile?.facts.length) draft.facts=profile.facts.map(f=>f.text+'（'+f.source+'）').join('\n');
-      if(profile?.audience) draft.audience=[profile.audience,profile.scene].filter(Boolean).join(' · ');
+      if(profile?.facts?.length) draft.facts=profile.facts.map(f=>f.text+'（'+f.source+'）').join('\n');
+      if(profile?.audience || profile?.persona || profile?.scene)
+        draft.audience=[profile.audience,profile.scene,profile.persona].filter(Boolean).join(' · ').slice(0,180);
       fillDraft(form, draft);
       form.querySelector('[data-brief-saved]').textContent='待保存';
       form.querySelector('.brief-expand').open=true;
@@ -1219,6 +1242,9 @@ document.addEventListener('change', event => {
 
 document.addEventListener('input', event => {
   const form = event.target.form;
+  if (form?.dataset.form === 'profile' && event.target.hasAttribute('data-suggestion')) {
+    markProfileField(event.target,event.target.value!==event.target.dataset.suggestion);
+  }
   if (form?.dataset.form === 'pool-limits') {
     const key = event.target.dataset.range || event.target.name;
     const slider = form.querySelector(`[data-range="${key}"]`);
@@ -1341,11 +1367,37 @@ document.addEventListener('submit', async event => {
   const submit = event.submitter;
   if (submit) submit.disabled = true;
   try {
+    if(kind==='profile-upload' && task){
+      form.querySelector('.form-error').hidden=true;
+      notify('正在检查并保存素材…');
+      await workspaceWrite;
+      await uploadMaterial('/api/video-production/'+encodeURIComponent(task.id),form);
+      await readProject(task);
+      if(!form.isConnected) return;
+      form.reset();
+      const panel=form.closest('.product-profile');
+      const project=projects.get(task.id);
+      const assessment=assessProduct(productOf(task),project?.files);
+      panel.querySelector('[data-profile-overview]').innerHTML=profileOverview(task,assessment);
+      if(!project?.error){
+        for(const field of panel.querySelectorAll('textarea[data-suggestion]')){
+          field.dataset.suggestion=assessment[field.name].slice(0,field.maxLength);
+          const manual=field.dataset.manual==='true';
+          if(!manual) field.value=field.dataset.suggestion;
+          markProfileField(field,manual);
+        }
+      }
+      panel.querySelector('.profile-materials details').open=true;
+      panel.querySelector('[data-upload-box]').hidden=true;
+      notify(projects.get(task.id)?.error?'已上传，请刷新查看素材':'素材已保存到当前商品');
+      return;
+    }
     if(kind==='profile' && task){
-      const {label,type,scene,audience,question,pending}=Object.fromEntries(data);
+      const {label,type,feature,persona,scene,audience,question,pending}=Object.fromEntries(data);
       const facts=[0,1].map(i=>({text:data.get('fact'+i).trim(),source:data.get('source'+i).trim()})).filter(f=>f.text||f.source);
       if(facts.some(f=>!f.source||!f.text)) throw new Error('商品事实与核对来源需成对填写。');
-      task.profile={label:label.trim(),type:type.trim(),scene,audience,question,pending,facts};
+      const manualFields=[...form.querySelectorAll('[data-manual="true"]')].map(field=>field.name);
+      task.profile={...task.profile,manualFields,label:label.trim(),type:type.trim(),feature,persona,scene,audience,question,pending,facts};
       delete task.lastSearch;
       delete task.lastCreativeSearch;
       persist('创作资料已保存');
@@ -2394,13 +2446,14 @@ async function refreshBuyin() {
 
 
 async function readProject(task) {
-  if (!['抖音','视频号'].includes(productOf(task)?.platform)) return;
+  const filesOnly=productOf(task)?.platform==='小红书';
   try {
-    const res=await fetch('/api/video-production/'+encodeURIComponent(task.id));
+    const res=await fetch('/api/video-production/'+encodeURIComponent(task.id)+(filesOnly?'/assets':''));
     if(!res.ok) throw new Error();
     const data=await res.json();
-    const versions=studioVersions(data.versions);
-    projects.set(task.id,{assets:data.assets.filter(a=>a.kind!=='voice'),versions,
+    const versions=studioVersions(data.versions||[]);
+    projects.set(task.id,{files:data.assets,scan:data.materialScan?.revision===data.galleryRevision?data.materialScan:null,
+      assets:data.assets.filter(a=>a.kind!=='voice'),versions,
       featured:data.featured,ready:versions.filter(v=>v.status==='ready').length});
   } catch {projects.set(task.id,{error:true});}
 }
@@ -2416,19 +2469,69 @@ function projectPanel(task){
     ${!data?.featured&&data?.versions?.length?`<details><summary>制作历史 · ${data.versions.length} 个版本</summary>${data.versions.map(v=>`<p>${html(new Date(v.createdAt).toLocaleString('zh-CN'))} · ${html(v.kind==='libtv'?'LibTV':'本地预演')}　${v.status==='ready'?href(location.origin+'/api/video-production/'+task.id+'/versions/'+v.id+'/final.mp4','预览视频'):html(v.status)}</p>`).join('')}</details>`:''}
     <div class="studio-row">${routeButton(task,'profile','商品资料')}${routeButton(task,'references','找对标')}${data?.featured?`<a class="button secondary small" href="/?task=${encodeURIComponent(task.id)}&stage=setup#briefs">查看制作过程</a>`:''}${routeButton(task,'briefs','AI 创意带货',true)}</div>`;
 }
+function markProfileField(field,manual){
+  field.dataset.manual=String(manual);
+  const row=field.closest('[data-profile-entry]');
+  row.querySelector('button').hidden=!manual;
+  row.querySelector('small').textContent=manual?'已手动编辑':field.value?'工作台评估':'待补充';
+}
+
+function profileInput(saved,assessment,[key,title,hint]){
+  const {suggestion,manual,value}=profileEntry(saved,key,assessment);
+  return `<div class="field" data-profile-entry>
+    <div class="profile-label"><label for="profile-${key}">${title}</label>
+      <small>${manual?'已手动编辑':value?'工作台评估':'待补充'}</small>
+      <button type="button" class="profile-restore" data-action="restore-profile" aria-label="恢复${title}的工作台评估" ${manual?'':'hidden'}>恢复默认</button>
+    </div>
+    <textarea id="profile-${key}" name="${key}" rows="2" maxlength="280" data-manual="${manual}" data-suggestion="${html(suggestion)}" placeholder="${hint}">${html(value)}</textarea>
+  </div>`;
+}
+
+function profileOverview(task,assessment) {
+  const p=productOf(task), project=projects.get(task.id);
+  const assets=project?.files || [];
+
+  const url=id=>'/api/video-production/'+encodeURIComponent(task.id)+'/assets/'+encodeURIComponent(id);
+  const evidenceLinks=rows=>rows.map(c=>`<a href="${url(c.id)}" title="${html(c.name)}" target="_blank" rel="noopener">${html(c.text)} ↗</a>`).join(' ');
+  const collected=assets.filter(a=>a.rights==='preview').length;
+  const scan=project?.scan;
+  return `<div class="profile-head"><h2>商品特色与顾客画像</h2>${badge('待核实','blue')}</div>
+    <p>默认采用工作台评估，可直接修改。保存后，手动编辑的字段不会随采集更新。</p>
+    <details class="profile-method"><summary>工作台如何评估？</summary>
+      <p>从商品标题提取特色，按品类规则推测用户群体、购买动机、场景和顾虑。画像未经真实买家数据验证。</p>
+      <p>${assessment.imageCount?`本次参考 ${assessment.imageCount} 张候选图，排除款式冲突和近似图后，提取场景词补充使用场景。图片规格单独列出，需核对后再作为商品事实。`:'当前没有可参考的图片，仅根据商品标题评估。'}</p>
+    </details>
+    ${assessment.clues.length?`<p class="profile-clues">图片规格与特色 ${evidenceLinks(assessment.clues)}　可能涉及不同款式，请逐图核对。</p>`:''}
+    ${assessment.contexts.length?`<p class="profile-clues">图片场景词 ${evidenceLinks(assessment.contexts)}</p>`:''}
+    <div class="profile-head profile-materials">
+      <details><summary>${project?.error?'素材读取失败，请刷新重试':`商品素材 · 采集 ${collected} · 手动上传 ${assets.length-collected}`}</summary>
+        ${scan?`<p>上次采集检查 ${html(scan.candidates)} 张，新增 ${html(scan.added)} 张，重复 ${html(scan.duplicate)} 张。</p>`:''}
+        ${assets.map(a=>`<a class="profile-file" href="${url(a.id)}" target="_blank" rel="noopener">
+          ${a.kind==='image'?`<img loading="lazy" class="studio-thumb" src="${url(a.id)}" alt="">`:a.kind==='video'?'视频':'录音'}
+          <span>${html(a.name)} ↗<small>${html([a.rights==='preview'?'采集 · 仅供参考':a.rights==='owned'?'手动上传 · 自有':'手动上传 · 已授权',a.category,a.conflict|| (a.alternate?'近似图':''),a.source].filter(Boolean).join(' · '))}</small></span></a>`).join('')|| (project?.error?'':'<p>暂无素材，可上传实拍图片、视频或录音。</p>')}
+      </details>
+      <div class="profile-actions">${p.platform==='抖音'?`<button type="button" class="button secondary small" data-action="task-page" data-value="briefs" data-open-library data-id="${html(task.id)}">管理制作素材</button>`:''}
+      <button type="button" class="button secondary small" data-action="profile-files">${icon('upload',16)}上传素材</button></div>
+    </div>`;
+}
+
 function profilePage(task){
   const p=productOf(task), saved=task.profile||{}, info=ideas(p,saved);
+  const assessment=assessProduct(p,projects.get(task.id)?.files);
   const field=(key,label,value='',max=60)=>`<label class="field">${label}<input name="${key}" maxlength="${max}" value="${html(value)}"></label>`;
-  const assets=projects.get(task.id)?.assets||[];
-  return `<form class="panel studio" data-form="profile" data-id="${html(task.id)}">
-    <h2>选品记录</h2><p>${html(p.source)} · ${html(p.category)} · 记录价 ${p.price==null?'未知':money(p.price)} · ${html(p.verification)}　${productLink(p)}</p>
-    <p>${html(p.reason)}　价格与促销请在发布前重新核对。</p>
-    <div class="studio-row">${assets.map(a=>`<a target="_blank" rel="noopener" href="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(a.id)}">${a.kind==='image'?`<img class="studio-thumb" src="/api/video-production/${encodeURIComponent(task.id)}/assets/${encodeURIComponent(a.id)}" alt="商品图">`:'视频'} ${html(a.name)}</a>`).join('') || '暂无制作素材记录'}${p.platform==='抖音'?`<button type="button" class="button secondary small" data-action="task-page" data-value="briefs" data-open-library data-id="${html(task.id)}">管理制作素材</button>`:''}</div>
-    <h2>搜索与创意方向</h2><p>根据商品名称推荐，可修改。场景与购买疑问仅用于选题。</p>
-    <div class="production-fields">${field('label','商品短名',info.label,22)}${field('type','品类关键词',info.type,24)}${field('scene','使用场景',info.scene,26)}${field('audience','目标人群',saved.audience)}${field('question','购买顾虑',saved.question,30)}${field('pending','待核实卖点',saved.pending,180)}</div>
-    <h2>已核实的商品事实</h2><p>填写后会带入视频分镜。只填写有依据的内容，不确定时留空。</p>
+  return `<section class="panel studio product-profile">
+    <div data-profile-overview>${profileOverview(task,assessment)}</div>
+    <div data-upload-box hidden>${uploadFields(task.id,true)}</div>
+    <details class="profile-record"><summary>选品记录 · ${html(p.category)} · ${p.price==null?'价格未知':money(p.price)}</summary>
+    <p>${html(p.source)} · ${html(p.verification)}　${productLink(p)}</p>
+    <p>${html(p.reason)}　价格与促销请在发布前重新核对。</p></details>
+    <form data-form="profile" data-id="${html(task.id)}">
+    <div class="profile-inputs">${profileFields.map(field=>profileInput(saved,assessment,field)).join('')}
+      <label class="field">待核实卖点<textarea name="pending" rows="2" maxlength="280" placeholder="还需向商家确认或实拍验证的内容">${html(saved.pending)}</textarea></label></div>
+    <div class="production-fields">${field('label','商品短名',info.label,22)}${field('type','品类关键词',info.type,24)}</div>
+    <h2>已核实的商品事实</h2><p>只有手动填写并注明来源的事实会作为已核实卖点带入分镜。</p>
     <div class="production-fields">${[0,1].map(i=>field('fact'+i,'事实 '+(i+1),saved.facts?.[i]?.text,30)+field('source'+i,'核对来源',saved.facts?.[i]?.source,280)).join('')}</div>
-    <p class="form-error" role="alert" hidden></p><div class="studio-row"><button class="button primary">保存资料</button><button class="button secondary" value="search">保存并找对标</button></div></form>`;
+    <p class="form-error" role="alert" hidden></p><div class="studio-row"><button class="button primary">保存资料</button><button class="button secondary" value="search">保存并找对标</button></div></form></section>`;
 }
 function onlinePanel(task){
   const info=ideas(productOf(task),task.profile);
